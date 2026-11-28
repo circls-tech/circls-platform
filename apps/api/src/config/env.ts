@@ -129,6 +129,11 @@ export const envSchema = z
   // Spend ceiling: login codes sent through MSG91 per rolling 24 hours, across
   // all numbers. Past it, new sign-ins go through Firebase until it clears.
   LOGIN_OTP_DAILY_LIMIT: z.coerce.number().int().min(1).default(2000),
+  // Login codes sent through MSG91 per hour to one IP address. One address is
+  // often many people (a venue's Wi-Fi at an event, a carrier's shared
+  // address), so this is generous; past it that address's sign-ins go through
+  // Firebase. Raise it ahead of an event bigger than this.
+  LOGIN_OTP_IP_HOURLY_LIMIT: z.coerce.number().int().min(1).default(200),
   // MSG91 Email (same account and MSG91_AUTH_KEY as SMS) sends every customer
   // and partner email once these are set; MSG91_AUTH_KEY alone sends no email.
   // Sender on a domain verified in MSG91 → Email, e.g. "Circls <no-reply@event.circls.app>".

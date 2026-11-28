@@ -25,12 +25,17 @@ type PhoneStart =
   | { provider: 'firebase' }
   | { provider: 'circls'; expiresInSec: number; resendAfterSec: number };
 
+/** Error codes with which the login-code service itself refuses a send. */
+const CIRCLS_REFUSALS = new Set(['invalid_phone', 'rate_limited']);
+
 /**
  * Asks the API who texts this number's code. Indian numbers can get theirs
  * from Circls (through MSG91, a fraction of Firebase's SMS price); when Circls
- * has sent one, it's on its way. Only a deliberate refusal (400 bad number,
- * 429 too many codes) stops sign-in here: an API that can't be reached, or an
- * older one without the route, means Firebase — as it always was.
+ * has sent one, it's on its way. Only Circls' own refusals stop sign-in here:
+ * `invalid_phone` (a +91 number that isn't a mobile) and `rate_limited` (the
+ * resend cooldown). Anything else means Firebase, as it always was: an API
+ * that can't be reached, an older one without the route, a number the route
+ * can't parse, or its per-address limiter (a venue's Wi-Fi is one address).
  */
 async function startCirclsCode(phoneE164: string): Promise<boolean> {
   try {
@@ -40,7 +45,7 @@ async function startCirclsCode(phoneE164: string): Promise<boolean> {
     });
     return res.provider === 'circls';
   } catch (err) {
-    if (err instanceof ApiError && (err.status === 400 || err.status === 429)) throw err;
+    if (err instanceof ApiError && CIRCLS_REFUSALS.has(err.code)) throw err;
     return false;
   }
 }

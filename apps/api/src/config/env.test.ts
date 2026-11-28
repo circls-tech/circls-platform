@@ -167,6 +167,7 @@ describe('envSchema production refinement', () => {
     const result = envSchema.safeParse({ NODE_ENV: 'development', DATABASE_URL: 'postgres://x' });
     expect(result.success && result.data.MSG91_OTP_ENABLED).toBe(false);
     expect(result.success && result.data.LOGIN_OTP_DAILY_LIMIT).toBe(2000);
+    expect(result.success && result.data.LOGIN_OTP_IP_HOURLY_LIMIT).toBe(200);
   });
 
   it('allows the stub (missing razorpay keys) in development', () => {

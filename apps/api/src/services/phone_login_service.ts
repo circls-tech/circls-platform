@@ -18,11 +18,14 @@ import { getLoginCodeSender } from '../lib/notifications/login_code.js';
  *
  * Firebase used to stand between the public and the SMS bill (reCAPTCHA, its
  * own throttles). Here the limits below do: a cooldown and hourly cap per
- * number, an hourly cap per IP, a daily ceiling on the whole spend, and a cap
- * on wrong guesses per code. The IP and daily caps hand the sign-in back to
- * Firebase rather than refuse it: Indian carriers put many customers behind
- * one address, and a busy day is not an attack, so past them the customer
- * still signs in, with Firebase's reCAPTCHA in front, at Firebase's price.
+ * number, an hourly cap per IP (LOGIN_OTP_IP_HOURLY_LIMIT), a daily ceiling on
+ * the whole spend (LOGIN_OTP_DAILY_LIMIT), and a cap on wrong guesses per
+ * code. Only the short resend cooldown refuses a send. Past every other cap
+ * the sign-in goes back to Firebase instead: a stranger asking for codes to
+ * someone's number must not lock its owner out, Indian carriers and venue
+ * Wi-Fi put many customers behind one address, and a busy day is not an
+ * attack. The customer still signs in, with Firebase's reCAPTCHA in front, at
+ * Firebase's price.
  */
 
 export const LOGIN_CODE_LENGTH = 6;
@@ -30,8 +33,13 @@ export const LOGIN_CODE_TTL_MIN = 10;
 /** Matches the login page's Resend countdown. */
 export const RESEND_COOLDOWN_SEC = 30;
 export const MAX_SENDS_PER_PHONE_PER_HOUR = 5;
-export const MAX_SENDS_PER_IP_PER_HOUR = 20;
 export const MAX_ATTEMPTS_PER_CODE = 5;
+/**
+ * `provider` of a code MSG91 didn't acknowledge in time: the text may or may
+ * not have gone out. The code stays live in case it did; the number's next
+ * send goes through Firebase in case it didn't.
+ */
+export const UNCONFIRMED_PROVIDER = 'msg91_unconfirmed';
 /** Sent codes are kept this long as the send log, then purged. */
 export const LOGIN_CODE_RETENTION_DAYS = 30;
 
@@ -64,12 +72,17 @@ function codeMatches(phoneE164: string, storedHash: string, code: string): boole
 
 const HOUR_MS = 60 * 60 * 1000;
 
+/** fetch's AbortSignal.timeout rejects with a `TimeoutError` (login_code.ts). */
+function isTimeout(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'TimeoutError';
+}
+
 /**
  * Sends a login code when Circls handles this number, or tells the client to
  * use Firebase. Throws 400 `invalid_phone` for a +91 number that isn't an
- * Indian mobile, and 429 `rate_limited` within the resend cooldown or past the
- * number's hourly cap. Past the IP or daily cap, or when MSG91 fails, the
- * answer is Firebase.
+ * Indian mobile, and 429 `rate_limited` within the resend cooldown. Past the
+ * number's hourly cap, the IP cap or the daily cap, right after a send MSG91
+ * didn't acknowledge, or when MSG91 fails, the answer is Firebase.
  */
 export async function startPhoneLogin(
   phoneE164: string,
@@ -92,7 +105,7 @@ export async function startPhoneLogin(
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${phoneE164}, 0))`);
 
     const [latest] = await tx
-      .select({ createdAt: phoneLoginCodes.createdAt })
+      .select({ createdAt: phoneLoginCodes.createdAt, provider: phoneLoginCodes.provider })
       .from(phoneLoginCodes)
       .where(eq(phoneLoginCodes.phoneE164, phoneE164))
       .orderBy(desc(phoneLoginCodes.createdAt))
@@ -106,22 +119,28 @@ export async function startPhoneLogin(
           retryAfterSec: waitSec,
         });
       }
+      // The last text may never have gone out (MSG91 didn't answer). While
+      // that code could still arrive, don't ask MSG91 again for this number.
+      const ttlMs = LOGIN_CODE_TTL_MIN * 60 * 1000;
+      if (latest.provider === UNCONFIRMED_PROVIDER && latest.createdAt.getTime() + ttlMs > now.getTime()) {
+        return 'unconfirmed_send' as const;
+      }
     }
 
+    // Anyone can ask for a code to anyone's number, so past this cap the
+    // owner still signs in, through Firebase, rather than being refused.
     const [perPhone] = await tx
       .select({ n: count() })
       .from(phoneLoginCodes)
       .where(and(eq(phoneLoginCodes.phoneE164, phoneE164), gt(phoneLoginCodes.createdAt, hourAgo)));
-    if ((perPhone?.n ?? 0) >= MAX_SENDS_PER_PHONE_PER_HOUR) {
-      throw new RateLimit('Too many codes sent to this number. Try again in an hour.', 'rate_limited');
-    }
+    if ((perPhone?.n ?? 0) >= MAX_SENDS_PER_PHONE_PER_HOUR) return 'phone_limit' as const;
 
     if (ip) {
       const [perIp] = await tx
         .select({ n: count() })
         .from(phoneLoginCodes)
         .where(and(eq(phoneLoginCodes.ip, ip), gt(phoneLoginCodes.createdAt, hourAgo)));
-      if ((perIp?.n ?? 0) >= MAX_SENDS_PER_IP_PER_HOUR) return 'ip_limit' as const;
+      if ((perIp?.n ?? 0) >= env.LOGIN_OTP_IP_HOURLY_LIMIT) return 'ip_limit' as const;
     }
 
     const [perDay] = await tx
@@ -144,8 +163,8 @@ export async function startPhoneLogin(
     return row!;
   });
 
-  if (recorded === 'ip_limit' || recorded === 'daily_limit') {
-    logger.warn({ ip, limit: recorded }, 'login_code_limit_reached');
+  if (typeof recorded === 'string') {
+    logger.warn({ ip, reason: recorded }, 'login_code_handed_to_firebase');
     return { provider: 'firebase' };
   }
 
@@ -158,6 +177,23 @@ export async function startPhoneLogin(
         .where(eq(phoneLoginCodes.id, recorded.id));
     }
   } catch (err) {
+    if (isTimeout(err)) {
+      // MSG91 was slow, which is not a refusal: the text has often gone out
+      // anyway. Sending a second code through Firebase would leave the
+      // customer holding a first one that can't work, so keep this code live
+      // and say it's on its way. If it never arrives, their resend goes
+      // through Firebase (see the check on the number's latest code above).
+      logger.warn({ err }, 'login_code_send_unconfirmed');
+      await db
+        .update(phoneLoginCodes)
+        .set({ provider: UNCONFIRMED_PROVIDER })
+        .where(eq(phoneLoginCodes.id, recorded.id));
+      return {
+        provider: 'circls',
+        expiresInSec: LOGIN_CODE_TTL_MIN * 60,
+        resendAfterSec: RESEND_COOLDOWN_SEC,
+      };
+    }
     // Nothing was texted: drop the row so it neither counts against the
     // number nor stands as its live code, and let Firebase send this one.
     logger.error({ err }, 'login_code_send_failed');

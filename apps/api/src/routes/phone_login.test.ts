@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 // The daily ceiling sits above the per-IP cap so each limit can be hit alone.
 process.env.MSG91_OTP_ENABLED = 'true';
 process.env.LOGIN_OTP_DAILY_LIMIT = '25';
+process.env.LOGIN_OTP_IP_HOURLY_LIMIT = '20';
 
 const DISABLED_PHONE = '+919000000009';
 
@@ -173,14 +174,37 @@ describe.skipIf(!runIntegration)('consumer phone login (Circls codes)', () => {
     expect(err).toMatchObject({ code: 'too_many_attempts', httpStatus: 429 });
   });
 
-  it('caps codes per number per hour', async () => {
+  it('hands a number past its hourly cap to Firebase rather than locking its owner out', async () => {
     const phone = '+919876543215';
     for (let i = 0; i < 5; i++) {
       await expect(startPhoneLogin(phone, null, at(i * 31))).resolves.toMatchObject({ provider: 'circls' });
     }
-    const err = await errorOf(startPhoneLogin(phone, null, at(5 * 31)));
-    expect(err).toMatchObject({ code: 'rate_limited', httpStatus: 429 });
+    await expect(startPhoneLogin(phone, null, at(5 * 31))).resolves.toEqual({ provider: 'firebase' });
+    expect(send).toHaveBeenCalledTimes(5);
     await expect(startPhoneLogin(phone, null, at(3600 + 1))).resolves.toMatchObject({ provider: 'circls' });
+  });
+
+  it('keeps the code live when MSG91 is slow to answer, and resends through Firebase', async () => {
+    const phone = '+919876543219';
+    send.mockImplementationOnce(async (input) => {
+      sent.push(input);
+      throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+    });
+    // The text may well have gone out: the customer is told it's on its way.
+    await expect(startPhoneLogin(phone, null, at(0))).resolves.toMatchObject({ provider: 'circls' });
+    const [row] = await db.select().from(phoneLoginCodes).where(eq(phoneLoginCodes.phoneE164, phone));
+    expect(row!.provider).toBe('msg91_unconfirmed');
+    const code = lastCode();
+
+    // If it didn't arrive, the resend doesn't ask MSG91 again.
+    await expect(startPhoneLogin(phone, null, at(31))).resolves.toEqual({ provider: 'firebase' });
+    expect(send).toHaveBeenCalledTimes(1);
+    // If it did, it still signs in.
+    await expect(verifyPhoneLogin(phone, code, at(40))).resolves.toEqual({
+      customToken: `token_for_fb_${phone}`,
+    });
+    // Once that code has lapsed, MSG91 is tried again.
+    await expect(startPhoneLogin(phone, null, at(10 * 60 + 1))).resolves.toMatchObject({ provider: 'circls' });
   });
 
   it('hands an IP past its hourly cap to Firebase (carriers share addresses)', async () => {

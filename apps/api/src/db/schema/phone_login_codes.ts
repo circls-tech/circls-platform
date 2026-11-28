@@ -18,7 +18,9 @@ export const phoneLoginCodes = pgTable(
     id: uuidPk(),
     phoneE164: text('phone_e164').notNull(),
     codeHash: text('code_hash').notNull(),
-    // 'msg91' (texted) or 'stub' (logged only — sandbox and tests).
+    // 'msg91' (texted), 'msg91_unconfirmed' (MSG91 didn't answer in time, so
+    // it may or may not have been texted) or 'stub' (logged only — sandbox
+    // and tests).
     provider: text('provider').notNull(),
     // MSG91's request_id for the send, to trace delivery in its reports.
     providerRequestId: text('provider_request_id'),

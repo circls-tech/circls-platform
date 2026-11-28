@@ -8,7 +8,11 @@ import { logger } from '../logger.js';
  */
 export interface LoginCodeSender {
   readonly mode: 'stub' | 'msg91';
-  /** Resolves with MSG91's request id when there is one; throws when the send failed. */
+  /**
+   * Resolves with MSG91's request id when there is one; throws when the send
+   * failed. A `TimeoutError` means MSG91 didn't answer in time, not that it
+   * refused: the text may still have gone out.
+   */
   send(input: { phoneE164: string; code: string; ttlMinutes: number }): Promise<{ requestId?: string }>;
 }
 
