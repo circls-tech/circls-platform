@@ -465,6 +465,54 @@ export interface QrScanResult {
   ticket: QrScanTicket | null;
 }
 
+/** One pass of a booking, as door staff pick from them. Never its code. */
+export interface BookingPass {
+  id: string;
+  /** "Gold", "Bronze · 2 of 2", an arena name. */
+  label: string | null;
+  /** active | used | revoked */
+  status: string;
+  multiUse: boolean;
+  maxScans: number | null;
+  scanCount: number;
+  lastScannedAt: string | null;
+  validFrom: string | null;
+  validUntil: string | null;
+}
+
+/**
+ * The passes a booking holds, in the order they were issued, so door staff
+ * can check in a whole party at once or pick who is here. Tenant-scoped: a
+ * booking of another organisation lists nothing. Revoked passes are left
+ * out (a cancelled or reissued seat is nobody's entry), and the codes are
+ * never returned — they are the credential, and each pass is checked in by
+ * its id instead (`{ ticketId }`).
+ */
+export async function listPassesForBooking(tenantId: string, bookingId: string): Promise<BookingPass[]> {
+  const rows = await db
+    .select()
+    .from(qrTickets)
+    .where(
+      and(
+        eq(qrTickets.tenantId, tenantId),
+        eq(qrTickets.bookingId, bookingId),
+        sql`${qrTickets.status} <> 'revoked'`,
+      ),
+    )
+    .orderBy(qrTickets.createdAt, qrTickets.label);
+  return rows.map((t) => ({
+    id: t.id,
+    label: t.label,
+    status: t.status,
+    multiUse: t.multiUse,
+    maxScans: t.maxScans,
+    scanCount: t.scanCount,
+    lastScannedAt: t.lastScannedAt?.toISOString() ?? null,
+    validFrom: t.validFrom?.toISOString() ?? null,
+    validUntil: t.validUntil?.toISOString() ?? null,
+  }));
+}
+
 /**
  * What identifies the pass being validated: the scanned `code`, or — when door
  * staff found the person by name instead of scanning — the booking or the
@@ -472,7 +520,14 @@ export interface QrScanResult {
  * rows never carry codes (they are the credential), so a desk lookup has only
  * these ids to offer.
  */
-export type QrScanSubject = { code: string } | { bookingId: string } | { userMembershipId: string };
+export type QrScanSubject =
+  | { code: string }
+  | { bookingId: string }
+  | { userMembershipId: string }
+  // One particular pass of a booking, picked from the list door staff are
+  // shown (listPassesForBooking): a party of three can be let in together,
+  // or any of them on their own.
+  | { ticketId: string };
 
 /**
  * Lock the ticket a subject refers to, tenant-scoped. A code is unique; a
@@ -494,6 +549,14 @@ async function lockTicketFor(
       .where(eq(qrTickets.code, subject.code))
       .for('update');
     return t && t.tenantId === tenantId ? t : null;
+  }
+  if ('ticketId' in subject) {
+    const [t] = await tx
+      .select()
+      .from(qrTickets)
+      .where(and(eq(qrTickets.tenantId, tenantId), eq(qrTickets.id, subject.ticketId)))
+      .for('update');
+    return t ?? null;
   }
   const bySubject =
     'bookingId' in subject
@@ -565,7 +628,8 @@ export async function validateQrTicket(
         scanCount: nextCount,
         bookingId: t.bookingId,
         // How the pass was found: a scan / typed code, or a desk lookup.
-        via: 'code' in by ? 'code' : 'bookingId' in by ? 'booking' : 'membership',
+        via:
+          'code' in by ? 'code' : 'ticketId' in by ? 'ticket' : 'bookingId' in by ? 'booking' : 'membership',
       });
     }
 

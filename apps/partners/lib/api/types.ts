@@ -244,6 +244,21 @@ export interface QrScanTicket {
   status: string;
 }
 
+/** One pass of a booking, as door staff pick from them. Never its code. */
+export interface BookingPass {
+  id: string;
+  /** "Gold", "Bronze · 2 of 2", an arena name. */
+  label: string | null;
+  status: 'active' | 'used' | 'revoked';
+  multiUse: boolean;
+  maxScans: number | null;
+  scanCount: number;
+  /** ISO-8601 */
+  lastScannedAt: string | null;
+  validFrom: string | null;
+  validUntil: string | null;
+}
+
 export interface QrScanResult {
   outcome: QrScanOutcome;
   /** null only for not_found. */

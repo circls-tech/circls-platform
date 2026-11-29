@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { EventBooking, EventQuestion, EventTier, QrScanResult } from '@/lib/api/types';
 import { useCancelBookingWithReason, useMyRole, useRefundPreview } from '@/lib/api/queries';
 import { useValidateQrTicket } from '@/lib/api/qr';
@@ -18,6 +18,7 @@ import { refundSentence } from '@/lib/bookings/refund_copy';
 import { type CurrencyCode, currencySymbol, formatMoney } from '@/lib/currency';
 import { downloadCsv, toCsv } from '@/lib/csv';
 import { Badge, Button, Card, Input, StatusPill } from '@/lib/ui';
+import { BookingPassPicker } from './BookingPassPicker';
 import { ConfirmDialog } from './ConfirmDialog';
 
 /** Display a UTC instant in the given zone. Mirrors the event pages' `fmt`. */
@@ -114,6 +115,8 @@ interface RegistrationsTableProps {
   /** When set, the table shows who is through the door, filters on it, and
    *  offers Check in on each row (registered table only). */
   door?: {
+    tenantId: string;
+    /** One click, for a registration with a single ticket. */
     onCheckIn: (booking: EventBooking) => void;
     /** Booking id currently being checked in — its button shows a spinner. */
     checkingInId: string | null;
@@ -162,6 +165,8 @@ function RegistrationsTable({
 }: RegistrationsTableProps) {
   const [query, setQuery] = useState('');
   const [doorFilter, setDoorFilter] = useState<CheckInFilter>('all');
+  /** The registration whose tickets are open for picking, if any. */
+  const [pickingId, setPickingId] = useState<string | null>(null);
   const hasRows = rows.length > 0;
   const hasAnswers = rows.some((b) => answersOf(b).length > 0);
   // Check-in only means something once a registration holds a QR pass; an
@@ -257,7 +262,8 @@ function RegistrationsTable({
             </thead>
             <tbody className="divide-y divide-[#f1f5f9]">
               {shown.map((b) => (
-                <tr key={b.id}>
+                <Fragment key={b.id}>
+                <tr>
                   <td className="py-2.5 pr-4 font-medium text-slate-700">
                     {b.customerName ?? <span className="text-slate-400">—</span>}
                   </td>
@@ -284,22 +290,32 @@ function RegistrationsTable({
                     <td className="py-2.5 pr-4">
                       <span className="flex items-center gap-2 whitespace-nowrap">
                         <CheckInBadge booking={b} tz={tz} />
-                        {(checkInStateOf(b) === 'not_in' || checkInStateOf(b) === 'partial') && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            title={
-                              (b.checkIn?.issued ?? 0) > 1
-                                ? 'Checks in one ticket of this registration'
-                                : 'Check this attendee in'
-                            }
-                            loading={door.checkingInId === b.id}
-                            disabled={door.checkingInId !== null || door.blocked !== null}
-                            onClick={() => door.onCheckIn(b)}
-                          >
-                            Check in
-                          </Button>
-                        )}
+                        {/* Several tickets: open them, to check in the whole party
+                            or whoever of it is here. One ticket: one click. */}
+                        {(checkInStateOf(b) === 'not_in' || checkInStateOf(b) === 'partial') &&
+                          ((b.checkIn?.issued ?? 0) > 1 ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              title="Check in all of this registration's tickets, or pick which"
+                              aria-expanded={pickingId === b.id}
+                              disabled={door.checkingInId !== null}
+                              onClick={() => setPickingId(pickingId === b.id ? null : b.id)}
+                            >
+                              {pickingId === b.id ? 'Close' : 'Check in…'}
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              title="Check this attendee in"
+                              loading={door.checkingInId === b.id}
+                              disabled={door.checkingInId !== null || door.blocked !== null}
+                              onClick={() => door.onCheckIn(b)}
+                            >
+                              Check in
+                            </Button>
+                          ))}
                       </span>
                     </td>
                   )}
@@ -349,6 +365,20 @@ function RegistrationsTable({
                     </td>
                   )}
                 </tr>
+                {showDoor && door && pickingId === b.id && (
+                  <tr>
+                    <td colSpan={99} className="pb-3">
+                      <BookingPassPicker
+                        tenantId={door.tenantId}
+                        bookingId={b.id}
+                        tz={tz}
+                        blocked={door.blocked}
+                        onClose={() => setPickingId(null)}
+                      />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -539,6 +569,7 @@ export function EventRegistrations({
         onCancel={canCancel ? setPendingCancel : undefined}
         cancellingId={cancel.isPending ? cancel.variables?.bookingId ?? null : null}
         door={{
+          tenantId,
           onCheckIn: checkInAttendee,
           checkingInId:
             checkIn.isPending && checkIn.variables && 'bookingId' in checkIn.variables

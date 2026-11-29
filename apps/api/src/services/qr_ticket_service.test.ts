@@ -19,6 +19,7 @@ import { cancelEvent } from './events_service.js';
 import { purchaseMembership } from './memberships_service.js';
 import {
   issueQrTicketsForBooking,
+  listPassesForBooking,
   qrTicketDataUrl,
   revokeQrTicketsForBooking,
   validateQrTicket,
@@ -657,6 +658,44 @@ describe.skipIf(!runIntegration)('qr_ticket_service', () => {
     // Everyone is in: one more pick re-scans a pass rather than failing.
     const again = await validateQrTicket(ctx, subject);
     expect(again).toMatchObject({ outcome: 'valid', ticket: { scanCount: 2 } });
+  });
+
+  it('lists a booking’s passes and checks in the ones picked, by ticket id', async () => {
+    const { event, tier } = await makeEvent(QR_ON);
+    const res = await bookEvent(event.id, { userId, name: 'Party Of Three' }, null, [
+      { tierId: tier.id, quantity: 3 },
+    ]);
+    const ctx = { tenantId, actorUserId: userId };
+
+    const passes = await listPassesForBooking(tenantId, res.booking.id);
+    expect(passes).toHaveLength(3);
+    expect(passes.every((p) => p.status === 'active' && p.scanCount === 0)).toBe(true);
+    // The code is the credential: the list never carries it.
+    expect(passes.every((p) => !('code' in p))).toBe(true);
+    // Another organisation's booking lists nothing.
+    expect(await listPassesForBooking(otherTenantId, res.booking.id)).toEqual([]);
+
+    // The second and third arrive together; the first is still to come.
+    for (const pick of [passes[1]!, passes[2]!]) {
+      const r = await validateQrTicket(ctx, { ticketId: pick.id });
+      expect(r).toMatchObject({ outcome: 'valid', ticket: { id: pick.id, status: 'used' } });
+    }
+    const after = await listPassesForBooking(tenantId, res.booking.id);
+    expect(after.map((p) => p.status)).toEqual(['active', 'used', 'used']);
+    expect(after[1]!.lastScannedAt).not.toBeNull();
+
+    // The same pass again is spent; from another tenant it does not exist.
+    expect((await validateQrTicket(ctx, { ticketId: passes[1]!.id })).outcome).toBe('already_used');
+    expect(
+      await validateQrTicket({ tenantId: otherTenantId, actorUserId: userId }, { ticketId: passes[0]!.id }),
+    ).toMatchObject({ outcome: 'not_found', ticket: null });
+
+    // A revoked pass drops off the list.
+    await revokeQrTicketsForBooking(res.booking.id);
+    expect((await listPassesForBooking(tenantId, res.booking.id)).map((p) => p.status)).toEqual([
+      'used',
+      'used',
+    ]);
   });
 
   it('validating by userMembershipId finds the membership pass and consumes it like a scan', async () => {

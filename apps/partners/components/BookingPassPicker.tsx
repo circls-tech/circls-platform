@@ -1,0 +1,166 @@
+'use client';
+
+import { useState } from 'react';
+import { useBookingPasses, useCheckInPasses } from '@/lib/api/qr';
+import {
+  type PassCheckIn,
+  checkInButtonLabel,
+  checkInSummary,
+  defaultSelection,
+  isWaiting,
+  passName,
+} from '@/lib/checkin/passes';
+import { Badge, Button } from '@/lib/ui';
+
+function fmtTime(iso: string, tz: string) {
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: tz,
+    day: '2-digit',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(new Date(iso));
+}
+
+/**
+ * The tickets one booking holds, to check in together or a few at a time: a
+ * party of three may arrive as three, or as two with one still parking. Every
+ * ticket still to come starts ticked, so the common case is one click
+ * ("Check in all 3"); untick whoever is not here yet. Used on an event's
+ * Registered table and on the Check-in page.
+ */
+export function BookingPassPicker({
+  tenantId,
+  bookingId,
+  tz,
+  blocked,
+  onClose,
+}: {
+  tenantId: string;
+  bookingId: string;
+  tz: string;
+  /** Why nobody can be checked in right now (a suspended organisation). */
+  blocked?: string | null;
+  onClose: () => void;
+}) {
+  const passes = useBookingPasses(tenantId, bookingId);
+  const checkIn = useCheckInPasses(tenantId);
+  /** null = the default: everyone still to come. */
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const [last, setLast] = useState<PassCheckIn[] | null>(null);
+
+  const rows = passes.data ?? [];
+  const waiting = rows.filter(isWaiting);
+  const selected = picked ?? new Set(defaultSelection(rows));
+  const chosen = waiting.filter((p) => selected.has(p.id));
+  const label = checkInButtonLabel(chosen.length, waiting.length);
+  const nameOf = (ticketId: string) => {
+    const i = rows.findIndex((p) => p.id === ticketId);
+    return i >= 0 ? passName(rows[i]!, i) : 'A ticket';
+  };
+  const summary = last ? checkInSummary(last, nameOf) : null;
+
+  function toggle(id: string) {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPicked(next);
+  }
+
+  async function submit() {
+    if (chosen.length === 0) return;
+    setLast(null);
+    const results = await checkIn.mutateAsync(chosen.map((p) => p.id));
+    setLast(results);
+    // The list reloads; whoever is still to come starts ticked again.
+    setPicked(null);
+  }
+
+  return (
+    // Capped in width: inside a wide table it would otherwise stretch past
+    // the visible part and hide each ticket's state.
+    <div className="flex max-w-xl flex-col gap-3 rounded-[var(--radius)] border border-[#e5e7eb] bg-slate-50 p-3">
+      {passes.isPending && <p className="text-sm text-slate-400">Loading tickets…</p>}
+      {passes.isError && (
+        <p role="alert" className="text-sm text-red-600">
+          Couldn&apos;t load this booking&apos;s tickets. Check your connection and try again.
+        </p>
+      )}
+      {passes.data && rows.length === 0 && (
+        <p className="text-sm text-slate-500">No QR pass was issued for this booking, so there is nothing to check in.</p>
+      )}
+
+      {rows.length > 0 && (
+        <ul className="divide-y divide-[#f1f5f9] rounded-[var(--radius)] border border-[#e5e7eb] bg-white">
+          {rows.map((p, i) => {
+            const open = isWaiting(p);
+            return (
+              <li key={p.id}>
+                <label
+                  className={`flex items-center gap-3 px-3 py-2 text-sm ${open && !blocked ? 'cursor-pointer' : 'cursor-default'}`}
+                >
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-[#EE5C2B]"
+                    aria-label={`Check in ${passName(p, i)}`}
+                    checked={open && selected.has(p.id)}
+                    disabled={!open || Boolean(blocked) || checkIn.isPending}
+                    onChange={() => toggle(p.id)}
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{passName(p, i)}</span>
+                  {open ? (
+                    <Badge tone="neutral" label="Not yet" />
+                  ) : (
+                    <Badge
+                      tone="success"
+                      label={p.lastScannedAt ? `In · ${fmtTime(p.lastScannedAt, tz)}` : 'In'}
+                    />
+                  )}
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {summary && summary.admitted > 0 && (
+        <p className="rounded-[var(--radius)] bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+          Checked in {summary.admitted} {summary.admitted === 1 ? 'ticket' : 'tickets'}.
+        </p>
+      )}
+      {summary && summary.problems.length > 0 && (
+        <div role="alert" className="rounded-[var(--radius)] bg-red-50 px-3 py-2 text-sm text-red-600">
+          Not checked in:
+          <ul className="ml-4 list-disc">
+            {summary.problems.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {blocked && <p className="text-sm text-slate-500">{blocked}</p>}
+
+      <div className="flex flex-wrap items-center gap-2">
+        {waiting.length > 0 && (
+          <Button
+            type="button"
+            size="sm"
+            petal="#CDBBF7"
+            disabled={!label || Boolean(blocked)}
+            loading={checkIn.isPending}
+            onClick={() => void submit()}
+          >
+            {label ?? 'Tick who is here'}
+          </Button>
+        )}
+        {passes.data && rows.length > 0 && waiting.length === 0 && (
+          <span className="text-sm text-slate-500">Everyone on this booking is checked in.</span>
+        )}
+        <Button type="button" variant="secondary" size="sm" disabled={checkIn.isPending} onClick={onClose}>
+          {waiting.length === 0 ? 'Done' : 'Close'}
+        </Button>
+      </div>
+    </div>
+  );
+}
