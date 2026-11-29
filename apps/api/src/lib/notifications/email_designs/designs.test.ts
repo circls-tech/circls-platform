@@ -89,6 +89,52 @@ describe('design content', () => {
     expect(bare.text).not.toContain('What it covers');
   });
 
+  it('pass ended: three wordings for the member and the organiser, and the visits row', () => {
+    const member = getEmailDesign('membership.ended')!;
+    const partner = getEmailDesign('partner.membership_ended')!;
+
+    const usedUp = renderDesign(member, { ...shared, ...member.sample });
+    expect(usedUp.subject).toBe('Your pass has ended: Day Passes · 5-visit pass');
+    expect(usedUp.html).toContain('That&rsquo;s all your visits.');
+    expect(usedUp.html).toContain('you&rsquo;ve used all 5 visits on your pass with');
+    expect(usedUp.html).toContain('Visits used');
+    expect(usedUp.html).toContain('5 of 5');
+    expect(usedUp.html).toContain('href="https://circls.app/memberships/0193a2b4-0000-7000-8000-000000071440"');
+    // The plain-text alternative is what goes out until the design is switched on.
+    expect(usedUp.text).toContain('Plan: Day Passes · 5-visit pass\nVisits used: 5 of 5\nStarted: Mon 6 Oct, 5:30 PM\nEnded: Sun 2 Nov, 11:59 PM\n');
+    expect(usedUp.text).not.toContain('‌');
+
+    // A plain pass whose time ran out: no visits row, the default wording.
+    const plain = { usedUp: false, visitsText: '', visitsUsedText: '', visitsLine: '' };
+    const ended = renderDesign(member, { ...shared, ...member.sample, ...plain });
+    expect(ended.html).toContain('Your pass has ended.');
+    expect(ended.html).not.toContain('Visits used');
+    expect(ended.text).toContain('Plan: Day Passes · 5-visit pass\nStarted:');
+
+    const unused = renderDesign(member, {
+      ...shared,
+      ...member.sample,
+      ...plain,
+      unused: true,
+      startLabel: 'Bought',
+      endLabel: 'Use by',
+    });
+    expect(unused.html).toContain('Your pass ran out.');
+    expect(unused.html).toContain('ran out before it was used.');
+    expect(unused.html).toContain('>Use by<');
+
+    const toOrg = renderDesign(partner, { ...shared, ...partner.sample });
+    expect(toOrg.subject).toBe('Pass ended: Ananya Rao · Day Passes · 5-visit pass');
+    expect(toOrg.html).toContain('A pass is all used up.');
+    expect(toOrg.html).toContain('has used all 5 visits on their pass');
+    expect(toOrg.html).toContain('href="https://partners.circls.app/settings/notifications"');
+    expect(toOrg.text).toContain('Hi Kabir,\n\nAnanya Rao has used all 5 visits on their pass, so it has ended.');
+    const orgEnded = renderDesign(partner, { ...shared, ...partner.sample, ...plain });
+    expect(orgEnded.html).toContain('A member&rsquo;s pass has ended.');
+    const orgUnused = renderDesign(partner, { ...shared, ...partner.sample, ...plain, unused: true });
+    expect(orgUnused.html).toContain('A pass ran out unused.');
+  });
+
   it('escapes customer- and partner-supplied text in the HTML', () => {
     const d = getEmailDesign('partner.booking_confirmed')!;
     const out = renderDesign(d, { ...shared, ...d.sample, customerFirst: '<script>x</script>' });
@@ -106,7 +152,7 @@ describe('design content', () => {
   it('every MSG91 slug is unique and admin designs have none', () => {
     const slugs = EMAIL_DESIGNS.flatMap((d) => (d.msg91Slug ? [d.msg91Slug] : []));
     expect(new Set(slugs).size).toBe(slugs.length);
-    expect(slugs).toHaveLength(7);
+    expect(slugs).toHaveLength(9);
     for (const d of EMAIL_DESIGNS.filter((x) => x.key.startsWith('admin.'))) expect(d.msg91Slug).toBeUndefined();
   });
 
@@ -152,10 +198,15 @@ describe('msg91TemplateId — a design uses its own template only once switched 
   it('"all" leaves a listed-only design on the generic template until its key is named', async () => {
     let m = await load({ MSG91_EMAIL_DESIGNS: ['all'] });
     expect(m.msg91TemplateId('partner.payout_sent')).toBeUndefined();
+    expect(m.msg91TemplateId('membership.ended')).toBeUndefined();
+    expect(m.msg91TemplateId('partner.membership_ended')).toBeUndefined();
     expect(m.msg91TemplateId('booking.confirmed')).toBe('circls_booking_confirmed');
     vi.resetModules();
-    m = await load({ MSG91_EMAIL_DESIGNS: ['all', 'partner.payout_sent'] });
+    m = await load({ MSG91_EMAIL_DESIGNS: ['all', 'partner.payout_sent', 'membership.ended'] });
     expect(m.msg91TemplateId('partner.payout_sent')).toBe('circls_partner_payout_sent');
+    expect(m.msg91TemplateId('membership.ended')).toBe('circls_pass_ended');
+    // Each listed-only design is switched on by its own key.
+    expect(m.msg91TemplateId('partner.membership_ended')).toBeUndefined();
   });
 
   it('an explicit slug mapping wins and counts as switched on', async () => {

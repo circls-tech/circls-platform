@@ -70,6 +70,45 @@ const variants: Array<{ key: string; label: string; vars: Record<string, unknown
       remainingText: '₹8,580',
     },
   },
+  {
+    key: 'membership.ended',
+    label: 'its time ran out',
+    vars: {
+      usedUp: false,
+      planName: 'Monthly Turf Pass',
+      customerLine: 'Your pass with Bandra Sports Club has ended.',
+      visitsText: '',
+      visitsUsedText: '',
+      visitsLine: '',
+    },
+  },
+  {
+    key: 'membership.ended',
+    label: 'never used before its use-by date',
+    vars: {
+      usedUp: false,
+      unused: true,
+      planName: 'Day Passes · 1-day pass',
+      customerLine: 'Your pass with Bandra Sports Club ran out before it was used.',
+      visitsText: '',
+      visitsUsedText: '',
+      visitsLine: '',
+      startLabel: 'Bought',
+      endLabel: 'Use by',
+    },
+  },
+  {
+    key: 'partner.membership_ended',
+    label: 'its time ran out',
+    vars: {
+      usedUp: false,
+      planName: 'Monthly Turf Pass',
+      partnerLine: 'Ananya Rao’s pass has ended.',
+      visitsText: '',
+      visitsUsedText: '',
+      visitsLine: '',
+    },
+  },
   { key: 'admin.payouts_reminder', label: 'Wednesday, payout day', vars: { payoutDay: true } },
 ];
 
