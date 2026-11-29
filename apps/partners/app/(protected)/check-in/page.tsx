@@ -10,6 +10,8 @@ import {
   type CheckInCandidate,
   type CheckInCandidateKind,
   type CheckInSubject,
+  AWAITING_PAYMENT_NOTICE,
+  CHECKOUT_DROPPED_NOTICE,
   NO_PASS_DETAIL,
   NO_PASS_TITLE,
   OUTCOME_META,
@@ -96,8 +98,28 @@ function CheckInInner() {
   /** A booking with several tickets, open for picking who is here. */
   const [party, setParty] = useState<{ bookingId: string; name: string } | null>(null);
 
-  function pick(c: CheckInCandidate, consume: boolean) {
+  /** Asking again whether someone listed as still paying has paid by now. */
+  const [asking, setAsking] = useState(false);
+
+  async function pick(c: CheckInCandidate, consume: boolean) {
     setPickedName(c.name);
+    if (c.awaitingPayment) {
+      // The list may be a minute old, and paying takes less. Load it again
+      // and go by what it says now, not by what it said when they were found.
+      setErr(null);
+      setAsking(true);
+      const fresh = await candidates.refetch();
+      setAsking(false);
+      // If the members couldn't be reloaded, let the server answer instead.
+      if (!fresh.isError && fresh.data && fresh.data.failed.length === 0) {
+        const now = fresh.data.all.find((x) => x.key === c.key);
+        if (!now || now.awaitingPayment) {
+          setErr(`${c.name} ${now ? AWAITING_PAYMENT_NOTICE : CHECKOUT_DROPPED_NOTICE}`);
+          setErrByName(true);
+          return;
+        }
+      }
+    }
     void run(c.subject, consume);
   }
 
@@ -262,6 +284,11 @@ function CheckInInner() {
                         <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">
                           {KIND_LABEL[c.kind]}
                         </span>
+                        {c.awaitingPayment && (
+                          <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                            Awaiting payment
+                          </span>
+                        )}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500">{holdingLine(c, resolveTz)}</p>
                     </div>
@@ -270,8 +297,8 @@ function CheckInInner() {
                         type="button"
                         variant="secondary"
                         size="sm"
-                        disabled={validate.isPending}
-                        onClick={() => pick(c, false)}
+                        disabled={validate.isPending || asking}
+                        onClick={() => void pick(c, false)}
                       >
                         Peek
                       </Button>
@@ -279,14 +306,14 @@ function CheckInInner() {
                         type="button"
                         size="sm"
                         petal="#CDBBF7"
-                        disabled={validate.isPending || suspended}
+                        disabled={validate.isPending || asking || suspended}
                         onClick={() => {
                           // Several tickets on one booking: open them, to check in
                           // the whole party or whoever of it is here.
                           if (c.progress && c.progress.issued > 1 && 'bookingId' in c.subject) {
                             setParty({ bookingId: c.subject.bookingId, name: c.name });
                           } else {
-                            pick(c, true);
+                            void pick(c, true);
                           }
                         }}
                       >

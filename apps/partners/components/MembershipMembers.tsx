@@ -123,7 +123,10 @@ export function MembershipMembers({
   onWalkInOpenChange,
 }: MembershipMembersProps) {
   const [tab, setTab] = useState<MemberStatus>('active');
-  const { data, isLoading, isFetching, error } = useMembershipPurchases(
+  // `isPlaceholderData`: the rows on screen still belong to the tab being
+  // left. Not `isFetching`, which is also true every time the list quietly
+  // reloads itself while a checkout on it is open.
+  const { data, isLoading, isPlaceholderData: switching, error } = useMembershipPurchases(
     tenantId,
     membershipId,
     tab,
@@ -183,7 +186,9 @@ export function MembershipMembers({
   // mid-fetch, while the rows still belong to the tab being left.
   const listed = counts[tab];
   const truncated =
-    !isFetching && data != null && rows.length >= data.limit && listed > rows.length;
+    !switching && data != null && rows.length >= data.limit && listed > rows.length;
+  /** Passes on this tab whose checkout is still open. */
+  const awaiting = switching ? 0 : rows.filter((r) => r.awaitingPayment).length;
 
   // The tier the new member lands on: the one picked, else the cheapest — the
   // same default the API applies when none is sent. Its price is what the
@@ -343,12 +348,8 @@ export function MembershipMembers({
     // pass now would leave them paying for a pass they no longer get.
     if (p2.awaitingPayment) {
       return (
-        <span
-          className="text-xs text-slate-500"
-          title="The customer has started checkout but not paid. The pass becomes a member once the payment arrives, and is removed by itself if they don't pay."
-        >
-          Checkout in progress
-        </span>
+        // Why is said above the list, where a phone can read it too.
+        <span className="text-xs text-slate-500">Checkout in progress</span>
       );
     }
     if (editingId === p2.userMembershipId) {
@@ -683,6 +684,18 @@ export function MembershipMembers({
         </p>
       )}
 
+      {/* Said in words on the page, not in a tooltip: on a phone there is no
+          hover, and a row with no buttons needs its reason. */}
+      {awaiting > 0 && (
+        <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {awaiting === 1
+            ? '1 pass is awaiting payment: the customer has started checkout but not paid yet. It'
+            : `${awaiting} passes are awaiting payment: the customer has started checkout but not paid yet. Each`}{' '}
+          becomes a membership as soon as the payment arrives, and is removed by itself if they
+          don&apos;t pay. This list updates on its own.
+        </p>
+      )}
+
       {rows.length === 0 ? (
         <p className="py-6 text-center text-sm text-slate-400">{EMPTY_TAB[tab]}</p>
       ) : (
@@ -690,9 +703,9 @@ export function MembershipMembers({
          them off the page. */
       <div
         className={`max-h-[60vh] overflow-y-auto transition-opacity ${
-          isFetching ? 'opacity-60' : ''
+          switching ? 'opacity-60' : ''
         }`}
-        aria-busy={isFetching}
+        aria-busy={switching}
       >
         {/* Phones: one card per buyer — a seven-column table is unreadable there. */}
         <ul className="flex flex-col gap-2 md:hidden">

@@ -36,7 +36,18 @@ export interface CheckInCandidate {
   tz?: string;
   /** Event registrations: passes scanned so far, of those issued. */
   progress?: { issued: number; admitted: number };
+  /** Memberships: the checkout was still open when the list was loaded, so
+   *  there was no pass yet. They stay findable, so staff can see why, and the
+   *  page asks again before it checks them in. */
+  awaitingPayment?: boolean;
 }
+
+/** What the desk is told about someone picked whose checkout is still open. */
+export const AWAITING_PAYMENT_NOTICE =
+  'has not paid yet: their checkout is still open, so there is no pass to check in. Try again once the payment has gone through.';
+/** …and about one whose checkout has since been dropped. */
+export const CHECKOUT_DROPPED_NOTICE =
+  'did not finish paying, so that membership was never started. There is nothing to check in.';
 
 /** What door staff should do for each outcome, colour-coded for at-a-glance calls. */
 export const OUTCOME_META: Record<
@@ -198,7 +209,7 @@ export function eventCandidates(
   return out;
 }
 
-/** One candidate per active member of a plan. */
+/** One candidate per active member of a plan, those still paying included. */
 export function memberCandidates(
   plan: Pick<Membership, 'name'>,
   rows: MembershipPurchase[],
@@ -206,8 +217,7 @@ export function memberCandidates(
   const out: CheckInCandidate[] = [];
   for (const m of rows) {
     const name = clean(m.buyerName);
-    // A pass still at checkout has no QR to check in: not a member yet.
-    if (!name || m.awaitingPayment) continue;
+    if (!name) continue;
     out.push({
       key: `membership:${m.userMembershipId}`,
       name,
@@ -215,6 +225,10 @@ export function memberCandidates(
       kind: 'membership',
       holding: m.tierName ? `${plan.name} — ${m.tierName}` : plan.name,
       subject: { userMembershipId: m.userMembershipId },
+      // Still at checkout: listed and marked, not left out. Someone paying at
+      // the desk is searched for while they pay, and leaving them out of a
+      // list that is then reused would keep them unfindable after they paid.
+      ...(m.awaitingPayment ? { awaitingPayment: true } : {}),
     });
   }
   return out;

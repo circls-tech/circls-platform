@@ -75,6 +75,13 @@ A few things to know about **Find by name**:
   when QR tickets were off for that arena, tier or plan at the time they
   booked, and for **court bookings you take at the desk**, which never issue a
   pass.
+- A membership the customer is **still paying for** is listed too, marked
+  **Awaiting payment**. Pick it and the page checks again whether the payment
+  has arrived: if it has, they are checked in as usual; if not, it tells you
+  they have not paid yet, and nothing is spent. This is what you see when
+  someone buys a pass on their phone at your desk — search for them again once
+  they have paid. See [Memberships → Managing a plan's
+  members](/help/memberships).
 - If part of the list couldn't be loaded, or a plan has more members than the
   lookup can hold, the card says who is missing rather than quietly finding
   nobody.

@@ -194,7 +194,8 @@ export async function listMembershipPurchases(
              where um.payment_id is not null
                and x.payment_id = um.payment_id
                and x.status <> 'cancelled') as purchase_passes,
-           (um.status = 'active' and b.status = 'pending') as awaiting_payment
+           (um.status = 'active' and b.status = 'pending') as awaiting_payment,
+           b.status as booking_status
     from user_memberships um
     join memberships m on m.id = um.membership_id
     left join bookings b on b.id = um.booking_id
@@ -217,9 +218,15 @@ export async function listMembershipPurchases(
       null,
     tierName: (r['tier_name'] as string | null) ?? null,
     external: r['user_id'] === null,
-    // Nothing to hand back until the money has actually arrived.
+    // Only where there is money to hand back: not before it has arrived
+    // (booking still pending), and not once it has gone back or never came
+    // (booking cancelled — a refunded member the partner reactivated, or a
+    // checkout that was dropped).
     refundable:
-      r['payment_id'] !== null && r['status'] !== 'cancelled' && r['awaiting_payment'] !== true,
+      r['payment_id'] !== null &&
+      r['status'] !== 'cancelled' &&
+      r['booking_status'] !== 'pending' &&
+      r['booking_status'] !== 'cancelled',
     // bigint comes back from pg as a string.
     paidPaise: r['desk_paid_paise'] == null ? null : Number(r['desk_paid_paise']),
     paymentMethod: (r['desk_payment_method'] as DeskPaymentMethod | null) ?? null,
@@ -773,6 +780,31 @@ export async function addExternalMember(
 }
 
 /**
+ * Refuse to change a pass whose checkout is still open. It is not a member
+ * yet: the customer is paying for the whole purchase as they ordered it, so
+ * ending or re-dating one pass now would leave them charged for something
+ * they no longer get. It settles by itself — the payment confirms it, or the
+ * abandoned-cart sweep cancels it.
+ */
+async function assertNotAwaitingPayment(um: {
+  status: string;
+  bookingId: string | null;
+}): Promise<void> {
+  if (um.status !== 'active' || !um.bookingId) return;
+  const [b] = await db
+    .select({ status: bookings.status })
+    .from(bookings)
+    .where(eq(bookings.id, um.bookingId))
+    .limit(1);
+  if (b?.status === 'pending') {
+    throw new Conflict(
+      'This pass is still being paid for. It becomes a membership when the payment arrives, and is removed by itself if the customer does not pay.',
+      'membership_awaiting_payment',
+    );
+  }
+}
+
+/**
  * Refund a member's purchase and end their membership.
  *
  * Cancelling a member only frees their seat — it never moved money, which is
@@ -810,6 +842,8 @@ export async function refundMember(
   if (existing.um.status === 'cancelled') {
     throw new Conflict('This membership is already cancelled', 'member_already_cancelled');
   }
+  // Nothing has been paid yet, so there is nothing to hand back.
+  await assertNotAwaitingPayment(existing.um);
   if (!existing.um.paymentId) {
     throw new Conflict(
       'circls took no money for this membership, so there is nothing to refund — cancel it instead',
@@ -924,6 +958,7 @@ export async function updateMember(
     if (!existing || existing.tenantId !== ctx.tenantId) {
       throw new NotFound('Member not found', 'member_not_found');
     }
+    await assertNotAwaitingPayment(existing.um);
 
     const startsAt = input.startsAt ?? existing.um.startsAt;
     const endsAt = input.endsAt ?? existing.um.endsAt;

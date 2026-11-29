@@ -124,6 +124,9 @@ export function useUpdateMember(tenantId: string) {
   });
 }
 
+/** How often the members list is reloaded while a checkout on it is open. */
+const AWAITING_PAYMENT_POLL_MS = 10_000;
+
 /**
  * Members of a plan, in one state. The counts cover all three states whichever
  * one is being listed, so the tabs can show their sizes without fetching them.
@@ -147,6 +150,11 @@ export function useMembershipPurchases(
     // Switching tabs keeps the previous tab's rows on screen until the new
     // ones arrive, so the panel doesn't collapse to a spinner and back.
     placeholderData: (prev) => prev,
+    // A pass still at checkout settles without the partner doing anything —
+    // paid, or dropped — so while one is listed, keep asking. Otherwise the
+    // row would say "Awaiting payment" until the page was reloaded.
+    refetchInterval: (query) =>
+      query.state.data?.rows.some((r) => r.awaitingPayment) ? AWAITING_PAYMENT_POLL_MS : false,
   });
 }
 
