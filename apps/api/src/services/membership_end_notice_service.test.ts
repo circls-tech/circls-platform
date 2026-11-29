@@ -4,6 +4,8 @@ const { closeDb, db, pingDb } = await import('../db/client.js');
 const { platformSettings, tenants, users } = await import('../db/schema/index.js');
 const { eq, sql } = await import('drizzle-orm');
 const { renderTemplate } = await import('../lib/notifications/templates.js');
+const { renderEmail } = await import('../lib/notifications/email_designs/index.js');
+const { stripZeroWidth } = await import('../lib/notifications/email_format.js');
 const { MEMBERSHIP_END_NOTICE_CURSOR, membershipEndedPayload, notifyEndedMemberships } = await import(
   './membership_end_notice_service.js'
 );
@@ -213,8 +215,9 @@ describe('pass-ended copy', () => {
   const payload = membershipEndedPayload(base);
 
   it('gives the end to the minute, in the venue’s own time', () => {
-    expect(payload['startedAt']).toBe('Sun 29 Nov, 4:00 PM');
-    expect(payload['endedAt']).toBe('Sun 29 Nov, 6:00 PM');
+    // (Invisible characters after each number keep mail apps from linking the date.)
+    expect(stripZeroWidth(payload['startedAt'])).toBe('Sun 29 Nov, 4:00 PM');
+    expect(stripZeroWidth(payload['endedAt'])).toBe('Sun 29 Nov, 6:00 PM');
   });
 
   it('renders for the member and for the organiser', () => {
@@ -222,25 +225,32 @@ describe('pass-ended copy', () => {
     expect(sms.body).toBe(
       'Circls: Your pass with Bandra Sports Club (Day Passes · 2-hour pass) ended on Sun 29 Nov, 6:00 PM.',
     );
-    const mail = renderTemplate('email', 'membership.ended', payload);
+    const mail = renderEmail('membership.ended', payload);
     expect(mail.subject).toBe('Your pass has ended: Day Passes · 2-hour pass');
-    expect(mail.body).toContain('Your pass with Bandra Sports Club has ended.');
-    expect(mail.body).toContain('Started: Sun 29 Nov, 4:00 PM\nEnded: Sun 29 Nov, 6:00 PM');
-    expect(mail.body).not.toContain('Visits used');
-    expect(mail.body).toContain('/memberships/plan-1');
-    const partner = renderTemplate('email', 'partner.membership_ended', { ...payload, greetingName: 'Kabir' });
+    expect(mail.text).toContain('Your pass with Bandra Sports Club has ended.');
+    expect(mail.text).toContain('Started: Sun 29 Nov, 4:00 PM\nEnded: Sun 29 Nov, 6:00 PM');
+    expect(mail.text).not.toContain('Visits used');
+    expect(mail.text).toContain('/memberships/plan-1');
+    // The branded version says the same, from the same variables.
+    expect(mail.html).toContain('Your pass has ended.');
+    expect(mail.html).toContain('<strong style="color:#17151D">Bandra Sports Club</strong> has ended.');
+    expect(mail.html).not.toContain('Visits used');
+    const partner = renderEmail('partner.membership_ended', { ...payload, greetingName: 'Kabir' });
     expect(partner.subject).toBe('Pass ended: Asha · Day Passes · 2-hour pass');
-    expect(partner.body).toContain('Hi Kabir,');
-    expect(partner.body).toContain('Asha’s pass has ended.');
+    expect(partner.text).toContain('Hi Kabir,');
+    expect(partner.text).toContain('Asha’s pass has ended.');
   });
 
   it('says a punch pass was used up, with the count', () => {
     const p = membershipEndedPayload({ ...base, reason: 'used_up', visitsUsed: 5, visitsTotal: 5 });
-    const mail = renderTemplate('email', 'membership.ended', p);
-    expect(mail.body).toContain('You’ve used all 5 visits on your pass with Bandra Sports Club, so it has ended.');
-    expect(mail.body).toContain('Plan: Day Passes · 2-hour pass\nVisits used: 5 of 5\nStarted:');
-    const partner = renderTemplate('email', 'partner.membership_ended', { ...p, greetingName: 'Kabir' });
-    expect(partner.body).toContain('Asha has used all 5 visits on their pass, so it has ended.');
+    const mail = renderEmail('membership.ended', p);
+    expect(mail.text).toContain('You’ve used all 5 visits on your pass with Bandra Sports Club, so it has ended.');
+    expect(mail.text).toContain('Plan: Day Passes · 2-hour pass\nVisits used: 5 of 5\nStarted:');
+    const partner = renderEmail('partner.membership_ended', { ...p, greetingName: 'Kabir' });
+    expect(partner.text).toContain('Asha has used all 5 visits on their pass, so it has ended.');
+    expect(mail.html).toContain('That&rsquo;s all your visits.');
+    expect(mail.html).toContain('you&rsquo;ve used all 5 visits on your pass with');
+    expect(partner.html).toContain('A pass is all used up.');
     expect(renderTemplate('sms', 'membership.ended', p).body).toBe(
       "Circls: You've used all 5 visits on your pass with Bandra Sports Club (Day Passes · 2-hour pass).",
     );
@@ -248,8 +258,9 @@ describe('pass-ended copy', () => {
 
   it('says a pass that was never started ran out unused', () => {
     const p = membershipEndedPayload({ ...base, reason: 'unused' });
-    const mail = renderTemplate('email', 'membership.ended', p);
-    expect(mail.body).toContain('Your pass with Bandra Sports Club ran out before it was used.');
-    expect(mail.body).toContain('Bought: Sun 29 Nov, 4:00 PM\nUse by: Sun 29 Nov, 6:00 PM');
+    const mail = renderEmail('membership.ended', p);
+    expect(mail.text).toContain('Your pass with Bandra Sports Club ran out before it was used.');
+    expect(mail.html).toContain('Your pass ran out.');
+    expect(mail.text).toContain('Bought: Sun 29 Nov, 4:00 PM\nUse by: Sun 29 Nov, 6:00 PM');
   });
 });

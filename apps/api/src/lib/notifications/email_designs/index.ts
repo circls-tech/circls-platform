@@ -20,8 +20,14 @@ import {
   adminPayoutsReminder,
   adminSupportRequested,
 } from './admin.js';
-import { bookingCancelled, bookingConfirmed, bookingRefunded } from './consumer.js';
-import { listingApproved, listingRejected, partnerBookingConfirmed, partnerPayoutSent } from './partner.js';
+import { bookingCancelled, bookingConfirmed, bookingRefunded, membershipEnded } from './consumer.js';
+import {
+  listingApproved,
+  listingRejected,
+  partnerBookingConfirmed,
+  partnerMembershipEnded,
+  partnerPayoutSent,
+} from './partner.js';
 import type { EmailDesign } from './types.js';
 
 export type { EmailDesign } from './types.js';
@@ -30,10 +36,12 @@ export const EMAIL_DESIGNS: readonly EmailDesign[] = [
   bookingConfirmed,
   bookingCancelled,
   bookingRefunded,
+  membershipEnded,
   partnerBookingConfirmed,
   listingApproved,
   listingRejected,
   partnerPayoutSent,
+  partnerMembershipEnded,
   adminListingSubmitted,
   adminPayoutsReminder,
   adminOrgSignup,
