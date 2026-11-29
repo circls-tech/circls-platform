@@ -123,7 +123,10 @@ export function MembershipMembers({
   onWalkInOpenChange,
 }: MembershipMembersProps) {
   const [tab, setTab] = useState<MemberStatus>('active');
-  const { data, isLoading, isFetching, error } = useMembershipPurchases(
+  // `isPlaceholderData`: the rows on screen still belong to the tab being
+  // left. Not `isFetching`, which is also true every time the list quietly
+  // reloads itself while a checkout on it is open.
+  const { data, isLoading, isPlaceholderData: switching, error } = useMembershipPurchases(
     tenantId,
     membershipId,
     tab,
@@ -183,7 +186,9 @@ export function MembershipMembers({
   // mid-fetch, while the rows still belong to the tab being left.
   const listed = counts[tab];
   const truncated =
-    !isFetching && data != null && rows.length >= data.limit && listed > rows.length;
+    !switching && data != null && rows.length >= data.limit && listed > rows.length;
+  /** Passes on this tab whose checkout is still open. */
+  const awaiting = switching ? 0 : rows.filter((r) => r.awaitingPayment).length;
 
   // The tier the new member lands on: the one picked, else the cheapest — the
   // same default the API applies when none is sent. Its price is what the
@@ -328,8 +333,25 @@ export function MembershipMembers({
     );
   }
 
+  /**
+   * The status badge. A pass whose checkout is still open is not a member yet,
+   * whatever its row says, so it gets its own wording.
+   */
+  function statusPill(p2: MembershipPurchase) {
+    return <StatusPill status={p2.awaitingPayment ? 'awaiting_payment' : p2.status} />;
+  }
+
   /** Edit / cancel controls for one member, shared by both layouts. */
   function rowActions(p2: MembershipPurchase) {
+    // Nothing to do while the customer is still paying: it becomes a member
+    // when the payment lands and clears itself if they walk away. Ending one
+    // pass now would leave them paying for a pass they no longer get.
+    if (p2.awaitingPayment) {
+      return (
+        // Why is said above the list, where a phone can read it too.
+        <span className="text-xs text-slate-500">Checkout in progress</span>
+      );
+    }
     if (editingId === p2.userMembershipId) {
       return (
         <span className="flex flex-wrap items-center gap-1">
@@ -662,6 +684,18 @@ export function MembershipMembers({
         </p>
       )}
 
+      {/* Said in words on the page, not in a tooltip: on a phone there is no
+          hover, and a row with no buttons needs its reason. */}
+      {awaiting > 0 && (
+        <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {awaiting === 1
+            ? '1 pass is awaiting payment: the customer has started checkout but not paid yet. It'
+            : `${awaiting} passes are awaiting payment: the customer has started checkout but not paid yet. Each`}{' '}
+          becomes a membership as soon as the payment arrives, and is removed by itself if they
+          don&apos;t pay. This list updates on its own.
+        </p>
+      )}
+
       {rows.length === 0 ? (
         <p className="py-6 text-center text-sm text-slate-400">{EMPTY_TAB[tab]}</p>
       ) : (
@@ -669,9 +703,9 @@ export function MembershipMembers({
          them off the page. */
       <div
         className={`max-h-[60vh] overflow-y-auto transition-opacity ${
-          isFetching ? 'opacity-60' : ''
+          switching ? 'opacity-60' : ''
         }`}
-        aria-busy={isFetching}
+        aria-busy={switching}
       >
         {/* Phones: one card per buyer — a seven-column table is unreadable there. */}
         <ul className="flex flex-col gap-2 md:hidden">
@@ -691,7 +725,7 @@ export function MembershipMembers({
                   <p className="truncate text-xs text-slate-500">{p.buyerContact}</p>
                   {noteLine(p)}
                 </div>
-                <StatusPill status={p.status} />
+                {statusPill(p)}
               </div>
               <dl className="mt-2 flex flex-col gap-0.5 text-xs text-slate-600">
                 <div className="flex justify-between gap-2">
@@ -744,9 +778,7 @@ export function MembershipMembers({
                   <td className="py-2.5 pr-4 text-slate-700">{p.buyerContact}</td>
                   <td className="py-2.5 pr-4 text-slate-700">{p.tierName ?? '—'}</td>
                   <td className="py-2.5 pr-4 text-slate-700">{paidCell(p)}</td>
-                  <td className="py-2.5 pr-4">
-                    <StatusPill status={p.status} />
-                  </td>
+                  <td className="py-2.5 pr-4">{statusPill(p)}</td>
                   <td className="py-2.5 pr-4 whitespace-nowrap text-slate-700">
                     {validCell(p)}
                   </td>

@@ -610,6 +610,13 @@
       "when": 1785866800000,
       "tag": "0088_membership_multi_pass_purchase",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1785946800000,
+      "tag": "0089_cancel_abandoned_membership_passes",
+      "breakpoints": true
     }
   ]
 }

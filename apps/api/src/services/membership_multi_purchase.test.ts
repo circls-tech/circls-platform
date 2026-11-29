@@ -37,9 +37,8 @@ vi.mock('./payments_service.js', async (importOriginal) => {
 const { closeDb, db, pingDb } = await import('../db/client.js');
 const { tenants, users } = await import('../db/schema/index.js');
 const { sql } = await import('drizzle-orm');
-const { createMembership, listMembershipPurchases, purchaseMembership, refundMember } = await import(
-  './memberships_service.js'
-);
+const { createMembership, listMembershipPurchases, purchaseMembership, refundMember, updateMember } =
+  await import('./memberships_service.js');
 const { listTiers } = await import('./membership_tiers_service.js');
 const { issueQrTicketsForBooking } = await import('./qr_ticket_service.js');
 const { MAX_PASSES_PER_PURCHASE } = await import('../lib/membership_purchase.js');
@@ -188,6 +187,22 @@ describe.skipIf(!runIntegration)('buying several passes in one purchase', () => 
 
     // Nothing is issued until the payment lands…
     expect(rows.every((r) => r.tickets === 0)).toBe(true);
+    // …and until then the partner's list says so, and offers no refund.
+    const unpaid = await listMembershipPurchases(tenantId, p.id);
+    expect(unpaid).toHaveLength(4);
+    expect(unpaid.every((m) => m.awaitingPayment && !m.refundable)).toBe(true);
+    // The customer is paying for all four: none can be ended, re-dated or
+    // refunded from under them, whichever app asks.
+    const one = res.userMembershipIds[1]!;
+    const awaiting = { code: 'membership_awaiting_payment' };
+    await expect(
+      updateMember({ tenantId, actorUserId }, one, p.id, { status: 'cancelled' }),
+    ).rejects.toMatchObject(awaiting);
+    await expect(
+      updateMember({ tenantId, actorUserId }, one, p.id, { endsAt: new Date(Date.now() + 90 * 86_400_000) }),
+    ).rejects.toMatchObject(awaiting);
+    await expect(refundMember({ tenantId, actorUserId }, one, p.id, 'too soon')).rejects.toMatchObject(awaiting);
+    expect((await passes(res.userMembershipIds)).every((r) => r.status === 'active')).toBe(true);
     // …and then every pass gets its own QR, once, however often the capture is replayed.
     await db.execute(sql`update bookings set status = 'confirmed' where id = ${bookingId}::uuid`);
     expect(await issueQrTicketsForBooking(bookingId)).toHaveLength(4);
@@ -197,7 +212,23 @@ describe.skipIf(!runIntegration)('buying several passes in one purchase', () => 
     // The partner's member list shows each pass, and that four share a payment.
     const listed = await listMembershipPurchases(tenantId, p.id);
     expect(listed).toHaveLength(4);
-    expect(listed.every((m) => m.purchasePasses === 4 && m.refundable)).toBe(true);
+    expect(listed.every((m) => m.purchasePasses === 4 && m.refundable && !m.awaitingPayment)).toBe(true);
+    // Paid for, they are the partner's to manage again.
+    await updateMember({ tenantId, actorUserId }, one, p.id, { status: 'cancelled' });
+    const after = await listMembershipPurchases(tenantId, p.id, 'active');
+    expect(after).toHaveLength(3);
+    expect(after.every((m) => m.purchasePasses === 3)).toBe(true);
+  });
+
+  it('offers no refund once the booking behind a pass is cancelled', async () => {
+    const p = await plan('Back again', [{ name: 'Monthly', pricePaise: 500000 }]);
+    const res = await purchaseMembership({ membershipId: p.id, userId: buyerId, membershipTierId: p.tier('Monthly') });
+    const [row] = await passes(res.userMembershipIds);
+    // A refunded member the partner reactivated, or a pass left standing by a
+    // checkout that was dropped: active, with the booking behind it cancelled.
+    await db.execute(sql`update bookings set status = 'cancelled' where id = ${row!.booking_id}::uuid`);
+    const [listed] = await listMembershipPurchases(tenantId, p.id);
+    expect(listed).toMatchObject({ status: 'active', refundable: false, awaitingPayment: false });
   });
 
   it('a refund hands the whole payment back, so every pass of the purchase ends', async () => {
@@ -207,6 +238,8 @@ describe.skipIf(!runIntegration)('buying several passes in one purchase', () => 
       userId: buyerId,
       lines: [{ membershipTierId: p.tier('Group Pass'), quantity: 5 }],
     });
+    const [first] = await passes([res.userMembershipIds[0]!]);
+    await db.execute(sql`update bookings set status = 'confirmed' where id = ${first!.booking_id}::uuid`);
     // Refund the third pass; all five came from one payment.
     const out = await refundMember({ tenantId, actorUserId }, res.userMembershipIds[2]!, p.id, 'Group cancelled');
     expect(out.passesEnded).toBe(5);

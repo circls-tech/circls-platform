@@ -1047,6 +1047,10 @@ export interface MembershipPurchase {
   /** Passes still standing that were bought in the same purchase as this
    *  one, itself included. A refund returns the whole payment and ends them all. */
   purchasePasses?: number;
+  /** Bought on circls and not paid for yet: the checkout is still open. Holds
+   *  its seat but has no QR; becomes a member when the payment lands, or is
+   *  cancelled by itself when the checkout is abandoned. */
+  awaitingPayment?: boolean;
   /** ISO-8601 */
   createdAt: string;
   /** True when the partner added this member by hand: no circls account

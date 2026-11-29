@@ -161,6 +161,11 @@ describe('check-in candidates', () => {
       holding: 'Club pass — Gold',
       subject: { userMembershipId: 'um1' },
     });
+    expect(c?.awaitingPayment).toBeUndefined();
+    // One whose checkout is still open is listed too, and marked: left out,
+    // they would stay unfindable in a reused list after they had paid.
+    const [paying] = memberCandidates({ name: 'Club pass' }, [{ ...member, awaitingPayment: true }]);
+    expect(paying).toMatchObject({ key: 'membership:um1', awaitingPayment: true });
   });
 
   it('sorts hits by name and caps them', () => {
