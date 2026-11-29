@@ -161,6 +161,8 @@ describe('check-in candidates', () => {
       holding: 'Club pass — Gold',
       subject: { userMembershipId: 'um1' },
     });
+    // One whose checkout is still open has no pass to check in.
+    expect(memberCandidates({ name: 'Club pass' }, [{ ...member, awaitingPayment: true }])).toEqual([]);
   });
 
   it('sorts hits by name and caps them', () => {

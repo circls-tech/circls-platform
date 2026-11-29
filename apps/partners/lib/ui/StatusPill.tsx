@@ -21,6 +21,8 @@ const STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
   completed:      { label: 'Ended',          tone: 'neutral' },
   paused:         { label: 'Paused',         tone: 'warning' },
   expired:        { label: 'Expired',        tone: 'neutral' },
+  // A membership pass whose checkout is still open (members list).
+  awaiting_payment: { label: 'Awaiting payment', tone: 'warning' },
   // Question-thread lifecycle (customer questions inbox).
   open:           { label: 'Open',           tone: 'booked' },
   answered:       { label: 'Answered',       tone: 'success' },

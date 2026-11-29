@@ -206,7 +206,8 @@ export function memberCandidates(
   const out: CheckInCandidate[] = [];
   for (const m of rows) {
     const name = clean(m.buyerName);
-    if (!name) continue;
+    // A pass still at checkout has no QR to check in: not a member yet.
+    if (!name || m.awaitingPayment) continue;
     out.push({
       key: `membership:${m.userMembershipId}`,
       name,

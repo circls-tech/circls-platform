@@ -150,6 +150,10 @@ export interface MembershipPurchaseRow {
    *  one, itself included. A refund returns the whole payment and ends them
    *  all. 1 for a pass bought on its own, or with no payment behind it. */
   purchasePasses: number;
+  /** Bought on circls and not paid for yet: the checkout is still open. The
+   *  pass holds its seat but has no QR and admits nobody. It becomes a member
+   *  when the payment lands, or is cancelled when the checkout is abandoned. */
+  awaitingPayment: boolean;
   createdAt: string;
 }
 
@@ -189,9 +193,11 @@ export async function listMembershipPurchases(
            (select count(*)::int from user_memberships x
              where um.payment_id is not null
                and x.payment_id = um.payment_id
-               and x.status <> 'cancelled') as purchase_passes
+               and x.status <> 'cancelled') as purchase_passes,
+           (um.status = 'active' and b.status = 'pending') as awaiting_payment
     from user_memberships um
     join memberships m on m.id = um.membership_id
+    left join bookings b on b.id = um.booking_id
     left join users u on u.id = um.user_id
     left join membership_tiers mt on mt.id = um.membership_tier_id
     where m.tenant_id = ${tenantId} and um.membership_id = ${membershipId}
@@ -211,7 +217,9 @@ export async function listMembershipPurchases(
       null,
     tierName: (r['tier_name'] as string | null) ?? null,
     external: r['user_id'] === null,
-    refundable: r['payment_id'] !== null && r['status'] !== 'cancelled',
+    // Nothing to hand back until the money has actually arrived.
+    refundable:
+      r['payment_id'] !== null && r['status'] !== 'cancelled' && r['awaiting_payment'] !== true,
     // bigint comes back from pg as a string.
     paidPaise: r['desk_paid_paise'] == null ? null : Number(r['desk_paid_paise']),
     paymentMethod: (r['desk_payment_method'] as DeskPaymentMethod | null) ?? null,
@@ -224,6 +232,7 @@ export async function listMembershipPurchases(
     visitsTotal: (r['pass_rules'] as PassRules | null)?.visits ?? null,
     visitsPerWeek: (r['pass_rules'] as PassRules | null)?.visitsPerWeek ?? null,
     purchasePasses: Math.max(1, Number(r['purchase_passes'] ?? 1)),
+    awaitingPayment: r['awaiting_payment'] === true,
     createdAt: new Date(r['created_at'] as string).toISOString(),
   }));
 }

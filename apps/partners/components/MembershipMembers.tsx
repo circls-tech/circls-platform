@@ -328,8 +328,29 @@ export function MembershipMembers({
     );
   }
 
+  /**
+   * The status badge. A pass whose checkout is still open is not a member yet,
+   * whatever its row says, so it gets its own wording.
+   */
+  function statusPill(p2: MembershipPurchase) {
+    return <StatusPill status={p2.awaitingPayment ? 'awaiting_payment' : p2.status} />;
+  }
+
   /** Edit / cancel controls for one member, shared by both layouts. */
   function rowActions(p2: MembershipPurchase) {
+    // Nothing to do while the customer is still paying: it becomes a member
+    // when the payment lands and clears itself if they walk away. Ending one
+    // pass now would leave them paying for a pass they no longer get.
+    if (p2.awaitingPayment) {
+      return (
+        <span
+          className="text-xs text-slate-500"
+          title="The customer has started checkout but not paid. The pass becomes a member once the payment arrives, and is removed by itself if they don't pay."
+        >
+          Checkout in progress
+        </span>
+      );
+    }
     if (editingId === p2.userMembershipId) {
       return (
         <span className="flex flex-wrap items-center gap-1">
@@ -691,7 +712,7 @@ export function MembershipMembers({
                   <p className="truncate text-xs text-slate-500">{p.buyerContact}</p>
                   {noteLine(p)}
                 </div>
-                <StatusPill status={p.status} />
+                {statusPill(p)}
               </div>
               <dl className="mt-2 flex flex-col gap-0.5 text-xs text-slate-600">
                 <div className="flex justify-between gap-2">
@@ -744,9 +765,7 @@ export function MembershipMembers({
                   <td className="py-2.5 pr-4 text-slate-700">{p.buyerContact}</td>
                   <td className="py-2.5 pr-4 text-slate-700">{p.tierName ?? '—'}</td>
                   <td className="py-2.5 pr-4 text-slate-700">{paidCell(p)}</td>
-                  <td className="py-2.5 pr-4">
-                    <StatusPill status={p.status} />
-                  </td>
+                  <td className="py-2.5 pr-4">{statusPill(p)}</td>
                   <td className="py-2.5 pr-4 whitespace-nowrap text-slate-700">
                     {validCell(p)}
                   </td>

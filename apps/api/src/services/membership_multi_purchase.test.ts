@@ -188,6 +188,10 @@ describe.skipIf(!runIntegration)('buying several passes in one purchase', () => 
 
     // Nothing is issued until the payment lands…
     expect(rows.every((r) => r.tickets === 0)).toBe(true);
+    // …and until then the partner's list says so, and offers no refund.
+    const unpaid = await listMembershipPurchases(tenantId, p.id);
+    expect(unpaid).toHaveLength(4);
+    expect(unpaid.every((m) => m.awaitingPayment && !m.refundable)).toBe(true);
     // …and then every pass gets its own QR, once, however often the capture is replayed.
     await db.execute(sql`update bookings set status = 'confirmed' where id = ${bookingId}::uuid`);
     expect(await issueQrTicketsForBooking(bookingId)).toHaveLength(4);
@@ -197,7 +201,7 @@ describe.skipIf(!runIntegration)('buying several passes in one purchase', () => 
     // The partner's member list shows each pass, and that four share a payment.
     const listed = await listMembershipPurchases(tenantId, p.id);
     expect(listed).toHaveLength(4);
-    expect(listed.every((m) => m.purchasePasses === 4 && m.refundable)).toBe(true);
+    expect(listed.every((m) => m.purchasePasses === 4 && m.refundable && !m.awaitingPayment)).toBe(true);
   });
 
   it('a refund hands the whole payment back, so every pass of the purchase ends', async () => {
