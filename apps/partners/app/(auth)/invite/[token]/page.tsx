@@ -10,6 +10,7 @@ import {
 import { auth } from '@/lib/firebase/client';
 import { useAuth } from '@/lib/firebase/auth_context';
 import { apiFetch } from '@/lib/api/client';
+import { rememberActiveTenant } from '@/lib/active_tenant';
 import { ROLE_INFO, formatRole } from '@/lib/roles';
 
 interface InviteMeta {
@@ -23,6 +24,7 @@ interface InviteMeta {
 }
 
 interface AcceptResult {
+  tenantId: string;
   role: string;
   alreadyMember: boolean;
   roleChanged: boolean;
@@ -118,6 +120,10 @@ export default function AcceptInvitePage() {
     } catch {
       /* token refreshes within the hour regardless */
     }
+    // The portal opens the org last used on this device and never asks, so
+    // point it at the one this invitation is for — otherwise someone already
+    // in another org would land there with no sign they had joined this one.
+    if (res.tenantId) rememberActiveTenant(res.tenantId);
     // Already a member and nothing changed → show an outcome screen rather than
     // dropping them into the dashboard as if they'd just joined.
     if (res.alreadyMember && !res.roleChanged) {

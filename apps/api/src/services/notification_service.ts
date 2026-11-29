@@ -32,6 +32,7 @@ import { logger } from '../lib/logger.js';
 import { getNotifications, type DispatchInput } from '../lib/notifications/index.js';
 import type { NotificationChannel } from '../lib/notifications/templates.js';
 import { firstName } from '../lib/notifications/email_format.js';
+import { partnerPortalUrl } from '../lib/notifications/partner_links.js';
 import {
   basePayload,
   cancelledPayload,
@@ -634,7 +635,7 @@ async function notifyQuestionOrg(
     subjectName: (r['subject_name'] as string | null) ?? 'your listing',
     excerpt: String(r['body'] ?? '').slice(0, QUESTION_EXCERPT_LEN),
     visibility: r['visibility'] as string,
-    portalUrl: `${env.PARTNERS_BASE_URL}/questions/${threadId}`,
+    portalUrl: partnerPortalUrl(tenantId, `/questions/${threadId}`),
   };
   if (!r['is_platform']) {
     await notifyPartner(tenantId, templateKey, payload, { queue: true });

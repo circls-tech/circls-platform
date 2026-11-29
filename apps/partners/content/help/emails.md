@@ -32,6 +32,14 @@ Each switch saves straight away and applies to everyone who'd get that email. Bo
 | **Question follow-up** | The customer who asked writes back after your team (or circls) replied. Several messages before your next reply send one email. | Organisation contact |
 | **Team invitation** | Someone on your team invites a person to join your organisation. | The invited person |
 
+### If you belong to more than one organisation
+
+The portal opens the organisation you last used on that device — it doesn't ask. So that an email takes you to the right place:
+
+- The button in a **New booking**, **Listing approved**, **Listing needs changes**, **Pass ended**, **New question** or **Question follow-up** email opens the portal in the organisation the email is about, as long as you're signed in. You don't need to switch first.
+- **See your earnings** in a **Payout sent** email, and the **Dashboard** and **Email settings** links at the foot of an email, open the organisation you last used. Check the name in the top bar and switch from the organisation menu if it isn't the one the email names.
+- If you weren't signed in, you land on the dashboard after logging in — open the email's link again.
+
 ## What your customers receive
 
 For every booking made through circls the customer is emailed (and sent an SMS when SMS is switched on and we have their number) — you don't need to tell them yourself:
