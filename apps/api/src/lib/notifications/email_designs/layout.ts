@@ -94,6 +94,15 @@ export function cardRows(listVar = 'rows'): string {
   );
 }
 
+/** One label/value row written into the design itself, styled like cardRows:
+ *  for a card whose rows are fixed rather than a list in the payload. */
+export function cardRow(label: string, value: string): string {
+  return (
+    `<tr><td style="padding:7px 0;${JAK}font-size:15px;color:#4a4654">${label}</td>` +
+    `<td align="right" style="padding:7px 0;${JAK}font-size:15px;font-weight:600;color:#17151D">${value}</td></tr>`
+  );
+}
+
 /** Small uppercase sub-heading inside the card (e.g. "Largest payouts"). */
 export function cardSubhead(text: string): string {
   return `<tr><td colspan="2" style="padding:14px 0 6px;${BRI}font-size:12px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:#4a4654">${text}</td></tr>`;
