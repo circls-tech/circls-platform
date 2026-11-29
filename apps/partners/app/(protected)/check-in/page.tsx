@@ -104,6 +104,9 @@ function CheckInInner() {
     const target: Subject = 'code' in of ? { code: of.code.trim() } : of;
     if ('code' in target && !target.code) return;
     setErr(null);
+    // A new scan or pick replaces a booking left open for picking: two
+    // guests on the page at once is how the wrong one gets checked in.
+    setParty(null);
     try {
       const res = await validate.mutateAsync({
         ...target,
@@ -131,6 +134,7 @@ function CheckInInner() {
 
   function reset() {
     setResult(null);
+    setParty(null);
     setPeeked(false);
     setErr(null);
     setCode('');
@@ -212,10 +216,7 @@ function CheckInInner() {
             bookingId={party.bookingId}
             tz={tz}
             blocked={suspended ? ADMIT_PAUSED : null}
-            onClose={() => {
-              setParty(null);
-              reset();
-            }}
+            onClose={reset}
           />
         </Card>
       )}
@@ -401,9 +402,10 @@ function CheckInInner() {
                   Check in (consume)
                 </Button>
               )}
-              {/* A scanned ticket is often one of several on a booking: offer the
-                  rest, so the party behind this guest need not each be scanned. */}
-              {ticket?.bookingId && ticket.itemType !== 'membership' && !suspended && (
+              {/* A scanned ticket is often one of several on a booking: when
+                  others are still to come, offer them, so the party behind
+                  this guest need not each be scanned. */}
+              {ticket?.bookingId && (ticket.bookingPasses?.waiting ?? 0) > 0 && !suspended && (
                 <Button
                   variant="secondary"
                   size="sm"

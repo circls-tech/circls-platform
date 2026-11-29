@@ -675,11 +675,20 @@ describe.skipIf(!runIntegration)('qr_ticket_service', () => {
     // Another organisation's booking lists nothing.
     expect(await listPassesForBooking(otherTenantId, res.booking.id)).toEqual([]);
 
-    // The second and third arrive together; the first is still to come.
-    for (const pick of [passes[1]!, passes[2]!]) {
+    // The second and third arrive together; the first is still to come. Each
+    // scan says how many of the booking's passes are left, so the door can
+    // offer the rest of the party.
+    const left = [1, 1];
+    for (const [i, pick] of [passes[1]!, passes[2]!].entries()) {
       const r = await validateQrTicket(ctx, { ticketId: pick.id });
       expect(r).toMatchObject({ outcome: 'valid', ticket: { id: pick.id, status: 'used' } });
+      left[i] = r.ticket!.bookingPasses!.waiting;
+      expect(r.ticket!.bookingPasses!.total).toBe(3);
     }
+    expect(left).toEqual([2, 1]);
+    // A peek reports the same without spending anything.
+    const peek = await validateQrTicket(ctx, { ticketId: passes[0]!.id }, { consume: false });
+    expect(peek.ticket?.bookingPasses).toEqual({ total: 3, waiting: 1 });
     const after = await listPassesForBooking(tenantId, res.booking.id);
     expect(after.map((p) => p.status)).toEqual(['active', 'used', 'used']);
     expect(after[1]!.lastScannedAt).not.toBeNull();

@@ -242,6 +242,9 @@ export interface QrScanTicket {
   firstScannedAt: string | null;
   lastScannedAt: string | null;
   status: string;
+  /** For a booking's pass: how many passes the booking holds, and how many
+   *  of them are still to come after this scan. Null for a membership pass. */
+  bookingPasses?: { total: number; waiting: number } | null;
 }
 
 /** One pass of a booking, as door staff pick from them. Never its code. */
