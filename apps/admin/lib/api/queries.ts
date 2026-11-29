@@ -39,10 +39,12 @@ import type {
   AdminEventBillingPatch,
   AdminTenantBillingPatch,
   AdminTenantAutoApprove,
+  AdminTenantDeletionCheck,
   AdminTenantDetail,
   AdminTenantEventBillingPage,
   AdminTenantEventScope,
   AdminTenantListPage,
+  AdminTenantStatusFilter,
   AdminTenantMembershipItem,
   AdminTenantMembershipShelf,
   AdminTenantVenueItem,
@@ -149,7 +151,7 @@ export interface AdminTenantFilters {
   /** Name or slug search. */
   q?: string;
   /** Omitted means the API's default, which is active only. */
-  status?: 'active' | 'suspended' | 'all';
+  status?: AdminTenantStatusFilter;
   minSales30d?: number;
   sort?: 'created_desc' | 'created_asc';
 }
@@ -182,6 +184,31 @@ export function useSuspendTenant() {
   return useMutation({
     mutationFn: (id: string) =>
       apiFetch<unknown>(`/v1/admin/tenants/${id}/suspend`, { method: 'POST' }),
+    onSuccess: (_data, id) => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenant', id] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'stats'] });
+    },
+  });
+}
+
+/** What deleting the org would leave behind; read when the Delete panel opens. */
+export function useTenantDeletionCheck(id: string, enabled: boolean) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['admin', 'tenant', id, 'deletion-check'],
+    enabled: Boolean(user && id) && enabled,
+    // Counted fresh each time the panel opens: bookings move.
+    staleTime: 0,
+    queryFn: () => apiFetch<AdminTenantDeletionCheck>(`/v1/admin/tenants/${id}/deletion-check`),
+  });
+}
+
+/** DELETE /v1/admin/tenants/:id — delete a suspended org (a tombstone; records stay). */
+export function useDeleteTenant() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiFetch<unknown>(`/v1/admin/tenants/${id}`, { method: 'DELETE' }),
     onSuccess: (_data, id) => {
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenant', id] });

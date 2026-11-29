@@ -99,6 +99,27 @@ paths:
       responses:
         '200':
           description: Default Response
+    delete:
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        '200':
+          description: Default Response
+  /v1/tenants/{id}/deletion-check:
+    get:
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        '200':
+          description: Default Response
   /v1/tenants/{id}/logo/upload-presign:
     post:
       parameters:
@@ -1548,6 +1569,27 @@ paths:
         '200':
           description: Default Response
   /v1/admin/tenants/{id}:
+    get:
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        '200':
+          description: Default Response
+    delete:
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        '200':
+          description: Default Response
+  /v1/admin/tenants/{id}/deletion-check:
     get:
       parameters:
         - schema:

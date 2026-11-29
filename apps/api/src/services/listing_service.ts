@@ -215,6 +215,7 @@ export interface ListingQueueItem {
 /**
  * The review queue for one listing type, newest first. Defaults to
  * pending_review (what ops acts on) but accepts any status for audit views.
+ * Listings of a deleted organisation are left out: nobody is waiting on them.
  */
 export async function listListingsForReview(input: {
   type: ListingType;
@@ -249,7 +250,7 @@ export async function listListingsForReview(input: {
               ${everRejected}
             FROM events l
             ${tenantJoin}
-            WHERE l.status = ${status}
+            WHERE l.status = ${status} AND t.deleted_at IS NULL
             ORDER BY coalesce(l.series_id, l.id), l.starts_at ASC
           ) q
           ORDER BY q.created_at DESC, q.id DESC
@@ -260,7 +261,7 @@ export async function listListingsForReview(input: {
             ${everRejected}
           FROM ${tableName} l
           ${tenantJoin}
-          WHERE l.status = ${status}
+          WHERE l.status = ${status} AND t.deleted_at IS NULL
           ORDER BY l.created_at DESC, l.id DESC
           LIMIT ${limit}
         `);

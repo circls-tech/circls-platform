@@ -7,6 +7,7 @@ import { AuditLog } from '@/components/audit/AuditLog';
 import {
   useAdminTenantDetail,
   useAdminTenantEvents,
+  usePlatformRole,
   useReactivateTenant,
   useSetTenantCatalogHidden,
   useSetTenantListingApproval,
@@ -20,7 +21,13 @@ import type {
   AdminTenantEventBillingItem,
   CommissionWaiver,
 } from '@/lib/api/types';
-import { PARTNER_ROLE_INFO, ROLE_LABELS, formatRole, type TenantRole } from '@/lib/roles';
+import {
+  PARTNER_ROLE_INFO,
+  ROLE_LABELS,
+  canDeleteTenants,
+  formatRole,
+  type TenantRole,
+} from '@/lib/roles';
 import {
   addMonths,
   daysBetween,
@@ -30,6 +37,7 @@ import {
 } from '@/lib/commission_waiver';
 import { EventsTab, MembershipsTab, ShelfTabs, VenuesTab } from './listings_tabs';
 import { EarningsTab } from './earnings_tab';
+import { DeleteTenantPanel } from './delete_panel';
 import { useAdminTenantVenues } from '@/lib/api/queries';
 
 const IST_FMT = new Intl.DateTimeFormat('en-IN', {
@@ -139,6 +147,8 @@ export default function TenantDetailPage() {
   const reactivate = useReactivateTenant();
   const catalog = useSetTenantCatalogHidden();
   const listingApproval = useSetTenantListingApproval();
+  const canDelete = canDeleteTenants(usePlatformRole());
+  const [deleting, setDeleting] = useState(false);
 
   if (isLoading) {
     return (
@@ -161,6 +171,7 @@ export default function TenantDetailPage() {
   }
 
   const t = data.tenant;
+  const deleted = Boolean(t.deletedAt);
 
   return (
     <div className="space-y-6">
@@ -171,8 +182,15 @@ export default function TenantDetailPage() {
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-extrabold tracking-tight text-[#17151D]">{t.name}</h1>
           <span className="font-mono text-xs text-slate-500">{t.slug}</span>
-          <StatusPill status={t.status} />
-          {t.hiddenFromCatalog ? (
+          {/* A deleted org keeps status 'suspended'; say what it is instead. */}
+          {deleted ? (
+            <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-700">
+              deleted
+            </span>
+          ) : (
+            <StatusPill status={t.status} />
+          )}
+          {t.hiddenFromCatalog && !deleted ? (
             <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
               Hidden from consumers
             </span>
@@ -181,8 +199,17 @@ export default function TenantDetailPage() {
         </div>
       </div>
 
+      {deleted && (
+        <p className="rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm text-slate-700">
+          Deleted on {fmtIST(t.deletedAt)} IST. Its bookings, payments, payouts and audit trail are
+          kept. Its team, invitations, API keys and webhooks were removed, so nobody can open it in
+          the partner portal, and its slug is free for a new organisation. The audit timeline shows
+          who deleted it and who was on the team.
+        </p>
+      )}
+
       <div className="flex flex-wrap gap-2">
-        {t.status === 'active' ? (
+        {deleted ? null : t.status === 'active' ? (
           <button
             type="button"
             onClick={() => {
@@ -199,6 +226,8 @@ export default function TenantDetailPage() {
             type="button"
             onClick={() => {
               if (!confirm(`Reactivate "${t.name}"?`)) return;
+              // An open Delete panel belongs to the suspension that just ended.
+              setDeleting(false);
               reactivate.mutate(t.id);
             }}
             disabled={reactivate.isPending}
@@ -207,6 +236,17 @@ export default function TenantDetailPage() {
             {reactivate.isPending ? 'Reactivating…' : 'Reactivate tenant'}
           </button>
         )}
+        {!deleted && t.status === 'suspended' && canDelete && (
+          <button
+            type="button"
+            onClick={() => setDeleting(true)}
+            disabled={deleting}
+            className="rounded-md border border-rose-700 bg-rose-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+          >
+            Delete organisation
+          </button>
+        )}
+        {!deleted && (
         <button
           type="button"
           onClick={() => {
@@ -226,6 +266,7 @@ export default function TenantDetailPage() {
               ? 'Show to consumers'
               : 'Hide from consumers'}
         </button>
+        )}
         <Link
           href={`/tenants/${t.id}/audit`}
           className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
@@ -234,6 +275,11 @@ export default function TenantDetailPage() {
         </Link>
       </div>
 
+      {deleting && !deleted && t.status === 'suspended' && (
+        <DeleteTenantPanel tenantId={t.id} name={t.name} onClose={() => setDeleting(false)} />
+      )}
+
+      {!deleted && (
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="text-sm font-semibold text-slate-900">Listing approval</h2>
         <p className="mt-1 text-xs text-slate-500">
@@ -269,6 +315,7 @@ export default function TenantDetailPage() {
           </p>
         )}
       </section>
+      )}
 
       {/* Tabs */}
       <div className="overflow-x-auto border-b border-slate-200">

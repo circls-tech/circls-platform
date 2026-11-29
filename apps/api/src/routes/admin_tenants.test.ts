@@ -1100,4 +1100,192 @@ describe.skipIf(!runIntegration)('admin tenants endpoints', () => {
 
     await db.execute(sql`delete from memberships where id in (${sql.join([...ids].map((id) => sql`${id}::uuid`), sql`, `)})`);
   });
+
+  // ── Deleting a suspended organisation ──────────────────────────────────────
+
+  describe('deleting an organisation', () => {
+    const slugC = `admin-c-${SUFFIX}`;
+    const keyPrefix = `del${SUFFIX}`.slice(0, 12);
+    let tenantCId: string;
+    let ownerUserId: string;
+
+    const del = (id: string, token = 'padmin') =>
+      app.inject({ method: 'DELETE', url: `/v1/admin/tenants/${id}`, headers: bearer(token) });
+    const list = async (status: string) => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/v1/admin/tenants?limit=200&status=${status}`,
+        headers: bearer('padmin'),
+      });
+      expect(res.statusCode).toBe(200);
+      return (res.json() as { rows: Array<TenantListItem & { deletedAt: string | null }> }).rows;
+    };
+    const stats = async () =>
+      (await app.inject({ method: 'GET', url: '/v1/admin/stats', headers: bearer('padmin') })).json() as Record<
+        string,
+        number
+      >;
+
+    beforeAll(async () => {
+      tenantCId = await createTenantViaApi(app, 'owner', slugC);
+      const me = await app.inject({ method: 'GET', url: '/v1/me', headers: bearer('owner') });
+      ownerUserId = (me.json() as { id: string }).id;
+      await db.execute(sql`
+        INSERT INTO api_keys (tenant_id, name, key_hash, key_prefix, role)
+        VALUES (${tenantCId}::uuid, 'to be revoked', 'x', ${keyPrefix}, 'read')
+      `);
+    });
+
+    it('is refused while the org is active, for Circls itself and for a non-admin', async () => {
+      const active = await del(tenantCId);
+      expect(active.statusCode).toBe(409);
+      expect(active.json().error.code).toBe('tenant_not_suspended');
+
+      const platform = await del(platformTenantId);
+      expect(platform.statusCode).toBe(409);
+      expect(platform.json().error.code).toBe('platform_tenant_protected');
+
+      expect((await del(tenantCId, 'owner')).statusCode).toBe(403);
+      const check = await app.inject({
+        method: 'GET',
+        url: `/v1/admin/tenants/${tenantCId}/deletion-check`,
+        headers: bearer('owner'),
+      });
+      expect(check.statusCode).toBe(403);
+    });
+
+    it('deletion-check counts what is on record and who is still to come', async () => {
+      const ids = await db.execute<{ id: string }>(sql`
+        INSERT INTO bookings (tenant_id, item_type, channel, payment_method, status, time_range, customer_name)
+        VALUES
+          (${tenantCId}::uuid, 'slot', 'walkin', 'external', 'confirmed',
+           tstzrange(now() + interval '1 day', now() + interval '1 day 1 hour'), 'Still to come'),
+          (${tenantCId}::uuid, 'slot', 'walkin', 'external', 'confirmed',
+           tstzrange(now() - interval '2 days', now() - interval '2 days' + interval '1 hour'), 'Been and gone'),
+          (${tenantCId}::uuid, 'slot', 'walkin', 'external', 'cancelled',
+           tstzrange(now() + interval '3 days', now() + interval '3 days 1 hour'), 'Cancelled')
+        RETURNING id
+      `);
+      try {
+        const res = await app.inject({
+          method: 'GET',
+          url: `/v1/admin/tenants/${tenantCId}/deletion-check`,
+          headers: bearer('padmin'),
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual({
+          members: 1,
+          venues: 0,
+          events: 0,
+          memberships: 0,
+          bookings: 2,
+          upcomingBookings: 1,
+          activeMembers: 0,
+        });
+      } finally {
+        const rows = ids as unknown as { id: string }[];
+        await db.execute(
+          sql`delete from bookings where id in (${sql.join(rows.map((r) => sql`${r.id}::uuid`), sql`, `)})`,
+        );
+      }
+    });
+
+    it('deletes a suspended org: the team and every way in go, the row stays', async () => {
+      const before = await stats();
+      const suspended = await app.inject({
+        method: 'POST',
+        url: `/v1/admin/tenants/${tenantCId}/suspend`,
+        headers: bearer('padmin'),
+      });
+      expect(suspended.statusCode).toBe(200);
+
+      const res = await del(tenantCId);
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as { status: string; deletedAt: string | null };
+      expect(body.status).toBe('suspended');
+      expect(body.deletedAt).toBeTruthy();
+
+      const left = (await db.execute<Record<string, unknown>>(sql`
+        SELECT
+          (SELECT count(*)::int FROM tenant_members WHERE tenant_id = ${tenantCId}::uuid) AS members,
+          (SELECT status FROM api_keys WHERE key_prefix = ${keyPrefix})                   AS key_status
+      `)) as unknown as Record<string, unknown>[];
+      expect(left[0]!['members']).toBe(0);
+      expect(left[0]!['key_status']).toBe('revoked');
+
+      // The owner no longer has it in the partner portal, nor can open it.
+      const mine = await app.inject({ method: 'GET', url: '/v1/me/tenants', headers: bearer('owner') });
+      expect((mine.json() as { id: string }[]).some((t) => t.id === tenantCId)).toBe(false);
+      const open = await app.inject({
+        method: 'GET',
+        url: `/v1/tenants/${tenantCId}/members`,
+        headers: bearer('owner'),
+      });
+      expect(open.statusCode).toBe(403);
+
+      // The audit row remembers who was on the team.
+      const audit = (await db.execute<Record<string, unknown>>(sql`
+        SELECT actor_user_id, before, after FROM audit_log
+         WHERE tenant_id = ${tenantCId}::uuid AND action = 'tenant.deleted'
+      `)) as unknown as Record<string, unknown>[];
+      expect(audit.length).toBe(1);
+      expect(audit[0]!['actor_user_id']).toBe(adminUserId);
+      expect((audit[0]!['after'] as { by: string }).by).toBe('circls');
+      expect((audit[0]!['before'] as { members: unknown }).members).toEqual([
+        { userId: ownerUserId, role: 'owner' },
+      ]);
+
+      // A tombstone is not a tenant: it leaves the totals it was counted in.
+      const after = await stats();
+      expect(after['tenantsTotal']).toBe(before['tenantsTotal']! - 1);
+      expect(after['tenantsSuspended']).toBe(before['tenantsSuspended']!);
+    });
+
+    it('is listed under status=deleted only, and its detail still opens', async () => {
+      expect((await list('all')).some((r) => r.id === tenantCId)).toBe(false);
+      expect((await list('suspended')).some((r) => r.id === tenantCId)).toBe(false);
+      const deleted = await list('deleted');
+      expect(deleted.find((r) => r.id === tenantCId)?.deletedAt).toBeTruthy();
+      expect(deleted.every((r) => r.deletedAt !== null)).toBe(true);
+
+      const detail = await app.inject({
+        method: 'GET',
+        url: `/v1/admin/tenants/${tenantCId}`,
+        headers: bearer('padmin'),
+      });
+      expect(detail.statusCode).toBe(200);
+      const body = detail.json() as { tenant: { deletedAt: string | null }; members: unknown[] };
+      expect(body.tenant.deletedAt).toBeTruthy();
+      expect(body.members).toEqual([]);
+    });
+
+    it('cannot be reactivated, suspended or deleted again', async () => {
+      for (const action of ['reactivate', 'suspend']) {
+        const res = await app.inject({
+          method: 'POST',
+          url: `/v1/admin/tenants/${tenantCId}/${action}`,
+          headers: bearer('padmin'),
+        });
+        expect(res.statusCode).toBe(409);
+        expect(res.json().error.code).toBe('tenant_deleted');
+      }
+      const again = await del(tenantCId);
+      expect(again.statusCode).toBe(409);
+      expect(again.json().error.code).toBe('tenant_deleted');
+    });
+
+    it('gives its slug back to a new organisation', async () => {
+      const reborn = await createTenantViaApi(app, 'owner', slugC);
+      expect(reborn).not.toBe(tenantCId);
+      // And two live orgs still cannot share one.
+      const clash = await app.inject({
+        method: 'POST',
+        url: '/v1/tenants',
+        headers: bearer('owner'),
+        payload: { name: 'Clash', slug: slugC, country: 'India', acceptTerms: true },
+      });
+      expect(clash.statusCode).toBe(409);
+      expect(clash.json().error.code).toBe('slug_taken');
+    });
+  });
 });

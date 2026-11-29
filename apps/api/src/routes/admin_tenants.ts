@@ -17,6 +17,12 @@ import { getPlatformTenantId } from '../lib/authz/platform_tenant.js';
 import { BadRequest, NotFound } from '../lib/errors.js';
 import { currencyForCountry } from '../lib/gateway.js';
 import { getPlatformRevenue, getTenantItemRevenue } from '../services/revenue_service.js';
+import {
+  assertTenantNotDeleted,
+  deleteSuspendedTenant,
+  getTenantDeletionCheck,
+  type TenantDeletionCheck,
+} from '../services/tenant_deletion_service.js';
 import { consumerLinks } from '../services/consumer_links.js';
 import { MEMBERSHIP_SHELF_STATUSES, VENUE_SHELF_STATUSES } from '../services/listing_shelves.js';
 import { salesCountSql, salesLedgerSql } from '../services/sales_ledger.js';
@@ -37,8 +43,14 @@ import { requireTenantMembership } from '../middleware/tenant_context.js';
 /**
  * Platform-admin tenant management. Mounted under /v1/admin/tenants and
  * /v1/admin/stats. Every endpoint is gated via assertCap + getPlatformTenantId.
- * Suspend/reactivate write to audit_log with action='tenant.*';
+ * Suspend/reactivate/delete write to audit_log with action='tenant.*';
  * audit rows carry tenantId so they also surface in the tenant-scoped log.
+ *
+ * Deleting is a tombstone (tenants.deleted_at), offered for suspended
+ * organisations only: the org's records stay, its team and every other way
+ * into it go, and it leaves the lists unless `status=deleted` asks for it.
+ * The rules live in services/tenant_deletion_service.ts, which the org's own
+ * Owners reach too (DELETE /v1/tenants/:id).
  */
 
 interface AdminTenantListItem {
@@ -48,6 +60,8 @@ interface AdminTenantListItem {
   status: string;
   subscriptionStatus: string;
   createdAt: string;
+  /** When a platform admin deleted it (ISO-8601); null for a live org. */
+  deletedAt: string | null;
   /** What the org sold in the last 30 days (sales_ledger.ts): tickets for an
    *  event, one per court booking or plan, free plan sign-ups included. */
   sales30d: number;
@@ -79,7 +93,8 @@ function decodeCursor(cursor: string): { ts: string; id: string } | null {
 
 /**
  * `status` defaults to 'active' so suspended orgs stay out of the way until
- * they're asked for. `minSales30d` filters the sales column; that is a
+ * they're asked for. Deleted orgs are in none of active / suspended / all;
+ * only 'deleted' lists them. `minSales30d` filters the sales column; that is a
  * correlated subquery in the SELECT list, so it can't be filtered in the same
  * WHERE and is applied to a wrapping query instead.
  * `sort` only offers created-at, which is what the keyset cursor is built on.
@@ -88,7 +103,7 @@ const listQuerySchema = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   q: z.string().min(1).max(200).optional(),
-  status: z.enum(['active', 'suspended', 'all']).optional(),
+  status: z.enum(['active', 'suspended', 'all', 'deleted']).optional(),
   minSales30d: z.coerce.number().int().min(0).optional(),
   sort: z.enum(['created_desc', 'created_asc']).optional(),
 });
@@ -221,8 +236,13 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
       const status = parsed.data.status ?? 'active';
 
       const conditions: ReturnType<typeof sql>[] = [sql`1=1`];
-      if (status !== 'all') {
-        conditions.push(sql`t.status = ${status}::tenant_status`);
+      if (status === 'deleted') {
+        conditions.push(sql`t.deleted_at is not null`);
+      } else {
+        conditions.push(sql`t.deleted_at is null`);
+        if (status !== 'all') {
+          conditions.push(sql`t.status = ${status}::tenant_status`);
+        }
       }
       if (parsed.data.q) {
         const like = `%${parsed.data.q.toLowerCase()}%`;
@@ -264,6 +284,7 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
             t.status,
             t.subscription_status,
             t.created_at,
+            t.deleted_at,
             -- Cursor timestamp at full microsecond precision. Going through a JS
             -- Date truncates to milliseconds, which makes the keyset comparison
             -- match the row it was built from and re-serve it as the next page.
@@ -289,6 +310,7 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
         status: r['status'] as string,
         subscriptionStatus: r['subscription_status'] as string,
         createdAt: new Date(r['created_at'] as string).toISOString(),
+        deletedAt: r['deleted_at'] ? new Date(r['deleted_at'] as string).toISOString() : null,
         sales30d: Number(r['sales_30d'] ?? 0),
         commissionWaiver: waiverFromRow(r),
       }));
@@ -387,6 +409,7 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
       return db.transaction(async (tx) => {
         const before = await tx.query.tenants.findFirst({ where: eq(tenants.id, id) });
         if (!before) throw new NotFound('Tenant not found', 'tenant_not_found');
+        assertTenantNotDeleted(before);
 
         const [after] = await tx
           .update(tenants)
@@ -429,6 +452,9 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
       return db.transaction(async (tx) => {
         const before = await tx.query.tenants.findFirst({ where: eq(tenants.id, id) });
         if (!before) throw new NotFound('Tenant not found', 'tenant_not_found');
+        // Reactivating a deleted org would put its listings back in front of
+        // customers with nobody left to run them.
+        assertTenantNotDeleted(before);
 
         const [after] = await tx
           .update(tenants)
@@ -448,6 +474,50 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
         );
         return after;
       });
+    },
+  );
+
+  // ── GET /v1/admin/tenants/:id/deletion-check — what a delete would leave ───
+  // Read when the admin opens the Delete panel, so the confirmation can say
+  // what is on record and who is still holding a booking or a membership.
+  app.get(
+    '/v1/admin/tenants/:id/deletion-check',
+    { preHandler: requireAuth },
+    async (req): Promise<TenantDeletionCheck> => {
+      const user = await currentUser(req);
+      const platformTenantId = await getPlatformTenantId();
+      const ctx = await requireTenantMembership(user.id, platformTenantId);
+      assertCap(ctx, 'admin.tenants.delete');
+
+      const parsed = tenantIdParamSchema.safeParse(req.params);
+      if (!parsed.success) {
+        throw new BadRequest('Invalid tenant id', 'bad_request', { issues: parsed.error.issues });
+      }
+      const { id } = parsed.data;
+
+      const check = await getTenantDeletionCheck(id);
+      if (!check) throw new NotFound('Tenant not found', 'tenant_not_found');
+      return check;
+    },
+  );
+
+  // ── DELETE /v1/admin/tenants/:id — delete a suspended organisation ─────────
+  // A tombstone, not a purge, and suspended first, deliberately: see
+  // services/tenant_deletion_service.ts for what stays and what goes.
+  app.delete(
+    '/v1/admin/tenants/:id',
+    { preHandler: requireAuth },
+    async (req) => {
+      const user = await currentUser(req);
+      const platformTenantId = await getPlatformTenantId();
+      const ctx = await requireTenantMembership(user.id, platformTenantId);
+      assertCap(ctx, 'admin.tenants.delete');
+
+      const parsed = tenantIdParamSchema.safeParse(req.params);
+      if (!parsed.success) {
+        throw new BadRequest('Invalid tenant id', 'bad_request', { issues: parsed.error.issues });
+      }
+      return deleteSuspendedTenant(parsed.data.id, user.id, 'circls');
     },
   );
 
@@ -481,6 +551,7 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
     return db.transaction(async (tx) => {
       const [before] = await tx.select().from(tenants).where(eq(tenants.id, id)).limit(1).for('update');
       if (!before) throw new NotFound('Tenant not found', 'tenant_not_found');
+      assertTenantNotDeleted(before);
       const previous = resolveAutoApprove(before.autoApprove);
       const next = { ...previous };
       for (const aspect of AUTO_APPROVE_ASPECTS) {
@@ -527,6 +598,7 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
       return db.transaction(async (tx) => {
         const before = await tx.query.tenants.findFirst({ where: eq(tenants.id, id) });
         if (!before) throw new NotFound('Tenant not found', 'tenant_not_found');
+        assertTenantNotDeleted(before);
 
         const [after] = await tx
           .update(tenants)
@@ -996,9 +1068,11 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
         -- The week's sales, read once for both tiles.
         WITH sales AS (${salesLedgerSql({ since: sql`now() - interval '7 days'` })})
         SELECT
-          (SELECT count(*) FROM tenants)                                                  AS tenants_total,
+          -- Deleted orgs are tombstones, not tenants: none of the three counts them.
+          (SELECT count(*) FROM tenants WHERE deleted_at IS NULL)                         AS tenants_total,
           (SELECT count(*) FROM tenants WHERE status = 'active')                          AS tenants_active,
-          (SELECT count(*) FROM tenants WHERE status = 'suspended')                       AS tenants_suspended,
+          (SELECT count(*) FROM tenants
+             WHERE status = 'suspended' AND deleted_at IS NULL)                           AS tenants_suspended,
           -- Sales: tickets for an event, one per court booking or plan, by
           -- when they were made (sales_ledger.ts).
           (SELECT coalesce(sum(units) FILTER (WHERE created_at >= now() - interval '24 hours'), 0)

@@ -3,48 +3,20 @@
 import { useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useEffect, useRef, useState } from 'react';
 import { useOrg } from '@/lib/org_context';
-import { useValidateQrTicket } from '@/lib/api/qr';
+import { useCheckInCandidates, useValidateQrTicket } from '@/lib/api/qr';
 import { useMyRole } from '@/lib/api/queries';
-import type { QrScanOutcome, QrScanResult } from '@/lib/api/types';
+import type { QrScanResult } from '@/lib/api/types';
+import {
+  type CheckInCandidate,
+  type CheckInCandidateKind,
+  type CheckInSubject,
+  NO_PASS_DETAIL,
+  NO_PASS_TITLE,
+  OUTCOME_META,
+  searchCandidates,
+} from '@/lib/checkin/candidates';
 import { useTimezone } from '@/lib/timezone_context';
 import { Button, Card, Input } from '@/lib/ui';
-
-/** What door staff should do for each outcome, colour-coded for at-a-glance calls. */
-const OUTCOME_META: Record<
-  QrScanOutcome,
-  { title: string; detail: string; tone: 'green' | 'amber' | 'red' }
-> = {
-  valid: {
-    title: 'Valid — let them in',
-    detail: 'The scan has been counted.',
-    tone: 'green',
-  },
-  already_used: {
-    title: 'Already used',
-    detail: 'This pass was spent earlier, or a capped pass has no scans left.',
-    tone: 'red',
-  },
-  expired: {
-    title: 'Expired',
-    detail: 'The pass is past its validity window.',
-    tone: 'red',
-  },
-  not_yet_valid: {
-    title: 'Not yet valid',
-    detail: 'The pass has not entered its validity window yet.',
-    tone: 'amber',
-  },
-  revoked: {
-    title: 'Revoked',
-    detail: 'The underlying booking was cancelled.',
-    tone: 'red',
-  },
-  not_found: {
-    title: 'Not found',
-    detail: 'This is not a pass for your organisation. Check the code and try again.',
-    tone: 'red',
-  },
-};
 
 const TONE_CLASSES: Record<'green' | 'amber' | 'red', string> = {
   green: 'border-emerald-300 bg-emerald-50 text-emerald-800',
@@ -67,6 +39,32 @@ function fmt(iso: string, tz: string) {
   }).format(new Date(iso));
 }
 
+/** The pass being validated: a scanned or typed code, or a person found by name. */
+type Subject = { code: string } | CheckInSubject;
+
+const KIND_LABEL: Record<CheckInCandidateKind, string> = {
+  slot: 'Court booking',
+  event: 'Event',
+  membership: 'Membership',
+};
+
+function fmtTime(iso: string, tz: string) {
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: tz,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date(iso));
+}
+
+/** What a candidate holds, in one line under their name. */
+function holdingLine(c: CheckInCandidate, resolveTz: (natural?: string | null) => string): string {
+  const parts = [...c.contacts, c.holding];
+  if (c.startsAt) parts.push(fmtTime(c.startsAt, resolveTz(c.tz)));
+  if (c.progress) parts.push(`${c.progress.admitted} of ${c.progress.issued} checked in`);
+  return parts.join(' · ');
+}
+
 function CheckInInner() {
   const { activeTenantId } = useOrg();
   const tenantId = activeTenantId ?? '';
@@ -78,24 +76,42 @@ function CheckInInner() {
   const tz = resolveTz();
 
   const [code, setCode] = useState(codeParam);
+  /** What the shown result is for, so a peek can be followed by a check-in. */
+  const [subject, setSubject] = useState<Subject | null>(null);
+  // Find by name. The index is only loaded once someone types here, not on
+  // every scan that lands on this page.
+  const [nameQuery, setNameQuery] = useState('');
+  const [lookupUsed, setLookupUsed] = useState(false);
+  const candidates = useCheckInCandidates(tenantId, lookupUsed);
+  /** Who was picked in Find by name — a pass-less pick has no ticket to name them. */
+  const [pickedName, setPickedName] = useState<string | null>(null);
   const [result, setResult] = useState<QrScanResult | null>(null);
   /** True when the shown result came from a peek (no scan was spent). */
   const [peeked, setPeeked] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  /** The error came from a pick in Find by name, so it is shown there. */
+  const [errByName, setErrByName] = useState(false);
 
-  async function run(rawCode: string, consume: boolean) {
-    const trimmed = rawCode.trim();
-    if (!trimmed) return;
+  function pick(c: CheckInCandidate, consume: boolean) {
+    setPickedName(c.name);
+    void run(c.subject, consume);
+  }
+
+  async function run(of: Subject, consume: boolean) {
+    const target: Subject = 'code' in of ? { code: of.code.trim() } : of;
+    if ('code' in target && !target.code) return;
     setErr(null);
     try {
       const res = await validate.mutateAsync({
-        code: trimmed,
+        ...target,
         ...(consume ? {} : { consume: false }),
       });
+      setSubject(target);
       setResult(res);
       setPeeked(!consume);
     } catch (e) {
       setErr((e as Error).message);
+      setErrByName(!('code' in target));
     }
   }
 
@@ -106,7 +122,7 @@ function CheckInInner() {
     if (!codeParam || !tenantId || autoRan.current) return;
     autoRan.current = true;
     // While suspended the scan can only be looked up.
-    void run(codeParam, !suspended);
+    void run({ code: codeParam }, !suspended);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [codeParam, tenantId]);
 
@@ -115,11 +131,13 @@ function CheckInInner() {
     setPeeked(false);
     setErr(null);
     setCode('');
+    setSubject(null);
+    setNameQuery('');
   }
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    void run(code, true);
+    void run({ code }, true);
   }
 
   if (!activeTenantId) {
@@ -128,6 +146,10 @@ function CheckInInner() {
 
   const meta = result ? OUTCOME_META[result.outcome] : null;
   const ticket = result?.ticket ?? null;
+  /** The result is for a person picked by name, not a scanned or typed code. */
+  const byName = subject !== null && !('code' in subject);
+  const found = searchCandidates(candidates.data?.all ?? [], nameQuery);
+  const failed = candidates.data?.failed ?? [];
 
   return (
     <div className="flex max-w-2xl flex-col gap-6">
@@ -152,14 +174,14 @@ function CheckInInner() {
               autoFocus
               autoComplete="off"
             />
-            {err && <p className="text-sm text-red-600">{err}</p>}
+            {err && !errByName && <p className="text-sm text-red-600">{err}</p>}
             {suspended && <p className="text-sm text-slate-500">{ADMIT_PAUSED}</p>}
             <div className="flex items-center justify-end gap-2">
               <Button
                 type="button"
                 variant="secondary"
                 disabled={!code.trim() || validate.isPending}
-                onClick={() => void run(code, false)}
+                onClick={() => void run({ code }, false)}
               >
                 Peek (don&apos;t consume)
               </Button>
@@ -177,6 +199,88 @@ function CheckInInner() {
         </Card>
       )}
 
+      {!result && (
+        <Card
+          title="Find by name"
+          subtitle="No QR to hand? Search today's court bookings, today's event registrations and your active members, then check the person in — you never need their code."
+        >
+          <div className="flex flex-col gap-3">
+            <Input
+              label="Name, phone or email"
+              type="search"
+              value={nameQuery}
+              onChange={(e) => {
+                setNameQuery(e.target.value);
+                if (e.target.value.trim()) setLookupUsed(true);
+              }}
+              placeholder="e.g. Asha, or 90000 22222"
+              autoComplete="off"
+            />
+            {nameQuery.trim() !== '' && candidates.isPending && (
+              <p className="text-sm text-slate-400">Loading today&apos;s bookings…</p>
+            )}
+            {nameQuery.trim() !== '' && candidates.isError && (
+              <p className="text-sm text-red-600">
+                Couldn&apos;t load today&apos;s bookings. Check your connection and try again.
+              </p>
+            )}
+            {nameQuery.trim() !== '' && candidates.data && found.hits.length === 0 && (
+              <p className="text-sm text-slate-500">
+                No one by that name has a booking today or an active membership.
+              </p>
+            )}
+            {found.hits.length > 0 && (
+              <ul className="divide-y divide-[#f1f5f9] rounded-[var(--radius)] border border-[#e5e7eb]">
+                {found.hits.map((c) => (
+                  <li key={c.key} className="flex items-center justify-between gap-3 px-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-slate-700">
+                        {c.name}{' '}
+                        <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">
+                          {KIND_LABEL[c.kind]}
+                        </span>
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-500">{holdingLine(c, resolveTz)}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={validate.isPending}
+                        onClick={() => pick(c, false)}
+                      >
+                        Peek
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        petal="#CDBBF7"
+                        disabled={validate.isPending || suspended}
+                        onClick={() => pick(c, true)}
+                      >
+                        Check in
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {found.more > 0 && (
+              <p className="text-xs text-slate-500">
+                {found.more} more match — keep typing to narrow it down.
+              </p>
+            )}
+            {failed.length > 0 && (
+              <p className="text-xs text-amber-700">
+                Couldn&apos;t load {failed.join(', ')} — those people won&apos;t appear here.
+              </p>
+            )}
+            {err && errByName && <p className="text-sm text-red-600">{err}</p>}
+          </div>
+        </Card>
+      )}
+
       {result && meta && (
         <Card>
           <div className="flex flex-col gap-4">
@@ -186,11 +290,15 @@ function CheckInInner() {
                 TONE_CLASSES[meta.tone],
               ].join(' ')}
             >
-              <p className="text-2xl font-semibold">{meta.title}</p>
+              <p className="text-2xl font-semibold">
+                {result.outcome === 'not_found' && byName ? NO_PASS_TITLE : meta.title}
+              </p>
               <p className="mt-1 text-sm opacity-80">
                 {result.outcome === 'valid' && peeked
                   ? 'Peek only — no scan was spent.'
-                  : meta.detail}
+                  : result.outcome === 'not_found' && byName
+                    ? NO_PASS_DETAIL
+                    : meta.detail}
               </p>
             </div>
 
@@ -237,6 +345,16 @@ function CheckInInner() {
               </dl>
             )}
 
+            {!ticket && byName && pickedName && (
+              <p className="text-sm text-slate-700">
+                <span className="text-xs font-medium uppercase tracking-wide text-[#475569]">
+                  Customer
+                </span>
+                <br />
+                {pickedName}
+              </p>
+            )}
+
             {/* A refused check-in after a peek: say so here, or the green
                 "let them in" above would read as if it had counted. */}
             {err && <p className="text-sm text-red-600">Not checked in: {err}</p>}
@@ -249,13 +367,13 @@ function CheckInInner() {
                 <Button
                   variant="secondary"
                   loading={validate.isPending}
-                  onClick={() => void run(code, true)}
+                  onClick={() => subject && void run(subject, true)}
                 >
                   Check in (consume)
                 </Button>
               )}
               <Button size="sm" petal="#CDBBF7" onClick={reset}>
-                Scan again
+                {byName ? 'Next guest' : 'Scan again'}
               </Button>
             </div>
           </div>

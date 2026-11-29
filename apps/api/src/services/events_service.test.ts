@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeDb, db, pingDb } from '../db/client.js';
-import { bookings, tenants, users, venues } from '../db/schema/index.js';
+import { bookings, qrTickets, tenants, users, venues } from '../db/schema/index.js';
 import {
   createEvent,
   listEventBookings,
@@ -299,5 +299,53 @@ describe.skipIf(!runIntegration)('events_service — scoping', () => {
     expect(cancelledRow?.status).toBe('cancelled');
     expect(cancelledRow?.customerEmail).toBeNull();
     expect(cancelledRow?.customerPhone).toBe('+919812345678');
+
+    // No QR passes were issued for any of them.
+    expect(emailRow?.checkIn).toEqual({ issued: 0, admitted: 0, lastScannedAt: null });
+  });
+
+  it('listEventBookings counts the passes issued and scanned, ignoring revoked ones', async () => {
+    const ev = await createEvent(ctx(), {
+      tenantId,
+      venueId,
+      name: 'Check-in Event',
+      startsAt: new Date('2030-09-01T10:00:00Z'),
+      endsAt: new Date('2030-09-01T12:00:00Z'),
+      tiers: [{ name: 'General', pricePaise: 0 }],
+    });
+    const [party] = await db
+      .insert(bookings)
+      .values({
+        tenantId,
+        venueId,
+        itemType: 'event',
+        channel: 'circls',
+        paymentMethod: 'free',
+        itemData: { eventId: ev.id },
+        totalPaise: 0,
+        status: 'confirmed',
+        customerName: 'Party Of Two',
+      })
+      .returning();
+    const scannedAt = new Date('2030-09-01T09:55:00Z');
+    const pass = {
+      tenantId,
+      bookingId: party!.id,
+      itemType: 'event' as const,
+      label: 'General',
+    };
+    await db.insert(qrTickets).values([
+      { ...pass, code: `ci-a-${party!.id}`, status: 'used', scanCount: 1, lastScannedAt: scannedAt },
+      { ...pass, code: `ci-b-${party!.id}` },
+      // Reissued and spent before the reissue: not part of the count.
+      { ...pass, code: `ci-c-${party!.id}`, status: 'revoked', scanCount: 1, lastScannedAt: scannedAt },
+    ]);
+
+    const [row] = await listEventBookings(tenantId, ev.id);
+    expect(row?.checkIn).toEqual({
+      issued: 2,
+      admitted: 1,
+      lastScannedAt: scannedAt.toISOString(),
+    });
   });
 });

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useAdminTenants } from '@/lib/api/queries';
-import type { AdminTenantListItem } from '@/lib/api/types';
+import type { AdminTenantListItem, AdminTenantStatusFilter } from '@/lib/api/types';
 import { waiverSummary } from '@/lib/commission_waiver';
 
 const STATUS_TONE: Record<AdminTenantListItem['status'], string> = {
@@ -58,8 +58,9 @@ export default function TenantsPage() {
   const search = useDebounced(searchInput, 300);
 
   // Suspended orgs are hidden until asked for — that's the API default too, but
-  // stating it here keeps the control and the request in step.
-  const [status, setStatus] = useState<'active' | 'suspended' | 'all'>('active');
+  // stating it here keeps the control and the request in step. Deleted ones are
+  // in none of the other three views, All included.
+  const [status, setStatus] = useState<AdminTenantStatusFilter>('active');
   const [minSalesInput, setMinSalesInput] = useState('');
   const [sort, setSort] = useState<'created_desc' | 'created_asc'>('created_desc');
 
@@ -96,8 +97,10 @@ export default function TenantsPage() {
             {status === 'active'
               ? 'Active tenants — switch Status to see suspended ones.'
               : status === 'suspended'
-                ? 'Suspended tenants only.'
-                : 'Every tenant on the platform, active and suspended.'}
+                ? 'Suspended tenants only. Open one to delete it.'
+                : status === 'deleted'
+                  ? 'Deleted tenants. Their records are kept; nobody can open them in the partner portal.'
+                  : 'Every tenant on the platform, active and suspended. Deleted ones are under Status → Deleted.'}
           </p>
         </div>
         <input
@@ -119,6 +122,7 @@ export default function TenantsPage() {
             <option value="active">Active</option>
             <option value="suspended">Suspended</option>
             <option value="all">All</option>
+            <option value="deleted">Deleted</option>
           </select>
         </label>
 
@@ -221,7 +225,11 @@ export default function TenantsPage() {
                 </td>
                 <td className="px-4 py-2.5 font-mono text-xs text-slate-600">{t.slug}</td>
                 <td className="px-4 py-2.5">
-                  <Pill tone={STATUS_TONE[t.status] ?? 'bg-slate-100 text-slate-600'} label={t.status} />
+                  {t.deletedAt ? (
+                    <Pill tone="bg-slate-200 text-slate-700" label="deleted" />
+                  ) : (
+                    <Pill tone={STATUS_TONE[t.status] ?? 'bg-slate-100 text-slate-600'} label={t.status} />
+                  )}
                 </td>
                 <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{t.sales30d ?? '—'}</td>
                 <td className="px-4 py-2.5">
