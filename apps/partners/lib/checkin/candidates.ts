@@ -101,12 +101,18 @@ export const NO_PASS_DETAIL =
   'No QR pass was issued for this booking or membership, so there is nothing to spend. That happens when QR tickets were off at the time it was made, and for court bookings taken at the desk.';
 
 const NON_DIGIT = /\D/g;
+/** A query made of digits and phone punctuation only: "90000 22222", "+91-90000". */
+const PHONE_LIKE = /^[\d\s()+.-]+$/;
+/** Fewer digits than this would match nearly every number on file. */
+const MIN_PHONE_DIGITS = 3;
 
 /**
- * Case-insensitive substring match on a name or any contact. A query with
- * digits in it also matches a contact's digits alone, so a phone number finds
- * its owner however it was spaced or prefixed when stored ("9000022222" finds
- * "+91 90000 22222"). An empty query matches nobody.
+ * Case-insensitive substring match on a name or any contact. A query that
+ * reads as a phone number (digits and phone punctuation, three digits or
+ * more) also matches a contact's digits alone, so a number finds its owner
+ * however it was spaced or prefixed when stored ("9000022222" finds
+ * "+91 90000 22222"). A name or an email with a digit in it does not: "asha2"
+ * must not find everyone whose number has a 2. An empty query matches nobody.
  */
 export function matchesPerson(
   query: string,
@@ -116,7 +122,8 @@ export function matchesPerson(
   const q = query.trim().toLowerCase();
   if (!q) return false;
   if (name?.toLowerCase().includes(q)) return true;
-  const qDigits = q.replace(NON_DIGIT, '');
+  const digits = q.replace(NON_DIGIT, '');
+  const qDigits = PHONE_LIKE.test(q) && digits.length >= MIN_PHONE_DIGITS ? digits : '';
   for (const contact of contacts) {
     const c = contact?.toLowerCase();
     if (!c) continue;

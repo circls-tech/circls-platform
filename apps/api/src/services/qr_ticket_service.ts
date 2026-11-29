@@ -556,7 +556,14 @@ async function lockTicketFor(
     .select()
     .from(qrTickets)
     .where(and(eq(qrTickets.tenantId, tenantId), bySubject))
-    .orderBy(sql`case when ${qrTickets.status} = 'active' then 0 else 1 end`, qrTickets.createdAt)
+    // An active pass first and, among those, one nobody has scanned yet. A
+    // multi-use pass stays active after its scan, so without the second key
+    // every pick of a party of three would land on the same seat.
+    .orderBy(
+      sql`case when ${qrTickets.status} = 'active' then 0 else 1 end`,
+      sql`case when ${qrTickets.scanCount} = 0 then 0 else 1 end`,
+      qrTickets.createdAt,
+    )
     .limit(1)
     .for('update');
   return t ?? null;

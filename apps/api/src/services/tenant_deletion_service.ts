@@ -43,7 +43,13 @@ export interface TenantDeletionCheck {
 /** Who deleted it: Circls from the admin console, or one of its own Owners. */
 export type TenantDeletedBy = 'circls' | 'owner';
 
-/** Every change but billing is refused once an organisation is deleted. */
+/**
+ * Refuses a change to a deleted organisation. Called where an admin could
+ * otherwise bring one back or act on it: suspending, reactivating, hiding it
+ * from the catalogue, its listing-approval switches, and reviewing one of its
+ * listings. Billing is deliberately not covered: money it already took is
+ * still settled.
+ */
 export function assertTenantNotDeleted(tenant: { deletedAt: Date | null }): void {
   if (tenant.deletedAt) {
     throw new Conflict('This organisation has been deleted', 'tenant_deleted');
