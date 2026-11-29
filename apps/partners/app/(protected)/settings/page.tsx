@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { DeleteOrganisationCard } from '@/components/DeleteOrganisationCard';
 import { Card } from '@/lib/ui';
 import { useCan } from '@/lib/use_can';
 
@@ -97,6 +98,8 @@ export default function SettingsPage() {
           </Card>
         </>
       )}
+      {/* Owners only, and only while Circls has the organisation suspended. */}
+      <DeleteOrganisationCard />
     </div>
   );
 }

@@ -1,4 +1,5 @@
-import { boolean, date, integer, jsonb, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { boolean, date, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, updatedAt, uuidPk } from './_columns.js';
 
 /**
@@ -79,7 +80,8 @@ export function resolveAutoApprove(p: TenantAutoApprove | null | undefined): Req
 export const tenants = pgTable('tenants', {
   id: uuidPk(),
   name: text('name').notNull(),
-  slug: text('slug').notNull().unique(),
+  /** Unique among live organisations (see the index below). */
+  slug: text('slug').notNull(),
   /** Legacy unstructured address. Kept for back-compat; new editors write the
    *  structured `address*` columns below. */
   addressJson: jsonb('address_json'),
@@ -164,9 +166,22 @@ export const tenants = pgTable('tenants', {
   autoApprove: jsonb('auto_approve').$type<TenantAutoApprove>().notNull().default({}),
   /** Partner email preferences (Settings → Notifications). Owner/Manager-edited. */
   emailPrefs: jsonb('email_prefs').$type<TenantEmailPrefs>().notNull().default({}),
+  /**
+   * Tombstone: a platform admin or one of its own Owners deleted the
+   * organisation (suspended ones only; DELETE /v1/admin/tenants/:id or
+   * DELETE /v1/tenants/:id). The row stays so its bookings, payments,
+   * payouts and audit trail keep their owner; `status` stays 'suspended', which
+   * is what keeps it off everything consumers see. Its team, invitations, API
+   * keys, webhooks and Circls support access went with the delete, so nobody
+   * can open it in the partner portal.
+   */
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-});
+}, (t) => [
+  // Partial: a deleted organisation gives its slug back.
+  uniqueIndex('tenants_slug_live_unique').on(t.slug).where(sql`${t.deletedAt} is null`),
+]);
 
 export type Tenant = typeof tenants.$inferSelect;
 export type NewTenant = typeof tenants.$inferInsert;

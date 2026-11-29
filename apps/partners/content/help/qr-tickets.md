@@ -46,13 +46,42 @@ cancelled, its passes are revoked automatically.
 
 Any member of your organisation can check guests in — Read-only members included, so a door volunteer only needs that role. While Circls has your organisation [suspended](/help/team), passes can still be looked up with **Peek**, but nobody can be checked in; the Check-in page says so.
 
-Open **Check-in** in the portal navigation. There are two ways to validate:
+Open **Check-in** in the portal navigation. There are three ways to validate:
 
 1. **Scan with any camera** — the customer's QR encodes a check-in link, so
    scanning it with a phone camera opens the Check-in page with the code
    pre-filled (you must be signed in to the portal).
 2. **Type the code** — every pass shows a short code under the QR; enter it
    manually if scanning isn't possible.
+3. **Find by name** — when the customer has no QR to show at all, type part of
+   their name, phone number or email in the **Find by name** card. It searches
+   today's court bookings, the registrations of events running today, and your
+   active members, and lists each match with what they hold. Click **Check in**
+   beside the right person (or **Peek** to look without spending a scan) — you
+   never need their code. The same lookup is in the partner app.
+
+A few things to know about **Find by name**:
+
+- A booking with **several tickets** shows **Check in…** instead: it opens the
+  tickets, with everyone still to come ticked. Check the whole party in at
+  once ("Check in all 3"), or untick whoever is not here yet and check in the
+  rest. Event matches show how many are in so far ("1 of 3 checked in"). A
+  booking with one ticket is checked in with one click, as before.
+- Only **today** is searched for bookings and events — a pass for another day
+  wouldn't be valid anyway. Members are found whenever their membership is
+  active.
+- Someone whose booking has **no QR pass** still appears, and checking them in
+  answers **No pass to check in** — there is nothing to spend. That is the case
+  when QR tickets were off for that arena, tier or plan at the time they
+  booked, and for **court bookings you take at the desk**, which never issue a
+  pass.
+- If part of the list couldn't be loaded, or a plan has more members than the
+  lookup can hold, the card says who is missing rather than quietly finding
+  nobody.
+
+For an event, you can also check guests in from its **Registered** table, and
+filter that table by who has and hasn't arrived — see [Events → Who has checked
+in](/help/events).
 
 The result screen tells your staff exactly what to do:
 
@@ -63,6 +92,14 @@ The result screen tells your staff exactly what to do:
 - **Not yet valid / Expired** — outside the validity window you configured.
 - **Revoked** — the underlying booking was cancelled.
 - **Not found** — not a pass for your organisation.
+- **No pass to check in** — only after a **Find by name** pick: no QR pass was
+  issued for that booking or membership.
+
+After scanning one ticket of a booking that has others still to come, **Others
+on this booking** opens them, so a party arriving together needs only one of
+them scanned. Once you have checked in some of a booking's tickets, the rest
+are left unticked: checking in someone else takes a deliberate tick, because a
+check-in can't be undone.
 
 Use **Peek** to look a pass up *without* spending a scan — handy for support
 questions ("how many scans do I have left?") or checking a pass before doors

@@ -35,6 +35,23 @@ export interface Tenant {
   circlsSupportUntil?: string;
 }
 
+/**
+ * GET /v1/tenants/:id/deletion-check — what the organisation has on record and
+ * what customers still hold, read before an Owner deletes it.
+ */
+export interface TenantDeletionCheck {
+  members: number;
+  venues: number;
+  events: number;
+  memberships: number;
+  /** Bookings that stand (confirmed, completed, no-show), ever. */
+  bookings: number;
+  /** Confirmed court bookings and event tickets that have not happened yet. */
+  upcomingBookings: number;
+  /** Customers holding a membership that is still running. */
+  activeMembers: number;
+}
+
 /** A partner org that has let Circls in (GET /v1/super-admin/tenants). */
 export interface SuperAdminOrgHit {
   id: string;
@@ -225,6 +242,24 @@ export interface QrScanTicket {
   firstScannedAt: string | null;
   lastScannedAt: string | null;
   status: string;
+  /** For a booking's pass: how many passes the booking holds, and how many
+   *  of them are still to come after this scan. Null for a membership pass. */
+  bookingPasses?: { total: number; waiting: number } | null;
+}
+
+/** One pass of a booking, as door staff pick from them. Never its code. */
+export interface BookingPass {
+  id: string;
+  /** "Gold", "Bronze · 2 of 2", an arena name. */
+  label: string | null;
+  status: 'active' | 'used' | 'revoked';
+  multiUse: boolean;
+  maxScans: number | null;
+  scanCount: number;
+  /** ISO-8601 */
+  lastScannedAt: string | null;
+  validFrom: string | null;
+  validUntil: string | null;
 }
 
 export interface QrScanResult {
@@ -835,6 +870,19 @@ export interface EventBooking {
   tickets: EventBookingTicketLine[];
   /** Registration-question answers, in question sort order. */
   answers: EventBookingAnswerLine[];
+  /** Door check-in progress across the booking's QR passes. Optional only so
+   *  a portal deployed ahead of its API still renders the list. */
+  checkIn?: EventBookingCheckIn;
+}
+
+/** How far a registration is through the door (revoked passes not counted). */
+export interface EventBookingCheckIn {
+  /** Passes issued: one per seat. 0 = the tier sells without QR passes. */
+  issued: number;
+  /** Passes scanned at least once. */
+  admitted: number;
+  /** ISO-8601 of the latest scan, or null when none was scanned. */
+  lastScannedAt: string | null;
 }
 
 // ── Memberships (Phase 15) ───────────────────────────────────────────────────

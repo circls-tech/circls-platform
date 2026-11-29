@@ -14,7 +14,7 @@ export const ROLE_LABELS: Record<TenantRole, string> = {
  */
 export const PARTNER_ROLE_INFO: Record<TenantRole, string> = {
   owner:
-    'Full control of the organisation — team, venues, schedules, pricing, bookings, events, financials, refunds, API keys, and deleting the organisation.',
+    'Full control of the organisation — team, venues, schedules, pricing, bookings, events, financials, refunds, API keys, and deleting the organisation once Circls has suspended it.',
   manager:
     'Everything an Owner can do except delete the organisation, or make, change or remove an Owner.',
   staff:
@@ -32,9 +32,9 @@ export const PLATFORM_ROLE_INFO: Record<TenantRole, string> = {
   owner:
     'Founder-level access — every admin power plus full management of the Circls organisation and its team.',
   manager:
-    'Ops lead — every admin power: suspend or reactivate tenants, review listings, read and execute payouts, choose the gateway for Indian payments, manage coupons, handle support, view audit logs and user reports. Also runs the Circls organisation’s own venues, events, memberships and bookings in the partner portal. Cannot manage the Circls team.',
+    'Ops lead — every admin power: suspend, reactivate or delete tenants, review listings, read and execute payouts, choose the gateway for Indian payments, manage coupons, handle support, view audit logs and user reports. Also runs the Circls organisation’s own venues, events, memberships and bookings in the partner portal. Cannot manage the Circls team.',
   staff:
-    'Ops team member — review listings, handle support, and view tenants, payouts, payment settings, coupons and audit logs. Cannot execute payouts, change payment settings, suspend tenants, or see user reports or the contact details in audit logs.',
+    'Ops team member — review listings, handle support, and view tenants, payouts, payment settings, coupons and audit logs. Cannot execute payouts, change payment settings, suspend or delete tenants, or see user reports or the contact details in audit logs.',
   readonly:
     'Auditor access — view tenants, payouts, payment settings, coupons, support and audit logs. Cannot review listings, see user reports or the contact details in audit logs, or make any changes.',
 };
@@ -45,6 +45,15 @@ export const PLATFORM_ROLE_INFO: Record<TenantRole, string> = {
  */
 export function canTriageSupport(role: TenantRole | null | undefined): boolean {
   return role === 'owner' || role === 'manager' || role === 'staff';
+}
+
+/**
+ * Whether a platform role may delete a suspended organisation
+ * (admin.tenants.delete in PLATFORM_CAPS): Owners and Managers. The API
+ * enforces it either way.
+ */
+export function canDeleteTenants(role: TenantRole | null | undefined): boolean {
+  return role === 'owner' || role === 'manager';
 }
 
 /** Label for a role value that may come back untyped from the API. */

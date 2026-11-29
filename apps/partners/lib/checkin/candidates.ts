@@ -1,0 +1,226 @@
+import type {
+  BookingListItem,
+  EventBooking,
+  Membership,
+  MembershipPurchase,
+  QrScanOutcome,
+  Venue,
+  VenueEventSummary,
+} from '@/lib/api/types';
+
+/**
+ * The desk "Find by name" lookup: everyone with something to be admitted on
+ * today, built from the bookings, registrations and members the portal already
+ * lists, and filtered in memory as staff type. Mirrors the Flutter partner
+ * app's `checkin_candidates.dart`, so both desks find the same people.
+ */
+
+/** What a candidate holds: a court booking, an event seat, or a membership. */
+export type CheckInCandidateKind = 'slot' | 'event' | 'membership';
+
+/** What `validate` takes for a pass found by name rather than by its code. */
+export type CheckInSubject = { bookingId: string } | { userMembershipId: string };
+
+export interface CheckInCandidate {
+  /** Stable React key: unique per row of the lookup. */
+  key: string;
+  name: string;
+  /** Phone and email as recorded; free text, never normalised. */
+  contacts: string[];
+  kind: CheckInCandidateKind;
+  /** What they hold, in words: "Indiranagar · Court 1", the event, the plan. */
+  holding: string;
+  subject: CheckInSubject;
+  /** Court bookings: when it starts (ISO-8601) and the venue's zone. */
+  startsAt?: string;
+  tz?: string;
+  /** Event registrations: passes scanned so far, of those issued. */
+  progress?: { issued: number; admitted: number };
+}
+
+/** What door staff should do for each outcome, colour-coded for at-a-glance calls. */
+export const OUTCOME_META: Record<
+  QrScanOutcome,
+  { title: string; detail: string; tone: 'green' | 'amber' | 'red' }
+> = {
+  valid: {
+    title: 'Valid — let them in',
+    detail: 'The scan has been counted.',
+    tone: 'green',
+  },
+  already_used: {
+    title: 'Already used',
+    detail: 'This pass was spent earlier, or a capped pass has no scans left.',
+    tone: 'red',
+  },
+  expired: {
+    title: 'Expired',
+    detail: 'The pass is past its validity window.',
+    tone: 'red',
+  },
+  not_yet_valid: {
+    title: 'Not yet valid',
+    detail: 'The pass has not entered its validity window yet.',
+    tone: 'amber',
+  },
+  revoked: {
+    title: 'Revoked',
+    detail: 'The underlying booking was cancelled.',
+    tone: 'red',
+  },
+  not_found: {
+    title: 'Not found',
+    detail: 'This is not a pass for your organisation. Check the code and try again.',
+    tone: 'red',
+  },
+};
+
+/** `not_found` for a person picked by name: they exist, their pass doesn't. */
+export const NO_PASS_TITLE = 'No pass to check in';
+export const NO_PASS_DETAIL =
+  'No QR pass was issued for this booking or membership, so there is nothing to spend. That happens when QR tickets were off at the time it was made, and for court bookings taken at the desk.';
+
+const NON_DIGIT = /\D/g;
+/** A query made of digits and phone punctuation only: "90000 22222", "+91-90000". */
+const PHONE_LIKE = /^[\d\s()+.-]+$/;
+/** Fewer digits than this would match nearly every number on file. */
+const MIN_PHONE_DIGITS = 3;
+
+/**
+ * Case-insensitive substring match on a name or any contact. A query that
+ * reads as a phone number (digits and phone punctuation, three digits or
+ * more) also matches a contact's digits alone, so a number finds its owner
+ * however it was spaced or prefixed when stored ("9000022222" finds
+ * "+91 90000 22222"). A name or an email with a digit in it does not: "asha2"
+ * must not find everyone whose number has a 2. An empty query matches nobody.
+ */
+export function matchesPerson(
+  query: string,
+  name: string | null | undefined,
+  contacts: readonly (string | null | undefined)[] = [],
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return false;
+  if (name?.toLowerCase().includes(q)) return true;
+  const digits = q.replace(NON_DIGIT, '');
+  const qDigits = PHONE_LIKE.test(q) && digits.length >= MIN_PHONE_DIGITS ? digits : '';
+  for (const contact of contacts) {
+    const c = contact?.toLowerCase();
+    if (!c) continue;
+    if (c.includes(q)) return true;
+    if (qDigits && c.replace(NON_DIGIT, '').includes(qDigits)) return true;
+  }
+  return false;
+}
+
+/** Trimmed, or null when there is nothing left. */
+function clean(s: string | null | undefined): string | null {
+  const t = s?.trim();
+  return t ? t : null;
+}
+
+/** The distinct non-empty values, in order. */
+function distinct(values: (string | null | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const v of values) {
+    const c = clean(v);
+    if (c && !out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
+/** One candidate per court booking that is still standing. A booking across
+ *  two courts is two rows, and two passes. */
+export function slotCandidates(
+  venue: Pick<Venue, 'name' | 'tzName'>,
+  rows: BookingListItem[],
+): CheckInCandidate[] {
+  const out: CheckInCandidate[] = [];
+  for (const b of rows) {
+    const name = clean(b.customerName);
+    if (!name || b.status === 'cancelled') continue;
+    out.push({
+      key: `slot:${b.id}:${b.arenaId}`,
+      name,
+      contacts: distinct([b.customerContact]),
+      kind: 'slot',
+      holding: `${venue.name} · ${b.arenaName}`,
+      subject: { bookingId: b.id },
+      startsAt: b.firstStartAt,
+      tz: venue.tzName,
+    });
+  }
+  return out;
+}
+
+/** One candidate per registration; the server admits one seat per pick, so a
+ *  party of three is checked in with three picks of the same name. */
+export function eventCandidates(
+  event: Pick<VenueEventSummary, 'name'>,
+  rows: EventBooking[],
+): CheckInCandidate[] {
+  const out: CheckInCandidate[] = [];
+  for (const r of rows) {
+    const name = clean(r.customerName);
+    if (!name || r.status === 'cancelled') continue;
+    out.push({
+      key: `event:${r.id}`,
+      name,
+      contacts: distinct([r.customerPhone, r.customerEmail, r.customerContact]),
+      kind: 'event',
+      holding: event.name,
+      subject: { bookingId: r.id },
+      ...(r.checkIn && r.checkIn.issued > 0
+        ? { progress: { issued: r.checkIn.issued, admitted: r.checkIn.admitted } }
+        : {}),
+    });
+  }
+  return out;
+}
+
+/** One candidate per active member of a plan. */
+export function memberCandidates(
+  plan: Pick<Membership, 'name'>,
+  rows: MembershipPurchase[],
+): CheckInCandidate[] {
+  const out: CheckInCandidate[] = [];
+  for (const m of rows) {
+    const name = clean(m.buyerName);
+    if (!name) continue;
+    out.push({
+      key: `membership:${m.userMembershipId}`,
+      name,
+      contacts: distinct([m.buyerContact]),
+      kind: 'membership',
+      holding: m.tierName ? `${plan.name} — ${m.tierName}` : plan.name,
+      subject: { userMembershipId: m.userMembershipId },
+    });
+  }
+  return out;
+}
+
+/**
+ * An event is "today" when its window overlaps the day's bounds (ISO-8601).
+ * One with no date yet cannot be.
+ */
+export function overlapsDay(
+  event: Pick<VenueEventSummary, 'startsAt' | 'endsAt'>,
+  day: { from: string; to: string },
+): boolean {
+  if (!event.startsAt) return false;
+  const start = Date.parse(event.startsAt);
+  const end = Date.parse(event.endsAt ?? event.startsAt);
+  return start < Date.parse(day.to) && end >= Date.parse(day.from);
+}
+
+/** The matching candidates, by name, capped so a common name stays a short list. */
+export function searchCandidates(
+  all: readonly CheckInCandidate[],
+  query: string,
+  limit = 20,
+): { hits: CheckInCandidate[]; more: number } {
+  const hits = all
+    .filter((c) => matchesPerson(query, c.name, c.contacts))
+    .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  return { hits: hits.slice(0, limit), more: Math.max(0, hits.length - limit) };
+}

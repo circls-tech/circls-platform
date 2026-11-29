@@ -5,29 +5,37 @@ import { currentUser } from '../middleware/current_user.js';
 import { requireAuth } from '../middleware/require_auth.js';
 import { assertTenantActive } from '../middleware/require_cap.js';
 import { requireTenantMembership } from '../middleware/tenant_context.js';
-import { type QrScanSubject, validateQrTicket } from '../services/qr_ticket_service.js';
+import {
+  type QrScanSubject,
+  listPassesForBooking,
+  validateQrTicket,
+} from '../services/qr_ticket_service.js';
 
 /**
  * Exactly one subject: the scanned `code`, or — for a desk lookup by name,
  * where staff have the booking or membership in front of them but never the
- * code — the `bookingId` / `userMembershipId` the pass belongs to.
+ * code — the `bookingId` / `userMembershipId` the pass belongs to, or the
+ * `ticketId` of one particular pass picked from a booking's list.
  */
 export const qrValidateBodySchema = z
   .object({
     code: z.string().min(1).max(200).optional(),
     bookingId: z.string().uuid().optional(),
     userMembershipId: z.string().uuid().optional(),
+    ticketId: z.string().uuid().optional(),
     /** false = peek without spending a scan (default true). */
     consume: z.boolean().optional(),
   })
   .refine(
-    (b) => [b.code, b.bookingId, b.userMembershipId].filter((v) => v !== undefined).length === 1,
-    { message: 'Send exactly one of code, bookingId or userMembershipId' },
+    (b) =>
+      [b.code, b.bookingId, b.userMembershipId, b.ticketId].filter((v) => v !== undefined).length === 1,
+    { message: 'Send exactly one of code, bookingId, userMembershipId or ticketId' },
   );
 
 export function qrScanSubjectOf(body: z.infer<typeof qrValidateBodySchema>): QrScanSubject {
   if (body.code !== undefined) return { code: body.code };
   if (body.bookingId !== undefined) return { bookingId: body.bookingId };
+  if (body.ticketId !== undefined) return { ticketId: body.ticketId };
   return { userMembershipId: body.userMembershipId! };
 }
 
@@ -39,7 +47,24 @@ export function qrScanSubjectOf(body: z.infer<typeof qrValidateBodySchema>): QrS
  * ids from other tenants read as not_found, so the endpoint can't be used to
  * probe foreign tickets.
  */
+const bookingParamsSchema = z.object({ tenantId: z.string().uuid(), bookingId: z.string().uuid() });
+
 export const qrTicketRoutes: FastifyPluginAsync = async (app) => {
+  // The passes one booking holds, for checking a party in together or one
+  // by one. Any member may read it, like the scan itself; it never returns
+  // a pass's code, and another organisation's booking lists nothing.
+  app.get(
+    '/v1/tenants/:tenantId/bookings/:bookingId/qr-tickets',
+    { preHandler: requireAuth },
+    async (req) => {
+      const parsed = bookingParamsSchema.safeParse(req.params);
+      if (!parsed.success) throw new BadRequest('Invalid booking id', 'bad_request');
+      const user = await currentUser(req);
+      await requireTenantMembership(user.id, parsed.data.tenantId);
+      return { rows: await listPassesForBooking(parsed.data.tenantId, parsed.data.bookingId) };
+    },
+  );
+
   app.post(
     '/v1/tenants/:tenantId/qr-tickets/validate',
     { preHandler: requireAuth },

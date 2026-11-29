@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { isUniqueViolation } from '../db/errors.js';
 import {
@@ -101,9 +101,9 @@ export async function listTenantsForUser(
   }));
 }
 
-/** Admin-only: every tenant on the platform. */
+/** Admin-only: every tenant on the platform, deleted ones aside. */
 export async function listAllTenants(): Promise<Tenant[]> {
-  return db.select().from(tenants);
+  return db.select().from(tenants).where(isNull(tenants.deletedAt));
 }
 
 /** Unscoped lookup — callers assert tenant membership on the result. */
@@ -399,7 +399,10 @@ export async function listPublicOrgs(): Promise<PublicOrgSummary[]> {
 
 /** A single active org by slug, or null (inactive/missing → caller 404s). */
 export async function getPublicOrgBySlug(slug: string): Promise<PublicOrg | null> {
-  const row = await db.query.tenants.findFirst({ where: eq(tenants.slug, slug) });
+  // Live rows only: a deleted organisation may share its slug with a new one.
+  const row = await db.query.tenants.findFirst({
+    where: and(eq(tenants.slug, slug), isNull(tenants.deletedAt)),
+  });
   if (!row || row.status !== 'active' || row.isPlatform || row.hiddenFromCatalog) return null;
   return {
     id: row.id,

@@ -298,4 +298,94 @@ describe.skipIf(!runIntegration)('tenants', () => {
     expect(ok.statusCode).toBe(200);
     expect(Array.isArray(ok.json())).toBe(true);
   });
+
+  // ── An Owner deleting their own organisation ───────────────────────────────
+
+  describe('deleting the organisation', () => {
+    const delSlug = `del-${SUFFIX}`;
+    let tenantId: string;
+    let ownerUserId: string;
+    let otherUserId: string;
+
+    const del = (token: string) =>
+      app.inject({ method: 'DELETE', url: `/v1/tenants/${tenantId}`, headers: bearer(token) });
+    const check = (token: string) =>
+      app.inject({ method: 'GET', url: `/v1/tenants/${tenantId}/deletion-check`, headers: bearer(token) });
+    const myTenantIds = async (token: string) =>
+      ((await app.inject({ method: 'GET', url: '/v1/me/tenants', headers: bearer(token) })).json() as { id: string }[]).map(
+        (t) => t.id,
+      );
+
+    beforeAll(async () => {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/v1/tenants',
+        headers: bearer('owner'),
+        payload: { name: 'Delete Me Co', slug: delSlug, country: 'India', acceptTerms: true },
+      });
+      expect(created.statusCode).toBe(200);
+      tenantId = (created.json() as { id: string }).id;
+      ownerUserId = ((await app.inject({ method: 'GET', url: '/v1/me', headers: bearer('owner') })).json() as { id: string }).id;
+      otherUserId = ((await app.inject({ method: 'GET', url: '/v1/me', headers: bearer('other') })).json() as { id: string }).id;
+      await db.execute(sql`
+        INSERT INTO tenant_members (tenant_id, user_id, role)
+        VALUES (${tenantId}::uuid, ${otherUserId}::uuid, 'manager')
+      `);
+    });
+
+    it('is an Owner\'s alone: a Manager and an outsider are refused', async () => {
+      for (const res of [await del('other'), await check('other')]) {
+        expect(res.statusCode).toBe(403);
+        expect(res.json().error.code).toBe('forbidden_capability');
+      }
+      // A platform admin who is not a member uses the admin console instead.
+      const outsider = await del('admin');
+      expect(outsider.statusCode).toBe(403);
+      expect(outsider.json().error.code).toBe('tenant_forbidden');
+    });
+
+    it('is refused while the organisation is active', async () => {
+      const res = await del('owner');
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.code).toBe('tenant_not_suspended');
+      expect(await myTenantIds('owner')).toContain(tenantId);
+    });
+
+    it('once suspended, the Owner can see what is on record and delete it', async () => {
+      await db.execute(sql`UPDATE tenants SET status = 'suspended' WHERE id = ${tenantId}::uuid`);
+
+      // Still not a Manager's, suspended or not.
+      expect((await del('other')).statusCode).toBe(403);
+
+      const counted = await check('owner');
+      expect(counted.statusCode).toBe(200);
+      expect(counted.json()).toMatchObject({ members: 2, venues: 0, bookings: 0, upcomingBookings: 0 });
+
+      const res = await del('owner');
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as Record<string, unknown>;
+      expect(body['id']).toBe(tenantId);
+      expect(body['deletedAt']).toBeTruthy();
+      // The row itself (billing columns and all) is not handed back.
+      expect(Object.keys(body).sort()).toEqual(['deletedAt', 'id']);
+
+      // Gone from both members' lists, and neither can open it any more.
+      expect(await myTenantIds('owner')).not.toContain(tenantId);
+      expect(await myTenantIds('other')).not.toContain(tenantId);
+      const again = await del('owner');
+      expect(again.statusCode).toBe(403);
+      expect(again.json().error.code).toBe('tenant_forbidden');
+
+      const audit = (await db.execute<Record<string, unknown>>(sql`
+        SELECT actor_user_id, before, after FROM audit_log
+         WHERE tenant_id = ${tenantId}::uuid AND action = 'tenant.deleted'
+      `)) as unknown as Record<string, unknown>[];
+      expect(audit.length).toBe(1);
+      expect(audit[0]!['actor_user_id']).toBe(ownerUserId);
+      expect((audit[0]!['after'] as { by: string }).by).toBe('owner');
+      expect((audit[0]!['before'] as { members: { userId: string }[] }).members.map((m) => m.userId).sort()).toEqual(
+        [ownerUserId, otherUserId].sort(),
+      );
+    });
+  });
 });

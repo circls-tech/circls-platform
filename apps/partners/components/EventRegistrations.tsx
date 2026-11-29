@@ -1,14 +1,24 @@
 'use client';
 
-import { useState } from 'react';
-import type { EventBooking, EventQuestion, EventTier } from '@/lib/api/types';
+import { Fragment, useState } from 'react';
+import type { EventBooking, EventQuestion, EventTier, QrScanResult } from '@/lib/api/types';
 import { useCancelBookingWithReason, useMyRole, useRefundPreview } from '@/lib/api/queries';
+import { useValidateQrTicket } from '@/lib/api/qr';
+import {
+  type CheckInFilter,
+  checkInCount,
+  checkInStateOf,
+  checkInTotals,
+  filterAttendees,
+} from '@/lib/checkin/attendees';
+import { NO_PASS_DETAIL, NO_PASS_TITLE, OUTCOME_META } from '@/lib/checkin/candidates';
 import { AddRegistrationModal } from '@/components/AddRegistrationModal';
 import { ApiError } from '@/lib/api/client';
 import { refundSentence } from '@/lib/bookings/refund_copy';
 import { type CurrencyCode, currencySymbol, formatMoney } from '@/lib/currency';
 import { downloadCsv, toCsv } from '@/lib/csv';
-import { Button, Card, StatusPill } from '@/lib/ui';
+import { Badge, Button, Card, Input, StatusPill } from '@/lib/ui';
+import { BookingPassPicker } from './BookingPassPicker';
 import { ConfirmDialog } from './ConfirmDialog';
 
 /** Display a UTC instant in the given zone. Mirrors the event pages' `fmt`. */
@@ -61,6 +71,7 @@ function bookingsToCsv(rows: EventBooking[], tz: string, currency: CurrencyCode)
       'Email',
       'Phone',
       'Tickets',
+      'Checked in',
       'Status',
       `Amount (${currencySymbol(currency)})`,
       'Registered At',
@@ -72,6 +83,7 @@ function bookingsToCsv(rows: EventBooking[], tz: string, currency: CurrencyCode)
       b.customerEmail ?? '',
       b.customerPhone ?? '',
       ticketsLabel(b, '; '),
+      checkInCount(b),
       b.status,
       b.paymentMethod === 'external' ? 'External' : (b.totalPaise / 100).toFixed(2),
       fmt(b.createdAt, tz),
@@ -100,7 +112,42 @@ interface RegistrationsTableProps {
   onCancel?: (booking: EventBooking) => void;
   /** Booking id currently being cancelled — its button shows a spinner. */
   cancellingId?: string | null;
+  /** When set, the table shows who is through the door, filters on it, and
+   *  offers Check in on each row (registered table only). */
+  door?: {
+    tenantId: string;
+    /** One click, for a registration with a single ticket. */
+    onCheckIn: (booking: EventBooking) => void;
+    /** Booking id currently being checked in — its button shows a spinner. */
+    checkingInId: string | null;
+    /** Why nobody can be checked in right now (a suspended organisation). */
+    blocked: string | null;
+  };
   children?: React.ReactNode;
+}
+
+const DOOR_FILTERS: { value: CheckInFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'in', label: 'Checked in' },
+  { value: 'not_in', label: 'Not checked in' },
+];
+
+/** Where one registration stands at the door, as a badge. */
+function CheckInBadge({ booking, tz }: { booking: EventBooking; tz: string }) {
+  const state = checkInStateOf(booking);
+  if (state === 'none') {
+    return (
+      <span className="text-slate-400" title="No QR pass was issued for this registration">
+        No pass
+      </span>
+    );
+  }
+  const count = checkInCount(booking);
+  const last = booking.checkIn?.lastScannedAt;
+  const title = last ? `Last scanned ${fmt(last, tz)}` : undefined;
+  if (state === 'in') return <Badge tone="success" label={`Checked in · ${count}`} title={title} />;
+  if (state === 'partial') return <Badge tone="warning" label={`${count} in`} title={title} />;
+  return <Badge tone="neutral" label="Not yet" />;
 }
 
 function RegistrationsTable({
@@ -113,10 +160,22 @@ function RegistrationsTable({
   showStatus,
   onCancel,
   cancellingId,
+  door,
   children,
 }: RegistrationsTableProps) {
+  const [query, setQuery] = useState('');
+  const [doorFilter, setDoorFilter] = useState<CheckInFilter>('all');
+  /** The registration whose tickets are open for picking, if any. */
+  const [pickingId, setPickingId] = useState<string | null>(null);
   const hasRows = rows.length > 0;
   const hasAnswers = rows.some((b) => answersOf(b).length > 0);
+  // Check-in only means something once a registration holds a QR pass; an
+  // event that sells without them gets the search alone.
+  const showDoor = door !== undefined && rows.some((b) => checkInStateOf(b) !== 'none');
+  const activeFilter: CheckInFilter = showDoor ? doorFilter : 'all';
+  const shown = filterAttendees(rows, query, activeFilter);
+  const narrowed = query.trim() !== '' || activeFilter !== 'all';
+  const totals = checkInTotals(rows);
   return (
     <Card
       title={
@@ -139,6 +198,52 @@ function RegistrationsTable({
       {children}
       {!hasRows && <p className="py-6 text-center text-sm text-slate-400">{emptyLabel}</p>}
       {hasRows && (
+        <div className="mb-3 flex flex-wrap items-end gap-x-4 gap-y-2">
+          <div className="w-full max-w-xs">
+            <Input
+              type="search"
+              aria-label={`Search ${title.toLowerCase()} by name, email or phone`}
+              placeholder="Search name, email or phone"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          {showDoor && (
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by check-in">
+              {DOOR_FILTERS.map((f) => {
+                const active = doorFilter === f.value;
+                return (
+                  <button
+                    key={f.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setDoorFilter(f.value)}
+                    className={[
+                      'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                      active
+                        ? 'border-[#17151D] bg-[#17151D] text-white'
+                        : 'border-[#e5e7eb] bg-white text-slate-600 hover:border-slate-300',
+                    ].join(' ')}
+                  >
+                    {f.label} ({filterAttendees(rows, '', f.value).length})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <p className="ml-auto text-xs text-slate-500">
+            {showDoor && `${totals.admitted} of ${totals.issued} tickets checked in`}
+            {showDoor && narrowed && ' · '}
+            {narrowed && `Showing ${shown.length} of ${rows.length}`}
+          </p>
+        </div>
+      )}
+      {showDoor && door?.blocked && <p className="mb-3 text-sm text-slate-500">{door.blocked}</p>}
+      {hasRows && shown.length === 0 && (
+        <p className="py-6 text-center text-sm text-slate-400">No one matches.</p>
+      )}
+      {shown.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -147,6 +252,7 @@ function RegistrationsTable({
                 <th className="pb-2 pr-4 font-medium text-slate-500">Email</th>
                 <th className="pb-2 pr-4 font-medium text-slate-500">Phone</th>
                 <th className="pb-2 pr-4 font-medium text-slate-500">Tickets</th>
+                {showDoor && <th className="pb-2 pr-4 font-medium text-slate-500">Check-in</th>}
                 {hasAnswers && <th className="pb-2 pr-4 font-medium text-slate-500">Answers</th>}
                 {showStatus && <th className="pb-2 pr-4 font-medium text-slate-500">Status</th>}
                 <th className="pb-2 pr-4 font-medium text-slate-500">Amount</th>
@@ -155,8 +261,9 @@ function RegistrationsTable({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#f1f5f9]">
-              {rows.map((b) => (
-                <tr key={b.id}>
+              {shown.map((b) => (
+                <Fragment key={b.id}>
+                <tr>
                   <td className="py-2.5 pr-4 font-medium text-slate-700">
                     {b.customerName ?? <span className="text-slate-400">—</span>}
                   </td>
@@ -179,6 +286,39 @@ function RegistrationsTable({
                       <span className="text-slate-400">—</span>
                     )}
                   </td>
+                  {showDoor && door && (
+                    <td className="py-2.5 pr-4">
+                      <span className="flex items-center gap-2 whitespace-nowrap">
+                        <CheckInBadge booking={b} tz={tz} />
+                        {/* Several tickets: open them, to check in the whole party
+                            or whoever of it is here. One ticket: one click. */}
+                        {(checkInStateOf(b) === 'not_in' || checkInStateOf(b) === 'partial') &&
+                          ((b.checkIn?.issued ?? 0) > 1 ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              title="Check in all of this registration's tickets, or pick which"
+                              aria-expanded={pickingId === b.id}
+                              disabled={door.checkingInId !== null}
+                              onClick={() => setPickingId(pickingId === b.id ? null : b.id)}
+                            >
+                              {pickingId === b.id ? 'Close' : 'Check in…'}
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              title="Check this attendee in"
+                              loading={door.checkingInId === b.id}
+                              disabled={door.checkingInId !== null || door.blocked !== null}
+                              onClick={() => door.onCheckIn(b)}
+                            >
+                              Check in
+                            </Button>
+                          ))}
+                      </span>
+                    </td>
+                  )}
                   {hasAnswers && (
                     <td className="py-2.5 pr-4 text-slate-700">
                       {answersOf(b).length > 0 ? (
@@ -225,12 +365,63 @@ function RegistrationsTable({
                     </td>
                   )}
                 </tr>
+                {showDoor && door && pickingId === b.id && (
+                  <tr>
+                    <td colSpan={99} className="pb-3">
+                      <BookingPassPicker
+                        tenantId={door.tenantId}
+                        bookingId={b.id}
+                        tz={tz}
+                        blocked={door.blocked}
+                        onClose={() => setPickingId(null)}
+                      />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
         </div>
       )}
     </Card>
+  );
+}
+
+/** What the last Check in on a row came to. */
+function CheckInNotice({
+  last,
+}: {
+  last: { name: string | null; result: QrScanResult } | { name: string | null; error: string };
+}) {
+  const who = last.name ?? 'This attendee';
+  if ('error' in last) {
+    return (
+      <p className="mb-3 rounded-[var(--radius)] bg-red-50 px-3 py-2 text-sm text-red-600">
+        {who} was not checked in: {last.error}
+      </p>
+    );
+  }
+  const { outcome, ticket } = last.result;
+  if (outcome === 'valid') {
+    return (
+      <p className="mb-3 rounded-[var(--radius)] bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+        Checked in {last.name ?? 'attendee'}
+        {ticket?.label ? ` — ${ticket.label}` : ''}.
+      </p>
+    );
+  }
+  const meta = OUTCOME_META[outcome];
+  return (
+    <p
+      className={[
+        'mb-3 rounded-[var(--radius)] px-3 py-2 text-sm',
+        meta.tone === 'amber' ? 'bg-amber-50 text-amber-800' : 'bg-red-50 text-red-600',
+      ].join(' ')}
+    >
+      {who} was not checked in — {(outcome === 'not_found' ? NO_PASS_TITLE : meta.title).toLowerCase()}.{' '}
+      {outcome === 'not_found' ? NO_PASS_DETAIL : meta.detail}
+    </p>
   );
 }
 
@@ -291,7 +482,13 @@ export function EventRegistrations({
   const refundPreview = useRefundPreview(pendingCancel?.id ?? null);
   // Refunding a registration cancels its booking, and adding one makes a
   // booking — neither of which Read-only can do.
-  const { can } = useMyRole(tenantId);
+  const { can, suspended } = useMyRole(tenantId);
+  // Checking in needs no capability — a Read-only door volunteer can — but a
+  // suspended organisation admits nobody.
+  const checkIn = useValidateQrTicket(tenantId);
+  const [lastCheckIn, setLastCheckIn] = useState<
+    { name: string | null; result: QrScanResult } | { name: string | null; error: string } | null
+  >(null);
   const canCancel = can('bookings.cancel');
   const canBook = can('bookings.create');
 
@@ -315,6 +512,17 @@ export function EventRegistrations({
     : refundPreview.isError
       ? 'Couldn’t work out the refund — circls decides it when you confirm.'
       : 'Working out the refund…';
+
+  function checkInAttendee(b: EventBooking) {
+    setLastCheckIn(null);
+    checkIn.mutate(
+      { bookingId: b.id },
+      {
+        onSuccess: (result) => setLastCheckIn({ name: b.customerName, result }),
+        onError: (e) => setLastCheckIn({ name: b.customerName, error: (e as Error).message }),
+      },
+    );
+  }
 
   function confirmCancel(b: EventBooking) {
     setLastCancelled(null);
@@ -360,7 +568,19 @@ export function EventRegistrations({
         showStatus
         onCancel={canCancel ? setPendingCancel : undefined}
         cancellingId={cancel.isPending ? cancel.variables?.bookingId ?? null : null}
+        door={{
+          tenantId,
+          onCheckIn: checkInAttendee,
+          checkingInId:
+            checkIn.isPending && checkIn.variables && 'bookingId' in checkIn.variables
+              ? checkIn.variables.bookingId
+              : null,
+          blocked: suspended
+            ? 'This organisation is suspended: nobody can be checked in. Contact Circls for help.'
+            : null,
+        }}
       >
+        {lastCheckIn && <CheckInNotice last={lastCheckIn} />}
         {cancelError && (
           <p className="mb-3 rounded-[var(--radius)] bg-red-50 px-3 py-2 text-sm text-red-600">
             {cancelError}
