@@ -174,7 +174,7 @@ describe.skipIf(!runIntegration)('partner + admin-team emails (integration)', ()
 
   it('notifyQuestionAsked emails the owners when the org has no contact email', async () => {
     const threadId = await askQuestion(tenantId, 'Is there parking?');
-    const rows = await db.select().from(notifications).where(sql`template_key = 'question.asked' and payload->>'portalUrl' like ${'%' + threadId}`);
+    const rows = await db.select().from(notifications).where(sql`template_key = 'question.asked' and payload->>'portalUrl' like ${'%' + threadId + '%'}`);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.recipient).toBe(ownerEmail);
     expect(rows[0]!.payload).toMatchObject({ greetingName: 'Olivia', subjectName: 'Court A', excerpt: 'Is there parking?' });
@@ -184,7 +184,7 @@ describe.skipIf(!runIntegration)('partner + admin-team emails (integration)', ()
     // The Circls tenant keeps to its contact email: none, so no email.
     const general = await askQuestion(platformTenantId, 'How do refunds work?');
     expect(
-      await db.select().from(notifications).where(sql`template_key = 'question.asked' and payload->>'portalUrl' like ${'%' + general}`),
+      await db.select().from(notifications).where(sql`template_key = 'question.asked' and payload->>'portalUrl' like ${'%' + general + '%'}`),
     ).toHaveLength(0);
   });
 
@@ -198,7 +198,7 @@ describe.skipIf(!runIntegration)('partner + admin-team emails (integration)', ()
 
   it('notifyQuestionAsked emails only the contact email once it is set', async () => {
     const threadId = await askQuestion(tenantId, 'Do you rent rackets?');
-    const rows = await db.select().from(notifications).where(sql`template_key = 'question.asked' and payload->>'portalUrl' like ${'%' + threadId}`);
+    const rows = await db.select().from(notifications).where(sql`template_key = 'question.asked' and payload->>'portalUrl' like ${'%' + threadId + '%'}`);
     expect(rows.map((r) => r.recipient)).toEqual(['front-desk@circls.test']);
     expect(rows[0]!.payload).toMatchObject({ greetingName: 'Admin Alert Co' });
   });
@@ -206,7 +206,7 @@ describe.skipIf(!runIntegration)('partner + admin-team emails (integration)', ()
   it('the asker following up emails the org once per org reply', async () => {
     const threadId = await askQuestion(tenantId, 'Can I bring a friend?', 'public');
     const followUps = () =>
-      db.select().from(notifications).where(sql`template_key = 'question.followed_up' and payload->>'portalUrl' like ${'%' + threadId}`);
+      db.select().from(notifications).where(sql`template_key = 'question.followed_up' and payload->>'portalUrl' like ${'%' + threadId + '%'}`);
 
     // Before the org has replied, the question email already covers it.
     await addConsumerMessage({ threadId, userId: askerUserId, body: 'Also, is there a changing room?' });
@@ -249,7 +249,8 @@ describe.skipIf(!runIntegration)('partner + admin-team emails (integration)', ()
       greetingName: 'Admin Alert Co',
     });
     expect(partnerRows[0]!.payload['rows']).toContainEqual({ label: 'Amount paid', value: '₹750' });
-    expect(String(partnerRows[0]!.payload['ctaUrl'])).toContain(`/venues/${venueId}/bookings`);
+    // The link names the org, so a member of several orgs lands in this one.
+    expect(String(partnerRows[0]!.payload['ctaUrl'])).toContain(`/venues/${venueId}/bookings?tenantId=${tenantId}`);
     // The customer's own confirmation is untouched: one SMS + one email.
     const customerRows = await rowsFor('booking.confirmed', sql`payload->>'bookingId' = ${online}`);
     expect(customerRows.map((r) => r.channel).sort()).toEqual(['email', 'sms']);
@@ -339,7 +340,7 @@ describe.skipIf(!runIntegration)('partner + admin-team emails (integration)', ()
     expect(rejected).toHaveLength(1);
     expect(rejected[0]!.payload['fixes']).toEqual(['Photos are missing', 'Add opening hours']);
     expect(rejected[0]!.payload['ctaLabel']).toBe('Edit & resubmit');
-    expect(String(rejected[0]!.payload['ctaUrl'])).toContain(`/venues/${venueId}`);
+    expect(String(rejected[0]!.payload['ctaUrl'])).toContain(`/venues/${venueId}?tenantId=${tenantId}`);
   });
 
   it('an org that switched a kind of email off stops getting it; the customer still does', async () => {

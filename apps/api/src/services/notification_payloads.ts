@@ -12,6 +12,7 @@ import { purchaseEndsAtSql, purchaseTiersSql } from './membership_passes_sql.js'
 import { db } from '../db/client.js';
 import { env } from '../config/env.js';
 import { currencyForCountry } from '../lib/gateway.js';
+import { partnerPortalUrl } from '../lib/notifications/partner_links.js';
 import {
   DEFAULT_TZ,
   firstName,
@@ -37,7 +38,6 @@ const num = toNumber;
 const date = (v: unknown): Date | null => (v ? new Date(String(v)) : null);
 const trimSlash = (u: string): string => u.replace(/\/+$/, '');
 const consumerUrl = (): string => trimSlash(env.CONSUMER_BASE_URL);
-const partnersUrl = (): string => trimSlash(env.PARTNERS_BASE_URL);
 const adminUrl = (): string => trimSlash(env.ADMIN_BASE_URL);
 
 /** `item_data->>key` as a uuid, or NULL when it isn't one (never a cast error). */
@@ -495,16 +495,17 @@ export async function partnerBookingPayload(ctx: BookingNotifyContext): Promise<
   const earnings =
     ctx.charge?.earningsPaise != null && ctx.charge.earningsPaise > 0 ? money(ctx, ctx.charge.earningsPaise) : undefined;
 
-  let ctaUrl = partnersUrl();
+  // Every link names the org: the portal opens the one its user last had open.
+  let ctaUrl = partnerPortalUrl(ctx.tenantId);
   let ctaLabel = 'Open dashboard';
   if (ctx.itemType === 'event' && ctx.eventId) {
-    ctaUrl = `${partnersUrl()}/events/${ctx.eventId}`;
+    ctaUrl = partnerPortalUrl(ctx.tenantId, `/events/${ctx.eventId}`);
     ctaLabel = 'View registrations';
   } else if (ctx.itemType === 'membership' && ctx.membershipId) {
-    ctaUrl = `${partnersUrl()}/memberships/${ctx.membershipId}`;
+    ctaUrl = partnerPortalUrl(ctx.tenantId, `/memberships/${ctx.membershipId}`);
     ctaLabel = 'View members';
   } else if (ctx.venueId) {
-    ctaUrl = `${partnersUrl()}/venues/${ctx.venueId}/bookings`;
+    ctaUrl = partnerPortalUrl(ctx.tenantId, `/venues/${ctx.venueId}/bookings`);
     ctaLabel = 'View bookings';
   }
 
@@ -749,7 +750,7 @@ export async function loadListingDetail(type: ListingNotifyType, id: string): Pr
 /** Partner-portal page of a listing. */
 function partnerListingUrl(l: ListingDetail): string {
   const path = { venue: 'venues', arena: 'arenas', event: 'events', membership: 'memberships' }[l.type];
-  return `${partnersUrl()}/${path}/${l.id}`;
+  return partnerPortalUrl(l.tenantId, `/${path}/${l.id}`);
 }
 
 /** Customer-site page of a listing (arenas live on their venue's page). */

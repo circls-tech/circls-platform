@@ -737,7 +737,7 @@ describe.skipIf(!runIntegration)('questions threads', () => {
     const followedUp = await db.execute<{ n: number }>(sql`
       SELECT count(*)::int AS n FROM notifications
       WHERE template_key = 'question.followed_up' AND recipient = ${'org_qt_' + RUN + '@x.com'}
-        AND payload->>'portalUrl' LIKE ${'%' + publicThreadId}
+        AND payload->>'portalUrl' LIKE ${'%' + publicThreadId + '%'}
     `);
     expect(firstRow<{ n: number }>(followedUp).n).toBe(1);
 

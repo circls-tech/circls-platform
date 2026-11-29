@@ -13,12 +13,9 @@ import { EmailVerificationBanner } from '@/components/EmailVerificationBanner';
 import { SuperAdminBanner } from '@/components/SuperAdminBanner';
 import { SuspendedBanner } from '@/components/SuspendedBanner';
 import { TermsGate, tenantNeedsTermsGate } from '@/components/TermsGate';
-import { OrgSelectorModal } from '@/components/OrgSelectorModal';
 import { PlatformFeedback } from '@/components/PlatformFeedback';
 import { TimezoneSelect } from '@/components/TimezoneSelect';
 import { BrandMark } from '@/lib/ui';
-
-const ORG_SELECTED_KEY = 'circls.orgSelected';
 
 // Each entry carries its own petal pastel for the active highlight + an icon.
 // `cap`, where present, hides the link from members who don't hold it — the
@@ -225,26 +222,15 @@ function GatedContent({ children, pathname }: { children: React.ReactNode; pathn
 }
 
 function LayoutWithOrg({ children, pathname }: { children: React.ReactNode; pathname: string }) {
-  const [showOrgSelector, setShowOrgSelector] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { data: tenants } = useMyTenants();
 
   // Close sidebar whenever the route changes
   useEffect(() => {
     setSidebarOpen(false);
   }, [pathname]);
 
-  // Show org selector modal once per session when user has multiple orgs. An
-  // org a super admin opened doesn't count: they just picked it.
-  useEffect(() => {
-    if (!tenants || tenants.filter((t) => !t.superAdminVisit).length <= 1) return;
-    const alreadySelected = sessionStorage.getItem(ORG_SELECTED_KEY);
-    if (!alreadySelected) {
-      setShowOrgSelector(true);
-      sessionStorage.setItem(ORG_SELECTED_KEY, '1');
-    }
-  }, [tenants]);
-
+  // Which org is open is OrgProvider's call: the one last chosen on this
+  // device, else the first. Switching is the org menu in the top bar.
   return (
     <OrgProvider>
       <div className="min-h-screen">
@@ -282,11 +268,6 @@ function LayoutWithOrg({ children, pathname }: { children: React.ReactNode; path
           </main>
         </div>
       </div>
-
-      <OrgSelectorModal
-        open={showOrgSelector}
-        onClose={() => setShowOrgSelector(false)}
-      />
     </OrgProvider>
   );
 }

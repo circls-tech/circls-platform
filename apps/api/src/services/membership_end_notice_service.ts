@@ -4,6 +4,7 @@ import { platformSettings } from '../db/schema/index.js';
 import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { DEFAULT_TZ, formatWhen } from '../lib/notifications/email_format.js';
+import { partnerPortalUrl } from '../lib/notifications/partner_links.js';
 import { awaitingStart, type MemberPassRules } from '../lib/pass_rules.js';
 import { isEmail, isPhone } from './notification_payloads.js';
 import { notifyMembershipEnded } from './notification_service.js';
@@ -144,7 +145,7 @@ export function membershipEndedPayload(m: EndedMembership): Record<string, unkno
     endedAt,
     endsAtIso: m.endsAt.toISOString(),
     link: `${trimSlash(env.CONSUMER_BASE_URL)}/memberships/${m.membershipId}`,
-    portalUrl: `${trimSlash(env.PARTNERS_BASE_URL)}/memberships/${m.membershipId}`,
+    portalUrl: partnerPortalUrl(m.tenantId, `/memberships/${m.membershipId}`),
   };
 }
 

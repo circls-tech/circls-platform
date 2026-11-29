@@ -31,6 +31,8 @@ The invited person opens the invite link, which shows the organisation name and 
 - **Already have a circls account** — the link asks them to **log in** instead of signing up (so they don't hit an "email already exists" error). After logging in they're added to your organisation. If they're already signed in as that email, it's a single click.
 - **Already a member of this organisation** — the link tells them they're already a member and there's nothing to accept. If the invite was for a **higher** role than they currently hold, accepting upgrades them to that role; an invite for the same or a lower role leaves their role unchanged.
 
+After accepting, the portal opens in your organisation — also for someone who already belongs to others. They can move between their organisations from the organisation menu in the top bar.
+
 ## Managing pending invitations
 
 Pending invites appear under **Pending invitations**. Owners and managers can:
