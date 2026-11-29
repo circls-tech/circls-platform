@@ -27,8 +27,9 @@ function fmtTime(iso: string, tz: string) {
  * The tickets one booking holds, to check in together or a few at a time: a
  * party of three may arrive as three, or as two with one still parking. Every
  * ticket still to come starts ticked, so the common case is one click
- * ("Check in all 3"); untick whoever is not here yet. Used on an event's
- * Registered table and on the Check-in page.
+ * ("Check in all 3"); untick whoever is not here yet. After a round the rest
+ * are left unticked. Used on an event's Registered table and on the Check-in
+ * page.
  */
 export function BookingPassPicker({
   tenantId,
@@ -73,8 +74,10 @@ export function BookingPassPicker({
     setLast(null);
     const results = await checkIn.mutateAsync(chosen.map((p) => p.id));
     setLast(results);
-    // The list reloads; whoever is still to come starts ticked again.
-    setPicked(null);
+    // The list reloads with nobody ticked. Whoever was left out was left out
+    // on purpose and a check-in cannot be undone, so the next one has to be a
+    // deliberate tick — not a second click on a button that has not moved.
+    setPicked(new Set());
   }
 
   return (

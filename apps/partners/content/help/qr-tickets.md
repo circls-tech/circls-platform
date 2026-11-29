@@ -110,9 +110,11 @@ highlighted box — the tier's **note for door staff**, such as an ID to look at
 A refused check-in spends nothing, and a visit is counted once a day: a second
 scan the same day lets them back in without using another.
 
-After scanning one ticket of an event or court booking, **Others on this
-booking** opens the rest of its tickets, so a party arriving together needs
-only one of them scanned.
+After scanning one ticket of a booking that has others still to come, **Others
+on this booking** opens them, so a party arriving together needs only one of
+them scanned. Once you have checked in some of a booking's tickets, the rest
+are left unticked: checking in someone else takes a deliberate tick, because a
+check-in can't be undone.
 
 Use **Peek** to look a pass up *without* spending a scan — handy for support
 questions ("how many scans do I have left?") or checking a pass before doors

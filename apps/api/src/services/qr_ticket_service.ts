@@ -492,6 +492,12 @@ export interface QrScanTicket {
   firstScannedAt: string | null;
   lastScannedAt: string | null;
   status: string;
+  /**
+   * For a booking's pass: how many passes the booking holds (revoked ones
+   * aside) and how many are still to come after this scan, so the door can
+   * offer the rest of a party. Null for a membership pass.
+   */
+  bookingPasses: { total: number; waiting: number } | null;
   /** A member's pass with access rules: what door staff need to see. */
   pass: QrScanPass | null;
 }
@@ -873,6 +879,24 @@ export async function validateQrTicket(
       customerName = (rows[0]?.['display_name'] as string | null) ?? null;
     }
 
+    let bookingPasses: { total: number; waiting: number } | null = null;
+    if (t.bookingId) {
+      const [counts] = await tx
+        .select({
+          total: sql<number>`count(*)::int`,
+          waiting: sql<number>`(count(*) filter (where ${qrTickets.status} = 'active' and ${qrTickets.scanCount} = 0))::int`,
+        })
+        .from(qrTickets)
+        .where(
+          and(
+            eq(qrTickets.tenantId, ctx.tenantId),
+            eq(qrTickets.bookingId, t.bookingId),
+            sql`${qrTickets.status} <> 'revoked'`,
+          ),
+        );
+      bookingPasses = { total: counts?.total ?? 0, waiting: counts?.waiting ?? 0 };
+    }
+
     return {
       outcome,
       ticket: {
@@ -890,6 +914,7 @@ export async function validateQrTicket(
         lastScannedAt: updated.lastScannedAt?.toISOString() ?? null,
         status: updated.status,
         pass: member ? passView(member, checked, consume, now) : null,
+        bookingPasses,
       },
     };
   });
