@@ -43,6 +43,8 @@ const { createMembership, listMembershipPurchases, purchaseMembership, refundMem
 const { listTiers } = await import('./membership_tiers_service.js');
 const { issueQrTicketsForBooking } = await import('./qr_ticket_service.js');
 const { MAX_PASSES_PER_PURCHASE } = await import('../lib/membership_purchase.js');
+const { sweepAbandonedCarts } = await import('./booking_service_track_b.js');
+const { priceItem } = await import('./coupon_service.js');
 
 const runIntegration = Boolean(process.env.RUN_INTEGRATION);
 
@@ -243,6 +245,58 @@ describe.skipIf(!runIntegration)('buying several passes in one purchase', () => 
     await expect(
       purchaseMembership({ membershipId: p.id, userId: buyerId, membershipTierId: tierId }),
     ).rejects.toMatchObject({ code: 'membership_tier_sold_out', message: 'This tier is sold out' });
+  });
+
+  it('an order nobody pays for gives its passes, and its seats, back', async () => {
+    const p = await plan('Abandoned', [{ name: 'Classes', pricePaise: 30000, capacity: 3 }]);
+    const tierId = p.tier('Classes');
+    const order = { membershipId: p.id, userId: buyerId, lines: [{ membershipTierId: tierId, quantity: 3 }] };
+    const res = await purchaseMembership(order);
+    // While the checkout is open the seats are held.
+    await expect(purchaseMembership(order)).rejects.toMatchObject({ code: 'membership_tier_sold_out' });
+
+    // Nobody pays, and the order ages past the sweep's grace window.
+    const [first] = await passes([res.userMembershipIds[0]!]);
+    await db.execute(sql`
+      update bookings set created_at = now() - interval '3 hours' where id = ${first!.booking_id}::uuid
+    `);
+    await db.execute(sql`
+      update payments set created_at = now() - interval '3 hours' where booking_id = ${first!.booking_id}::uuid
+    `);
+    await sweepAbandonedCarts();
+
+    expect((await passes(res.userMembershipIds)).every((r) => r.status === 'cancelled')).toBe(true);
+    // The tier can be bought again.
+    expect((await purchaseMembership(order)).userMembershipIds).toHaveLength(3);
+  });
+
+  it('prices a quote, and so a coupon, on the whole purchase', async () => {
+    const p = await plan('Priced', [
+      { name: 'Day Pass', pricePaise: 65000 },
+      { name: 'Monthly', pricePaise: 500000 },
+    ]);
+    const other = await plan('Priced elsewhere', [{ name: 'Day Pass', pricePaise: 1 }]);
+    const priced = await priceItem({
+      itemType: 'membership',
+      membershipId: p.id,
+      lines: [
+        { membershipTierId: p.tier('Day Pass'), quantity: 3 },
+        { membershipTierId: p.tier('Monthly'), quantity: 1 },
+      ],
+    });
+    expect(priced.basePaise).toBe(3 * 65000 + 500000);
+    // One tier alone still prices as it did.
+    expect(
+      (await priceItem({ itemType: 'membership', membershipId: p.id, membershipTierId: p.tier('Monthly') })).basePaise,
+    ).toBe(500000);
+    // A tier of another plan is not part of this one.
+    await expect(
+      priceItem({
+        itemType: 'membership',
+        membershipId: p.id,
+        lines: [{ membershipTierId: other.tier('Day Pass'), quantity: 1 }],
+      }),
+    ).rejects.toMatchObject({ code: 'bad_request' });
   });
 
   it('refuses a tier named twice, a tier of another plan, and too many passes', async () => {

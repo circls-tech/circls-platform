@@ -3,6 +3,7 @@ import {
   MAX_PASSES_PER_PURCHASE,
   purchaseLinesSchema,
   purchaseProblem,
+  tierQuantityProblem,
   type ResolvedLine,
 } from './membership_purchase.js';
 
@@ -37,6 +38,16 @@ describe('what a client may send', () => {
     expect(
       purchaseLinesSchema.safeParse([{ membershipTierId: uuid(1), quantity: 1, pricePaise: 1 }]).success,
     ).toBe(false);
+  });
+});
+
+describe('a tier’s own numbers', () => {
+  it('refuses a minimum nobody could ever meet', () => {
+    expect(tierQuantityProblem({ minQuantity: 5, capacity: 4 })).toMatch(/cannot be more than the capacity/);
+    expect(tierQuantityProblem({ minQuantity: 5, capacity: 5 })).toBeNull();
+    expect(tierQuantityProblem({ minQuantity: 5, capacity: null })).toBeNull();
+    expect(tierQuantityProblem({ minQuantity: null, capacity: 1 })).toBeNull();
+    expect(tierQuantityProblem({})).toBeNull();
   });
 });
 

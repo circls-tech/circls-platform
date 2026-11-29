@@ -8,6 +8,7 @@
  * "what does it say".
  */
 import { sql } from 'drizzle-orm';
+import { purchaseEndsAtSql, purchaseTiersSql } from './membership_passes_sql.js';
 import { db } from '../db/client.js';
 import { env } from '../config/env.js';
 import { currencyForCountry } from '../lib/gateway.js';
@@ -179,17 +180,10 @@ export async function loadBookingContext(bookingId: string): Promise<BookingNoti
            m.id                       as membership_id,
            m.name                     as membership_name,
            -- One pass: its tier. Several bought together: "3 × Day Pass, 1 × Monthly".
-           case when (select count(*) from user_memberships xp where xp.booking_id = b.id) > 1
-                then (select string_agg(g.n || ' × ' || g.name, ', ' order by g.name)
-                        from (select count(*)::text as n, coalesce(mt2.name, 'Pass') as name
-                                from user_memberships xp
-                                left join membership_tiers mt2 on mt2.id = xp.membership_tier_id
-                               where xp.booking_id = b.id
-                               group by coalesce(mt2.name, 'Pass')) g)
-                else mt.name
-           end                        as membership_tier,
+           ${purchaseTiersSql(sql`b.id`, sql`mt.name`)} as membership_tier,
            um.starts_at               as membership_starts_at,
-           um.ends_at                 as membership_ends_at,
+           -- Passes that end on different days have no one window to print.
+           ${purchaseEndsAtSql(sql`b.id`, sql`um.ends_at`)} as membership_ends_at,
            u.phone_e164               as user_phone,
            u.email                    as user_email,
            u.display_name             as user_display_name,

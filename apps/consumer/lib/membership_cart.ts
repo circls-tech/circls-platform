@@ -63,6 +63,27 @@ export function stepTier(cart: Cart, t: CartTier, delta: 1 | -1): Cart {
   return { ...cart, [t.id]: Math.min(next, maxFor(t, cart)) };
 }
 
+/**
+ * The cart brought in line with the plan as it now stands: a tier the plan no
+ * longer sells is dropped, a quantity is trimmed to what is left, and one
+ * trimmed below its tier's minimum is dropped too. Returns the same object
+ * when nothing changed, so it is safe to run on every reload.
+ */
+export function reconcileCart(cart: Cart, tiers: readonly CartTier[]): Cart {
+  const next: Cart = {};
+  let changed = false;
+  for (const tier of tiers) {
+    const wanted = cart[tier.id];
+    if (!wanted) continue;
+    // Room under the cap is judged against what has been kept so far.
+    const quantity = Math.min(wanted, maxFor(tier, next));
+    if (quantity >= minFor(tier)) next[tier.id] = quantity;
+    if (next[tier.id] !== wanted) changed = true;
+  }
+  if (Object.keys(cart).some((id) => !tiers.some((t) => t.id === id))) changed = true;
+  return changed ? next : cart;
+}
+
 /** The cart as lines, in the order the plan lists its tiers; unknown ids are dropped. */
 export function cartLines<T extends CartTier>(cart: Cart, tiers: readonly T[]): CartLine<T>[] {
   return tiers.flatMap((tier) => {

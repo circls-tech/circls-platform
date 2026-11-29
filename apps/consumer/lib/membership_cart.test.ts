@@ -9,6 +9,7 @@ import {
   cartTotals,
   maxFor,
   minFor,
+  reconcileCart,
   stepTier,
   toggleTier,
   type CartTier,
@@ -78,6 +79,20 @@ describe('a plan page’s cart', () => {
     expect(cartTitle('Boulder Co', cartLines({ group: 5 }, tiers))).toBe('Boulder Co — 5 × Group Pass');
     expect(cartTitle('Boulder Co', cartLines({ day: 3, monthly: 1 }, tiers))).toBe('Boulder Co — 4 passes');
     expect(cartTitle('Boulder Co', [])).toBe('Boulder Co');
+  });
+
+  it('follows the plan when it reloads', () => {
+    const cart = { day: 2, monthly: 2, group: 5 };
+    // Nothing changed: the very same object comes back.
+    expect(reconcileCart(cart, tiers)).toBe(cart);
+    // One monthly sold elsewhere: trimmed to what is left.
+    expect(reconcileCart(cart, [day, { ...monthly, remaining: 1 }, group])).toEqual({ day: 2, monthly: 1, group: 5 });
+    // Sold out, or no longer on the plan: gone.
+    expect(reconcileCart(cart, [day, { ...monthly, remaining: 0 }, group])).toEqual({ day: 2, group: 5 });
+    expect(reconcileCart(cart, [day, group])).toEqual({ day: 2, group: 5 });
+    // Trimmed below a group pass's minimum is not an order of it at all.
+    expect(reconcileCart(cart, [day, monthly, { ...group, remaining: 4 }])).toEqual({ day: 2, monthly: 2 });
+    expect(reconcileCart({}, tiers)).toEqual({});
   });
 
   it('drops a tier the plan no longer has, and rebuilds from checkout lines', () => {

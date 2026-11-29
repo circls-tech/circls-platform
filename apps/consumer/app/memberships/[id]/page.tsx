@@ -25,6 +25,7 @@ import {
   cartTotals,
   maxFor,
   minFor,
+  reconcileCart,
   stepTier,
   toggleTier,
 } from '@/lib/membership_cart';
@@ -117,6 +118,16 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
   const [cart, setCart] = useState<Cart>({});
   const lines = cartLines(cart, tiers);
   const totals = cartTotals(lines);
+  // When the plan reloads — after a purchase, or because stock moved — the
+  // order follows it: what is no longer sold goes, what no longer fits is trimmed.
+  useEffect(() => {
+    setCart((c) => reconcileCart(c, m?.tiers ?? []));
+  }, [m]);
+  /** Bought: the order is done, so the next tap starts a new one. */
+  function clearOrder() {
+    setCart({});
+    setSelectedTierId(null);
+  }
 
   // Tiers in partner-named groups show as tabs; `?tab=<group key>` links to one.
   const searchParams = useSearchParams();
@@ -163,7 +174,7 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
         if (tab) setTabKey(tab.key);
       }
     }
-    openCheckout(item, prefill);
+    openCheckout(item, prefill, { onSuccess: clearOrder });
   });
 
   function renderTier(t: PublicMembershipTier) {
@@ -244,6 +255,7 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
         invite: inviteForMembership(m),
       },
       prefill,
+      { onSuccess: clearOrder },
     );
   }
 

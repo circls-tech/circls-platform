@@ -30,6 +30,20 @@ export const purchaseLinesSchema = z
   .min(1)
   .max(MAX_PASSES_PER_PURCHASE);
 
+/**
+ * Why a tier's own numbers make it unbuyable, or null: a minimum per
+ * purchase larger than the tier's capacity can never be met.
+ */
+export function tierQuantityProblem(t: {
+  minQuantity?: number | null | undefined;
+  capacity?: number | null | undefined;
+}): string | null {
+  if (t.minQuantity != null && t.capacity != null && t.minQuantity > t.capacity) {
+    return 'The minimum per purchase cannot be more than the capacity';
+  }
+  return null;
+}
+
 export interface PurchaseLine {
   membershipTierId: string;
   quantity: number;

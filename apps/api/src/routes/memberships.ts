@@ -8,7 +8,7 @@ import { assertTermsAccepted } from '../middleware/require_terms.js';
 import { perIdentityRateLimit } from '../lib/rate_limit.js';
 import { MAX_DURATION_HOURS, tierLength } from '../lib/plan_length.js';
 import { passRulesSchema } from '../lib/pass_rules.js';
-import { MAX_MIN_QUANTITY, purchaseLinesSchema } from '../lib/membership_purchase.js';
+import { MAX_MIN_QUANTITY, purchaseLinesSchema, tierQuantityProblem } from '../lib/membership_purchase.js';
 import { requireTenantMembership } from '../middleware/tenant_context.js';
 import { benefitsSchema, coerceBenefits } from '../lib/membership_benefits.js';
 import { tierGroupKeySchema, tierGroupsField } from '../lib/membership_tier_groups.js';
@@ -94,6 +94,10 @@ const tierSchema = z
   .refine((t) => t.durationDays !== undefined || t.durationHours != null, {
     message: 'Give the tier a length: durationDays, or durationHours',
     path: ['durationDays'],
+  })
+  .refine((t) => tierQuantityProblem(t) === null, {
+    message: 'The minimum per purchase cannot be more than the capacity',
+    path: ['minQuantity'],
   });
 const tiersField = z.array(tierSchema).min(1).max(20);
 /** On create a draft may have no tiers yet; submission for review asks for one. */

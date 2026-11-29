@@ -13,7 +13,7 @@
  */
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { auditLog, bookings, payments, slots } from '../db/schema/index.js';
+import { auditLog, bookings, payments, slots, userMemberships } from '../db/schema/index.js';
 import { env } from '../config/env.js';
 import { getGateway, isGatewayProvider, type PaymentProviderId } from '../lib/gateway.js';
 import { logger } from '../lib/logger.js';
@@ -86,6 +86,15 @@ export async function sweepAbandonedCarts(): Promise<number> {
         heldByUserId: null,
       })
       .where(and(inArray(slots.bookingId, ids), sql`${slots.deletedAt} is null`));
+
+    // End the passes of an abandoned plan purchase. They are created with the
+    // checkout, before any money moves, and capacity counts every pass that
+    // is not cancelled — so left alone, an unpaid order of twenty would hold
+    // twenty seats of a capped tier for good.
+    await tx
+      .update(userMemberships)
+      .set({ status: 'cancelled' })
+      .where(and(inArray(userMemberships.bookingId, ids), eq(userMemberships.status, 'active')));
 
     // Terminally fail the never-captured charges. Status-guarded: a charge a
     // concurrent webhook already captured is left alone (that booking wasn't

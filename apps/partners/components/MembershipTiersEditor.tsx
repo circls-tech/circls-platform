@@ -75,6 +75,13 @@ export function minQuantityPayload(text: string | undefined): number | null {
   return Number.isFinite(n) && n >= 2 ? Math.min(n, MAX_PER_PURCHASE) : null;
 }
 
+/** A minimum per purchase larger than the tier's capacity can never be met; the API refuses it. */
+export function minAboveCapacity(t: Pick<MembershipTierDraft, 'minQuantity' | 'capacity'>): boolean {
+  const min = minQuantityPayload(t.minQuantity);
+  const capacity = t.capacity?.trim() ? parseInt(t.capacity, 10) : null;
+  return min != null && capacity != null && Number.isFinite(capacity) && min > capacity;
+}
+
 /** Convert a draft's QR mode + rules to the API's tier `qrTicketConfig` field. */
 function tierQrToPayload(t: MembershipTierDraft): QrTicketConfig | null {
   if (t.qrMode === 'inherit') return null;
@@ -230,6 +237,11 @@ export function MembershipTiersEditor({
                 disabled={disabled}
                 onChange={(e) => update(i, { minQuantity: e.target.value })}
               />
+              {minAboveCapacity(t) && (
+                <p role="alert" className="mt-1 text-xs text-red-600">
+                  More than the capacity: nobody could buy this tier.
+                </p>
+              )}
             </div>
             <div className="sm:col-span-9">
               <Input
