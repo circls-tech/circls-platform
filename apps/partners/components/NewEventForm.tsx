@@ -1,13 +1,16 @@
 'use client';
 
 import Link from 'next/link';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useMyRole, useTenantProfile, useVenues, uploadEventImageFile } from '@/lib/api/queries';
 import {
   isSeriesResult,
   useCreateTenantEvent,
+  usePublishEventSeries,
+  usePublishTenantEvent,
   type CreateTenantEventInput,
 } from '@/lib/api/events';
+import { missingToSubmit, missingWords } from '@/lib/events/submit_readiness';
 import { useCurrency } from '@/lib/currency';
 import { SERVED_COUNTRIES } from '@/lib/countries';
 import { coordsProvenanceOf, type PinCoords } from '@/lib/map_view';
@@ -148,6 +151,12 @@ export function NewEventForm({
   const { data: profile } = useTenantProfile(tenantId);
   const { data: venues } = useVenues(tenantId);
   const createEvent = useCreateTenantEvent(tenantId);
+  const publishEvent = usePublishTenantEvent(tenantId);
+  const publishSeries = usePublishEventSeries(tenantId);
+  // "Submit for review" sets this just before the form submits, so the one
+  // handler knows whether to stop at the draft or send it on.
+  const submitAfter = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   const { can, isLoading: roleLoading } = useMyRole(tenantId);
   // Seeded once, on mount — the route remounts this form whenever the source
   // changes, so there is no later patch to race the organiser's edits. What
@@ -237,7 +246,20 @@ export function NewEventForm({
     venueId: scope === 'venue' ? venueId || null : null,
     country: scope === 'standalone' ? country || null : null,
   });
-  const busy = createEvent.isPending || uploadProgress !== null;
+  const busy =
+    createEvent.isPending || uploadProgress !== null || publishEvent.isPending || publishSeries.isPending;
+  // What review still needs. With nothing missing the form can go straight
+  // to review instead of by way of the event's page.
+  const stillNeeded = missingToSubmit({
+    weekly: recurrence.mode === 'weekly',
+    weeklyUntil: recurrence.until ?? '',
+    startsAtLocal,
+    endsAtLocal,
+    scope,
+    venueId,
+    address: [line1, line2, city, stateRegion, pincode],
+    namedTiers: tiers.filter((t) => t.name.trim()).length,
+  });
 
   /** Fill the address fields + pin from a picked suggestion (lib/address_suggestion). */
   function applySuggestion(s: AddressSuggestion) {
@@ -262,6 +284,13 @@ export function NewEventForm({
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setErr(null);
+    const andSubmit = submitAfter.current;
+    submitAfter.current = false;
+    setSubmitting(andSubmit);
+    if (andSubmit && stillNeeded.length > 0) {
+      setErr(`To submit for review, add ${missingWords(stillNeeded)}. Or save it as a draft for now.`);
+      return;
+    }
     // A draft is saved with what is there: dates, location and tiers may all
     // wait for later (Submit for review asks for them). One date without the
     // other, or a half-filled tier, is a slip rather than a gap.
@@ -373,11 +402,27 @@ export function NewEventForm({
           setUploadProgress(null);
           onCreated(
             anchor.id,
-            `Your event was created, but a photo failed to upload (${(uploadErr as Error).message}) — you can add the rest from the event page.`,
+            andSubmit
+              ? `Your event was saved as a draft, but a photo failed to upload (${(uploadErr as Error).message}), so it was not submitted. Add the rest from the event page, then submit it for review there.`
+              : `Your event was created, but a photo failed to upload (${(uploadErr as Error).message}) — you can add the rest from the event page.`,
           );
           return;
         }
         setUploadProgress(null);
+      }
+      if (andSubmit) {
+        // The draft exists by now; sending it to review is the same call the
+        // event's page makes. If that is refused the draft is still theirs.
+        try {
+          if (isSeriesResult(result)) await publishSeries.mutateAsync(result.seriesId);
+          else await publishEvent.mutateAsync(anchor.id);
+        } catch (submitErr) {
+          onCreated(
+            anchor.id,
+            `Your event was saved as a draft, but it could not be submitted for review (${(submitErr as Error).message}). Open it to submit it from its page.`,
+          );
+          return;
+        }
       }
       onCreated(anchor.id, null);
     } catch (e) {
@@ -392,7 +437,7 @@ export function NewEventForm({
 
   return (
     <>
-      <Card title="Details" subtitle="Only a name is needed to save a draft — dates, location and ticket tiers can follow. Submit from the event's page when it's complete. It goes live after Circls review, or immediately if your organisation has automatic approval enabled.">
+      <Card title="Details" subtitle="Only a name is needed to save a draft — dates, location and ticket tiers can follow. Once all three are in, Submit for review sends it straight from here; a draft can be submitted from the event's page later. It goes live after Circls review, or immediately if your organisation has automatic approval enabled.">
         <form onSubmit={onSubmit} className="flex max-w-2xl flex-col gap-4">
           <RestoredFormNotice autosave={autosave} unkept="Photos aren’t kept — add them again." />
           <div className="flex flex-col gap-1">
@@ -537,10 +582,30 @@ export function NewEventForm({
             >
               {previewOpen ? 'Hide preview' : 'Preview'}
             </Button>
-            <Button type="submit" loading={busy}>
+            <Button type="submit" variant="secondary" loading={busy && !submitting} disabled={busy}>
               {recurrence.mode === 'weekly' ? 'Save recurring draft' : 'Save draft'}
             </Button>
+            <Button
+              type="submit"
+              loading={busy && submitting}
+              disabled={busy || stillNeeded.length > 0}
+              title={
+                stillNeeded.length > 0
+                  ? `Add ${missingWords(stillNeeded)} to submit for review`
+                  : 'Save it and send it to Circls for review in one go'
+              }
+              onClick={() => {
+                submitAfter.current = true;
+              }}
+            >
+              Submit for review
+            </Button>
           </div>
+          {stillNeeded.length > 0 && (
+            <p className="text-right text-xs text-slate-500">
+              To submit for review, add {missingWords(stillNeeded)}. You can save a draft without them.
+            </p>
+          )}
         </form>
       </Card>
       <ScratchPreview
