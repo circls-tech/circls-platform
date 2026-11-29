@@ -45,6 +45,17 @@ const itemUuid = (key: string) =>
     `(case when b.item_data->>'${key}' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (b.item_data->>'${key}')::uuid end)`,
   );
 
+/**
+ * A membership's validity window. Dates alone for a plan that runs for days;
+ * a pass that is over within a few days (one sold by the hour, a day pass)
+ * gives the times too, because "29 Nov – 29 Nov" says nothing.
+ */
+const SHORT_PASS_MS = 3 * 24 * 60 * 60 * 1000;
+function membershipSpan(start: Date, end: Date, tz: string, day: (at: Date, tz: string) => string): string {
+  if (end.getTime() - start.getTime() < SHORT_PASS_MS) return formatWhen(start, end, tz);
+  return `${day(start, tz)} – ${day(end, tz)}`;
+}
+
 function isEmail(s: string): boolean {
   return /.+@.+\..+/.test(s);
 }
@@ -81,7 +92,7 @@ function extractContacts(
   return { phone, email };
 }
 
-export { isEmail };
+export { isEmail, isPhone };
 
 // ── Bookings ─────────────────────────────────────────────────────────────────
 
@@ -273,7 +284,7 @@ export async function loadBookingContext(bookingId: string): Promise<BookingNoti
   const membershipEnd = date(r['membership_ends_at']);
   const membershipWindow =
     itemType === 'membership' && membershipStart && membershipEnd
-      ? `${formatDayWithYear(membershipStart, tz)} – ${formatDayWithYear(membershipEnd, tz)}`
+      ? membershipSpan(membershipStart, membershipEnd, tz, formatDayWithYear)
       : null;
 
   return {
@@ -540,7 +551,7 @@ export function cancelledPayload(
         : 'The venue';
   const heroValue =
     ctx.itemType === 'membership' && ctx.membershipStartsAt && ctx.membershipEndsAt
-      ? `${formatDay(ctx.membershipStartsAt, ctx.tz)} – ${formatDay(ctx.membershipEndsAt, ctx.tz)}`
+      ? membershipSpan(ctx.membershipStartsAt, ctx.membershipEndsAt, ctx.tz, formatDay)
       : d.heroValue;
 
   const preheader = refundText

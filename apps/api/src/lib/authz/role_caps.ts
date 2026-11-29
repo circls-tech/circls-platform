@@ -89,7 +89,7 @@ export const PLATFORM_CAPS: Record<TenantRole, readonly Capability[]> = {
   // Founder / CTO: everything platform + everything partner-of-Circls.
   owner: [
     ...PARTNER_CAPS.owner,
-    'admin.tenants.read', 'admin.tenants.suspend', 'admin.tenants.billing',
+    'admin.tenants.read', 'admin.tenants.suspend', 'admin.tenants.delete', 'admin.tenants.billing',
     'admin.users.read',
     'admin.listings.review', 'admin.payouts.read', 'admin.payouts.execute',
     'admin.audit.read',
@@ -103,7 +103,7 @@ export const PLATFORM_CAPS: Record<TenantRole, readonly Capability[]> = {
   // admin console.
   manager: [
     ...PARTNER_CAPS.manager.filter((cap) => !CIRCLS_TEAM_MANAGEMENT.includes(cap)),
-    'admin.tenants.read', 'admin.tenants.suspend', 'admin.tenants.billing',
+    'admin.tenants.read', 'admin.tenants.suspend', 'admin.tenants.delete', 'admin.tenants.billing',
     // The consumer and partner user reports (contact details, CSV exports).
     'admin.users.read',
     'admin.listings.review', 'admin.payouts.read', 'admin.payouts.execute',

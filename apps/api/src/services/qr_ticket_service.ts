@@ -37,6 +37,17 @@ import { qrTickets, type NewQrTicket, type QrTicket } from '../db/schema/qr_tick
 import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
 import { type AuditCtx, writeAudit } from '../lib/audit.js';
 import { logger } from '../lib/logger.js';
+import { DEFAULT_TZ } from '../lib/notifications/email_format.js';
+import {
+  awaitingStart,
+  checkIn,
+  countsVisits,
+  visitsThisWeek,
+  type CheckInResult,
+  type PassRefusal,
+  type PassRules,
+  type PassState,
+} from '../lib/pass_rules.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Database = typeof db | Tx;
@@ -50,6 +61,26 @@ export function qrTicketDataUrl(code: string): string {
 
 function newCode(): string {
   return randomBytes(16).toString('base64url');
+}
+
+/**
+ * The rules a member's pass is issued under. A pass with access rules only
+ * works through check-ins, so it is issued even where the plan left QR
+ * tickets off; and one that counts visits must be scannable any number of
+ * times, because the count lives on the member's row (one a day), not in the
+ * pass's own scan cap.
+ */
+function membershipPassConfig(
+  base: QrTicketConfig | null | undefined,
+  rules: PassRules | null | undefined,
+): QrTicketConfig | null {
+  const cfg: QrTicketConfig | null = base?.enabled
+    ? base
+    : rules
+      ? { enabled: true, multiUse: true, maxScans: null, validFromOffsetMin: null, validUntilOffsetMin: null }
+      : null;
+  if (!cfg) return null;
+  return countsVisits(rules) ? { ...cfg, multiUse: true, maxScans: null } : cfg;
 }
 
 /** Concrete validity instants from the config's offsets + the item's window. */
@@ -308,8 +339,8 @@ async function issueQrTicketsForUserMembershipLocked(
   if (!row) return [];
   // The purchased tier's config wins over the plan's (null = inherit; a tier
   // config with enabled:false turns QR off for that tier alone).
-  const cfg = row.tierCfg ?? row.m.qrTicketConfig;
-  if (!cfg?.enabled || row.um.status !== 'active') return [];
+  const cfg = membershipPassConfig(row.tierCfg ?? row.m.qrTicketConfig, row.um.passRules);
+  if (!cfg || row.um.status !== 'active') return [];
 
   return dbx
     .insert(qrTickets)
@@ -360,7 +391,8 @@ export async function refreshQrWindowForUserMembership(
     .limit(1);
   if (!row || row.um.status === 'cancelled') return;
   // Same precedence as issuance: the tier's config wins over the plan's.
-  const cfg = row.tierCfg ?? row.planCfg;
+  const base = row.tierCfg ?? row.planCfg;
+  const cfg = membershipPassConfig(base, row.um.passRules) ?? base;
   if (!cfg) return;
 
   const { validFrom, validUntil } = computeWindow(cfg, row.um.startsAt, row.um.endsAt);
@@ -441,7 +473,9 @@ export type QrScanOutcome =
   | 'revoked'
   | 'expired'
   | 'not_yet_valid'
-  | 'already_used';
+  | 'already_used'
+  // The member's own access rules turned them away (lib/pass_rules.ts).
+  | PassRefusal;
 
 /** What door staff sees after a scan — enough to admit or turn away. */
 export interface QrScanTicket {
@@ -458,11 +492,84 @@ export interface QrScanTicket {
   firstScannedAt: string | null;
   lastScannedAt: string | null;
   status: string;
+  /**
+   * For a booking's pass: how many passes the booking holds (revoked ones
+   * aside) and how many are still to come after this scan, so the door can
+   * offer the rest of a party. Null for a membership pass.
+   */
+  bookingPasses: { total: number; waiting: number } | null;
+  /** A member's pass with access rules: what door staff need to see. */
+  pass: QrScanPass | null;
+}
+
+/** Where a member's pass stands, as of this scan. */
+export interface QrScanPass {
+  /** The tier's note for door staff: "Check student ID, ages 15–24". */
+  doorNote: string | null;
+  /** The pass has not started: its clock begins at the first check-in. */
+  awaitingStart: boolean;
+  /** This scan started the pass's clock. */
+  startedNow: boolean;
+  /** When the pass ends (its use-by date while it waits to start). */
+  endsAt: string;
+  visitsUsed: number;
+  /** A punch pass: the visits it was sold with. */
+  visitsTotal: number | null;
+  visitsThisWeek: number;
+  visitsPerWeek: number | null;
 }
 
 export interface QrScanResult {
   outcome: QrScanOutcome;
   ticket: QrScanTicket | null;
+}
+
+/** One pass of a booking, as door staff pick from them. Never its code. */
+export interface BookingPass {
+  id: string;
+  /** "Gold", "Bronze · 2 of 2", an arena name. */
+  label: string | null;
+  /** active | used | revoked */
+  status: string;
+  multiUse: boolean;
+  maxScans: number | null;
+  scanCount: number;
+  lastScannedAt: string | null;
+  validFrom: string | null;
+  validUntil: string | null;
+}
+
+/**
+ * The passes a booking holds, in the order they were issued, so door staff
+ * can check in a whole party at once or pick who is here. Tenant-scoped: a
+ * booking of another organisation lists nothing. Revoked passes are left
+ * out (a cancelled or reissued seat is nobody's entry), and the codes are
+ * never returned — they are the credential, and each pass is checked in by
+ * its id instead (`{ ticketId }`).
+ */
+export async function listPassesForBooking(tenantId: string, bookingId: string): Promise<BookingPass[]> {
+  const rows = await db
+    .select()
+    .from(qrTickets)
+    .where(
+      and(
+        eq(qrTickets.tenantId, tenantId),
+        eq(qrTickets.bookingId, bookingId),
+        sql`${qrTickets.status} <> 'revoked'`,
+      ),
+    )
+    .orderBy(qrTickets.createdAt, qrTickets.label);
+  return rows.map((t) => ({
+    id: t.id,
+    label: t.label,
+    status: t.status,
+    multiUse: t.multiUse,
+    maxScans: t.maxScans,
+    scanCount: t.scanCount,
+    lastScannedAt: t.lastScannedAt?.toISOString() ?? null,
+    validFrom: t.validFrom?.toISOString() ?? null,
+    validUntil: t.validUntil?.toISOString() ?? null,
+  }));
 }
 
 /**
@@ -472,7 +579,14 @@ export interface QrScanResult {
  * rows never carry codes (they are the credential), so a desk lookup has only
  * these ids to offer.
  */
-export type QrScanSubject = { code: string } | { bookingId: string } | { userMembershipId: string };
+export type QrScanSubject =
+  | { code: string }
+  | { bookingId: string }
+  | { userMembershipId: string }
+  // One particular pass of a booking, picked from the list door staff are
+  // shown (listPassesForBooking): a party of three can be let in together,
+  // or any of them on their own.
+  | { ticketId: string };
 
 /**
  * Lock the ticket a subject refers to, tenant-scoped. A code is unique; a
@@ -495,6 +609,14 @@ async function lockTicketFor(
       .for('update');
     return t && t.tenantId === tenantId ? t : null;
   }
+  if ('ticketId' in subject) {
+    const [t] = await tx
+      .select()
+      .from(qrTickets)
+      .where(and(eq(qrTickets.tenantId, tenantId), eq(qrTickets.id, subject.ticketId)))
+      .for('update');
+    return t ?? null;
+  }
   const bySubject =
     'bookingId' in subject
       ? eq(qrTickets.bookingId, subject.bookingId)
@@ -503,10 +625,159 @@ async function lockTicketFor(
     .select()
     .from(qrTickets)
     .where(and(eq(qrTickets.tenantId, tenantId), bySubject))
-    .orderBy(sql`case when ${qrTickets.status} = 'active' then 0 else 1 end`, qrTickets.createdAt)
+    // An active pass first and, among those, one nobody has scanned yet. A
+    // multi-use pass stays active after its scan, so without the second key
+    // every pick of a party of three would land on the same seat.
+    .orderBy(
+      sql`case when ${qrTickets.status} = 'active' then 0 else 1 end`,
+      sql`case when ${qrTickets.scanCount} = 0 then 0 else 1 end`,
+      qrTickets.createdAt,
+    )
     .limit(1)
     .for('update');
   return t ?? null;
+}
+
+/** Lock the member row a scan is about to touch, if it is a member's pass. */
+async function lockMemberBehind(tx: Tx, tenantId: string, subject: QrScanSubject): Promise<void> {
+  let userMembershipId: string | null = null;
+  if ('userMembershipId' in subject) {
+    userMembershipId = subject.userMembershipId;
+  } else {
+    const [t] = await tx
+      .select({ userMembershipId: qrTickets.userMembershipId })
+      .from(qrTickets)
+      .where(
+        and(
+          eq(qrTickets.tenantId, tenantId),
+          'code' in subject
+            ? eq(qrTickets.code, subject.code)
+            : 'ticketId' in subject
+              ? eq(qrTickets.id, subject.ticketId)
+              : eq(qrTickets.bookingId, subject.bookingId),
+        ),
+      )
+      .limit(1);
+    userMembershipId = t?.userMembershipId ?? null;
+  }
+  if (!userMembershipId) return;
+  await tx
+    .select({ id: userMemberships.id })
+    .from(userMemberships)
+    .where(eq(userMemberships.id, userMembershipId))
+    .limit(1)
+    .for('update');
+}
+
+/** A member's pass that carries access rules, as the check-in needs it. */
+interface MemberPass {
+  userMembershipId: string;
+  rules: NonNullable<typeof userMemberships.$inferSelect.passRules>;
+  state: PassState;
+  /** The venue's time zone: what "today" and "11 AM" mean for this pass. */
+  tz: string;
+}
+
+/** Null for a plain membership (no rules), or one that is no longer active. */
+async function loadMemberPass(tx: Tx, userMembershipId: string): Promise<MemberPass | null> {
+  const [um] = await tx
+    .select()
+    .from(userMemberships)
+    .where(eq(userMemberships.id, userMembershipId))
+    .limit(1);
+  if (!um || !um.passRules || um.status !== 'active') return null;
+  // The plan's venue; a plan sold across the whole organisation goes by the
+  // organisation's first venue.
+  const raw = await tx.execute<Record<string, unknown>>(sql`
+    select coalesce(v.tz_name,
+                    (select v2.tz_name from venues v2
+                      where v2.tenant_id = m.tenant_id
+                      order by v2.created_at asc limit 1)) as tz
+      from memberships m
+      left join venues v on v.id = m.venue_id
+     where m.id = ${um.membershipId}
+  `);
+  const tz = ((raw as unknown as Record<string, unknown>[])[0]?.['tz'] as string | null) ?? DEFAULT_TZ;
+  return {
+    userMembershipId: um.id,
+    rules: um.passRules,
+    state: {
+      startsAt: um.startsAt,
+      endsAt: um.endsAt,
+      activatedAt: um.activatedAt,
+      visitsUsed: um.visitsUsed,
+      lastVisitOn: um.lastVisitOn,
+      weekOf: um.weekOf,
+      weekVisits: um.weekVisits,
+    },
+    tz,
+  };
+}
+
+/**
+ * Write what a successful check-in did to the membership: the visit, and —
+ * when it started the clock or spent the last visit — the member's new dates,
+ * which the pass's own window then follows. An ended pass is announced by the
+ * pass-ended job (membership_end_notice_service.ts), whether it ran out or
+ * was used up. Returns true when the dates moved.
+ */
+async function applyCheckIn(
+  tx: Tx,
+  ctx: AuditCtx,
+  member: MemberPass,
+  checked: Extract<CheckInResult, { ok: true }>,
+): Promise<boolean> {
+  const { next } = checked;
+  const moved =
+    next.startsAt.getTime() !== member.state.startsAt.getTime() ||
+    next.endsAt.getTime() !== member.state.endsAt.getTime();
+  if (!moved && !checked.newVisit) return false;
+  await tx
+    .update(userMemberships)
+    .set({
+      startsAt: next.startsAt,
+      endsAt: next.endsAt,
+      activatedAt: next.activatedAt,
+      visitsUsed: next.visitsUsed,
+      lastVisitOn: next.lastVisitOn,
+      weekOf: next.weekOf,
+      weekVisits: next.weekVisits,
+    })
+    .where(eq(userMemberships.id, member.userMembershipId));
+  if (moved) await refreshQrWindowForUserMembership(member.userMembershipId, tx);
+  if (checked.started) {
+    await writeAudit(
+      tx,
+      ctx,
+      'membership.member_started',
+      'user_membership',
+      member.userMembershipId,
+      { startsAt: member.state.startsAt.toISOString(), endsAt: member.state.endsAt.toISOString() },
+      { startsAt: next.startsAt.toISOString(), endsAt: next.endsAt.toISOString(), via: 'check_in' },
+    );
+  }
+  return moved;
+}
+
+/** The pass as door staff see it: after this scan when it counted, else as it stands. */
+function passView(
+  member: MemberPass,
+  checked: CheckInResult | null,
+  consumed: boolean,
+  now: Date,
+): QrScanPass {
+  const applied = consumed && checked?.ok ? checked : null;
+  const state = applied ? applied.next : member.state;
+  return {
+    doorNote: member.rules.doorNote ?? null,
+    awaitingStart: awaitingStart(member.rules, state.activatedAt),
+    startedNow: applied?.started ?? false,
+    endsAt: state.endsAt.toISOString(),
+    visitsUsed: state.visitsUsed,
+    visitsTotal: member.rules.visits ?? null,
+    visitsThisWeek: visitsThisWeek(state, now, member.tz),
+    visitsPerWeek: member.rules.visitsPerWeek ?? null,
+  };
 }
 
 /**
@@ -525,6 +796,9 @@ export async function validateQrTicket(
   const by: QrScanSubject = typeof subject === 'string' ? { code: subject } : subject;
 
   return db.transaction(async (tx) => {
+    // The member row is locked before its pass, the order updateMember and
+    // issuance take them in, since a check-in may move the member's dates.
+    if (consume) await lockMemberBehind(tx, ctx.tenantId, by);
     const t = await lockTicketFor(tx, ctx.tenantId, by);
     if (!t) return { outcome: 'not_found', ticket: null };
 
@@ -536,6 +810,16 @@ export async function validateQrTicket(
     else if (t.validUntil && now > t.validUntil) outcome = 'expired';
     else if (t.multiUse && t.maxScans != null && t.scanCount >= t.maxScans)
       outcome = 'already_used';
+
+    // A member's pass answers to the tier's access rules as well: the day,
+    // the hour, the visits left. Checked on a peek too, so door staff see the
+    // refusal before spending anything.
+    const member = t.userMembershipId ? await loadMemberPass(tx, t.userMembershipId) : null;
+    let checked: CheckInResult | null = null;
+    if (member && outcome === 'valid') {
+      checked = checkIn(member.rules, member.state, now, member.tz);
+      if (!checked.ok) outcome = checked.refusal;
+    }
 
     let updated = t;
     if (outcome === 'valid' && consume) {
@@ -558,8 +842,16 @@ export async function validateQrTicket(
         scanCount: nextCount,
         bookingId: t.bookingId,
         // How the pass was found: a scan / typed code, or a desk lookup.
-        via: 'code' in by ? 'code' : 'bookingId' in by ? 'booking' : 'membership',
+        via:
+          'code' in by ? 'code' : 'ticketId' in by ? 'ticket' : 'bookingId' in by ? 'booking' : 'membership',
       });
+
+      // The visit is counted on the member's row; starting the clock or
+      // spending the last visit also moves the pass's own window.
+      if (member && checked?.ok && (await applyCheckIn(tx, ctx, member, checked))) {
+        const [again] = await tx.select().from(qrTickets).where(eq(qrTickets.id, t.id)).limit(1);
+        updated = again ?? updated;
+      }
     }
 
     // Who the ticket belongs to, for the door-staff card.
@@ -587,6 +879,24 @@ export async function validateQrTicket(
       customerName = (rows[0]?.['display_name'] as string | null) ?? null;
     }
 
+    let bookingPasses: { total: number; waiting: number } | null = null;
+    if (t.bookingId) {
+      const [counts] = await tx
+        .select({
+          total: sql<number>`count(*)::int`,
+          waiting: sql<number>`(count(*) filter (where ${qrTickets.status} = 'active' and ${qrTickets.scanCount} = 0))::int`,
+        })
+        .from(qrTickets)
+        .where(
+          and(
+            eq(qrTickets.tenantId, ctx.tenantId),
+            eq(qrTickets.bookingId, t.bookingId),
+            sql`${qrTickets.status} <> 'revoked'`,
+          ),
+        );
+      bookingPasses = { total: counts?.total ?? 0, waiting: counts?.waiting ?? 0 };
+    }
+
     return {
       outcome,
       ticket: {
@@ -603,6 +913,8 @@ export async function validateQrTicket(
         firstScannedAt: updated.firstScannedAt?.toISOString() ?? null,
         lastScannedAt: updated.lastScannedAt?.toISOString() ?? null,
         status: updated.status,
+        pass: member ? passView(member, checked, consume, now) : null,
+        bookingPasses,
       },
     };
   });

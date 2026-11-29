@@ -39,8 +39,8 @@ import { resolveEmailPrefs } from '../db/schema/tenants.js';
 
 describe('partner email preferences (unit)', () => {
   it('treats a missing kind as on', () => {
-    expect(resolveEmailPrefs(null)).toEqual({ booking: true, listing: true });
-    expect(resolveEmailPrefs({ listing: false })).toEqual({ booking: true, listing: false });
+    expect(resolveEmailPrefs(null)).toEqual({ booking: true, listing: true, membership: true });
+    expect(resolveEmailPrefs({ listing: false })).toEqual({ booking: true, listing: false, membership: true });
   });
 
   it('maps each partner email to the switch that governs it', () => {
@@ -344,11 +344,12 @@ describe.skipIf(!runIntegration)('partner + admin-team emails (integration)', ()
 
   it('an org that switched a kind of email off stops getting it; the customer still does', async () => {
     const profile = await updateTenantProfile(tenantId, { emailPrefs: { booking: false, listing: false } }, ownerUserId);
-    expect(profile.emailPrefs).toEqual({ booking: false, listing: false });
+    expect(profile.emailPrefs).toEqual({ booking: false, listing: false, membership: true });
     // Only the kinds given change.
     expect((await updateTenantProfile(tenantId, { emailPrefs: { listing: true } }, ownerUserId)).emailPrefs).toEqual({
       booking: false,
       listing: true,
+      membership: true,
     });
     await updateTenantProfile(tenantId, { emailPrefs: { listing: false } }, ownerUserId);
     // Each real change is in the activity log, with who made it.

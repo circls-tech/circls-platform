@@ -1,10 +1,11 @@
-import { integer, jsonb, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { date, integer, jsonb, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { bigintPaise, createdAt, updatedAt, uuidPk } from './_columns.js';
 import { payments } from './payments.js';
 import type { QrTicketConfig } from './qr_ticket_config.js';
 import { tenants } from './tenants.js';
 import { users } from './users.js';
 import { venues } from './venues.js';
+import type { MemberPassRules } from '../../lib/pass_rules.js';
 
 /**
  * Memberships (Phase 15). A Tenant publishes Memberships scoped to the tenant
@@ -59,6 +60,8 @@ export const memberships = pgTable('memberships', {
   description: text('description'),
   pricePaise: bigintPaise('price_paise').notNull().default(0),
   durationDays: integer('duration_days').notNull(),
+  /** Mirrors the cheapest tier's `durationHours` (null = a plan in days). */
+  durationHours: integer('duration_hours'),
   /** Typed list of perks ({ items: [...] }); see MembershipBenefits + the
    *  coercion helper in lib/membership_benefits.ts. */
   benefits: jsonb('benefits').$type<MembershipBenefits>().notNull().default({ items: [] }),
@@ -123,6 +126,25 @@ export const userMemberships = pgTable('user_memberships', {
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
   status: userMembershipStatus('status').notNull().default('active'),
+  /**
+   * The tier's access rules as they stood when this pass was sold, with the
+   * length it was sold for (lib/pass_rules.ts). Null = a plain membership.
+   * The columns below are what has happened on the pass since.
+   */
+  passRules: jsonb('pass_rules').$type<MemberPassRules>(),
+  /**
+   * When the first check-in started the clock of a pass that starts at
+   * check-in. While it is null on such a pass, `endsAt` is only the date the
+   * pass must be used by.
+   */
+  activatedAt: timestamp('activated_at', { withTimezone: true }),
+  /** Visits counted on the pass so far (one a day at most). */
+  visitsUsed: integer('visits_used').notNull().default(0),
+  /** Venue-local date of the last visit counted. */
+  lastVisitOn: date('last_visit_on'),
+  /** Monday of the week `weekVisits` counts. */
+  weekOf: date('week_of'),
+  weekVisits: integer('week_visits').notNull().default(0),
   /** Set only when userId is null: who the partner recorded. */
   externalName: text('external_name'),
   /** Phone or email for an externally-added member, when one was captured. */

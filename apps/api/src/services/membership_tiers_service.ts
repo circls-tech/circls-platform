@@ -12,6 +12,7 @@ import { memberships, userMemberships } from '../db/schema/memberships.js';
 import type { MembershipBenefits } from '../db/schema/memberships.js';
 import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
 import { BadRequest } from '../lib/errors.js';
+import { cleanPassRules, type PassRules } from '../lib/pass_rules.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Database = typeof db | Tx;
@@ -21,6 +22,11 @@ export interface MembershipTierInput {
   description?: string | null;
   pricePaise: number;
   durationDays: number;
+  /** A pass sold by the hour; `durationDays` is then that length in whole days. */
+  durationHours?: number | null | undefined;
+  /** Access rules (lib/pass_rules.ts). Null = none; omitted (an app that
+   *  predates them) keeps the rules of the live tier with this name. */
+  passRules?: PassRules | null | undefined;
   benefits?: MembershipBenefits | null;
   capacity?: number | null;
   /** Per-tier QR override: null/omitted = inherit the plan's config;
@@ -138,6 +144,28 @@ export async function replaceTiers(
   if (tiers.length === 0) {
     throw new BadRequest('A membership needs at least one tier', 'membership_tiers_required');
   }
+  // What an older app does not know about, it must not wipe: a tier it sends
+  // without rules (or without hours, at the same length in days) keeps those
+  // of the live tier it replaces, matched by name.
+  const live = await tx
+    .select()
+    .from(membershipTiers)
+    .where(and(eq(membershipTiers.membershipId, membershipId), isNull(membershipTiers.deletedAt)));
+  const liveByName = new Map(live.map((t) => [t.name, t]));
+  tiers = tiers.map((t) => {
+    const was = liveByName.get(t.name);
+    return {
+      ...t,
+      passRules: t.passRules === undefined ? (was?.passRules ?? null) : t.passRules,
+      durationHours:
+        t.durationHours === undefined
+          ? was && was.durationDays === t.durationDays
+            ? was.durationHours
+            : null
+          : t.durationHours,
+    };
+  });
+
   await tx
     .update(membershipTiers)
     .set({ deletedAt: sql`now()` })
@@ -155,6 +183,8 @@ export async function replaceTiers(
         description: t.description ?? null,
         pricePaise: t.pricePaise,
         durationDays: t.durationDays,
+        durationHours: t.durationHours ?? null,
+        passRules: cleanPassRules(t.passRules),
         benefits: t.benefits ?? { items: [] },
         capacity: t.capacity ?? null,
         qrTicketConfig: t.qrTicketConfig ?? null,
@@ -172,6 +202,7 @@ export async function replaceTiers(
     .set({
       pricePaise: cheapest.pricePaise,
       durationDays: cheapest.durationDays,
+      durationHours: cheapest.durationHours ?? null,
       benefits: cheapest.benefits ?? { items: [] },
     })
     .where(eq(memberships.id, membershipId));

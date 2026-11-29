@@ -99,6 +99,27 @@ paths:
       responses:
         '200':
           description: Default Response
+    delete:
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        '200':
+          description: Default Response
+  /v1/tenants/{id}/deletion-check:
+    get:
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        '200':
+          description: Default Response
   /v1/tenants/{id}/logo/upload-presign:
     post:
       parameters:
@@ -1558,6 +1579,27 @@ paths:
       responses:
         '200':
           description: Default Response
+    delete:
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        '200':
+          description: Default Response
+  /v1/admin/tenants/{id}/deletion-check:
+    get:
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        '200':
+          description: Default Response
   /v1/admin/tenants/{id}/suspend:
     post:
       parameters:
@@ -2342,14 +2384,42 @@ paths:
       responses:
         '200':
           description: Default Response
+  /v1/tenants/{tenantId}/bookings/{bookingId}/qr-tickets:
+    get:
+      description: >-
+        The QR passes one booking holds, in the order they were issued, so
+        door staff can check a party in together or pick who is here. Any
+        tenant member may call it. Revoked passes are left out, a booking of
+        another tenant lists nothing, and a pass's code is never returned:
+        check one in by its id with `ticketId` on the validate endpoint.
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          in: path
+          name: tenantId
+          required: true
+        - schema:
+            type: string
+            format: uuid
+          in: path
+          name: bookingId
+          required: true
+      responses:
+        '200':
+          description: >-
+            `{ rows }` — each row is `{ id, label, status, multiUse, maxScans,
+            scanCount, lastScannedAt, validFrom, validUntil }`.
   /v1/tenants/{tenantId}/qr-tickets/validate:
     post:
       description: >-
         Door check-in. Validates (and by default consumes) a QR ticket found by
         exactly one of: its scanned `code`, the `bookingId` it was issued for
-        (first still-active seat; `already_used` once none is), or the
-        `userMembershipId` of a membership pass. Any tenant member may call it;
-        codes and ids from other tenants read as `not_found`.
+        (the first active seat nobody has scanned; `already_used` once none is
+        active), the `userMembershipId` of a membership pass, or the `ticketId`
+        of one particular pass from a booking's list. Any tenant member may
+        call it; codes and ids from other tenants read as `not_found`. For a
+        booking's pass the ticket carries `bookingPasses: { total, waiting }`.
       parameters:
         - schema:
             type: string
@@ -2371,6 +2441,9 @@ paths:
                   type: string
                   format: uuid
                 userMembershipId:
+                  type: string
+                  format: uuid
+                ticketId:
                   type: string
                   format: uuid
                 consume:

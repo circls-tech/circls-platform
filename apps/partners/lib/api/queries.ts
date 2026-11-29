@@ -46,6 +46,7 @@ import type {
   WebhookSubscriptionCreateResult,
   RescheduleResult,
   SettleRescheduleResult,
+  TenantDeletionCheck,
 } from './types';
 
 export function useMe() {
@@ -1181,6 +1182,31 @@ export function useMyRole(tenantId: string | null | undefined): {
     suspended: isSuspended(tenant),
     can: (cap) => tenantCan(tenant, cap),
   };
+}
+
+/** What deleting the organisation would leave behind; read when an Owner opens the panel. */
+export function useTenantDeletionCheck(tenantId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['tenant-deletion-check', tenantId],
+    enabled: Boolean(tenantId) && enabled,
+    // Counted fresh each time the panel opens: bookings move.
+    staleTime: 0,
+    queryFn: () => apiFetch<TenantDeletionCheck>(`/v1/tenants/${tenantId}/deletion-check`),
+  });
+}
+
+/**
+ * DELETE /v1/tenants/:id — an Owner deletes the organisation while Circls has
+ * it suspended. It leaves everyone's organisation list, so the portal moves
+ * to another one (or to onboarding) once the list is refetched.
+ */
+export function useDeleteOrganisation(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<{ id: string; deletedAt: string }>(`/v1/tenants/${tenantId}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['tenants'] }),
+  });
 }
 
 /**

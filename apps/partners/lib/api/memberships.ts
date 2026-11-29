@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/lib/firebase/auth_context';
 import { apiFetch } from './client';
+import type { PassRules } from '@/lib/pass_rules';
 import { VENUE_IMAGE_MAX_BYTES, VENUE_IMAGE_TYPES } from './queries';
 import type {
   DeskPaymentMethod,
@@ -154,7 +155,12 @@ export interface MembershipTierInput {
   name: string;
   description?: string;
   pricePaise: number;
-  durationDays: number;
+  /** Whole days — or leave it out and send `durationHours` for an hourly pass. */
+  durationDays?: number;
+  /** null says outright that the tier runs in days (an hourly tier being changed back). */
+  durationHours?: number | null;
+  /** Access rules checked at check-in; null = none. */
+  passRules?: PassRules | null;
   benefits?: MembershipBenefits;
   capacity: number | null;
   /** Per-tier QR override: null = inherit the plan-level config;

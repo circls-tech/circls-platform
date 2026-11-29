@@ -61,6 +61,9 @@ export interface AdminTenantListItem {
   status: 'active' | 'suspended';
   subscriptionStatus: string;
   createdAt: string;
+  /** When a platform admin deleted it; a deleted org keeps status 'suspended'.
+   *  Optional: absent from an API older than this console (mid-deploy). */
+  deletedAt?: string | null;
   /** What the org sold in the last 30 days: tickets for an event, one per
    *  court booking or plan, free plan sign-ups included. Optional: absent from an API older than this portal (mid-deploy). */
   sales30d?: number;
@@ -97,6 +100,23 @@ export interface AdminTenantAutoApprove {
   changes: boolean;
 }
 
+/** Which tenants the list shows. Deleted ones are only under 'deleted'. */
+export type AdminTenantStatusFilter = 'active' | 'suspended' | 'all' | 'deleted';
+
+/** GET /v1/admin/tenants/:id/deletion-check — what a delete would leave behind. */
+export interface AdminTenantDeletionCheck {
+  members: number;
+  venues: number;
+  events: number;
+  memberships: number;
+  /** Bookings that stand (confirmed, completed, no-show), ever. */
+  bookings: number;
+  /** Confirmed court bookings and event tickets that have not happened yet. */
+  upcomingBookings: number;
+  /** Customers holding a membership that is still running. */
+  activeMembers: number;
+}
+
 export interface AdminTenantDetail {
   tenant: {
     id: string;
@@ -112,6 +132,9 @@ export interface AdminTenantDetail {
     country: string | null;
     subscriptionStatus: string;
     status: AdminTenantListItem['status'];
+    /** When a platform admin deleted it (DELETE /v1/admin/tenants/:id). The
+     *  row stays for its records; the team and every way in are gone. */
+    deletedAt?: string | null;
     /** Off everything consumers see (demo / test orgs). */
     hiddenFromCatalog: boolean;
     /** What goes live without review; PATCH /v1/admin/tenants/:id/listing-approval.
@@ -445,6 +468,12 @@ export interface AdminListingTier {
   /** Null means uncapped, not zero. */
   capacity: number | null;
   durationDays?: number | null;
+  /** Set for a pass sold by the hour. */
+  durationHours?: number | null;
+  /** The tier's access rules in a line, e.g. "Mon–Fri · 11:00–16:00". */
+  rulesSummary?: string | null;
+  /** The note door staff are shown at check-in. */
+  doorNote?: string | null;
 }
 
 export interface AdminListingDetail {
@@ -494,6 +523,7 @@ export interface AdminListingDetail {
   lastRejection?: { reason: string | null; rejectedAt: string };
   // Membership
   durationDays?: number | null;
+  durationHours?: number | null;
   benefits?: Record<string, unknown>;
   // Venue link (arena / membership / venue-scoped event)
   venueId?: string | null;

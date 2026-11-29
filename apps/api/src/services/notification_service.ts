@@ -56,6 +56,7 @@ export type { CancellationMode, ListingNotifyType, RefundReason } from './notifi
 import { tenantMembers } from '../db/schema/tenant_members.js';
 import { resolveEmailPrefs, tenants, type TenantEmailPrefs } from '../db/schema/tenants.js';
 import { users } from '../db/schema/users.js';
+import type { EndedMembership } from './membership_end_notice_service.js';
 
 /** Generic passthrough — kept thin so route handlers can call it. */
 export async function dispatch(input: DispatchInput) {
@@ -130,6 +131,7 @@ export interface PartnerRecipient {
 export function partnerEmailKind(templateKey: string): keyof TenantEmailPrefs | null {
   if (templateKey === 'partner.booking_confirmed') return 'booking';
   if (templateKey === 'listing.approved' || templateKey === 'listing.rejected') return 'listing';
+  if (templateKey === 'partner.membership_ended') return 'membership';
   return null;
 }
 
@@ -528,6 +530,36 @@ export async function notifyPayoutSent(payoutId: string, itemIds: readonly strin
   const sent = await payoutSentPayload(payoutId, itemIds);
   if (!sent) return;
   await notifyPartner(sent.tenantId, 'partner.payout_sent', sent.payload, { queue: true });
+}
+
+/**
+ * A membership pass has run out (see membership_end_notice_service.ts, which
+ * finds them). Tells the customer by email and SMS, whichever we can reach,
+ * and the organiser by email unless they switched that off. Everything is
+ * queued: this runs inside the sweep, which must not wait on a mail provider.
+ */
+export async function notifyMembershipEnded(
+  m: EndedMembership,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const common = { tenantId: m.tenantId, userId: m.userId, payload, queue: true };
+  if (m.email) {
+    await safeDispatch({
+      ...common,
+      channel: 'email' as NotificationChannel,
+      recipient: m.email,
+      templateKey: 'membership.ended',
+    });
+  }
+  if (m.phone) {
+    await safeDispatch({
+      ...common,
+      channel: 'sms' as NotificationChannel,
+      recipient: m.phone,
+      templateKey: 'membership.ended',
+    });
+  }
+  await notifyPartner(m.tenantId, 'partner.membership_ended', payload, { queue: true });
 }
 
 /** A partner organisation was created — tell the admin team who signed up. */

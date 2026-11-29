@@ -11,7 +11,7 @@ export const ROLE_INFO: Record<TenantRole, { label: string; description: string 
   owner: {
     label: 'Owner',
     description:
-      'Full control — manage the team, venues, arenas, schedules, pricing, bookings, events, memberships and discounts; view financials, issue refunds, manage API keys, and update or delete the organisation.',
+      'Full control — manage the team, venues, arenas, schedules, pricing, bookings, events, memberships and discounts; view financials, issue refunds, manage API keys, and update the organisation, or delete it once Circls has suspended it.',
   },
   manager: {
     label: 'Manager',

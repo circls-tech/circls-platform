@@ -25,6 +25,11 @@ const EMAIL_KINDS: Array<{ key: keyof TenantEmailPrefs; label: string; detail: s
     label: 'Listing reviews',
     detail: 'When circls approves a venue, arena, event or plan you submitted — or needs changes before it can go live.',
   },
+  {
+    key: 'membership',
+    label: 'Passes ending',
+    detail: 'An email each time a member’s pass runs out, within a minute of its end. The member is told too, whatever you choose here.',
+  },
 ];
 
 /**

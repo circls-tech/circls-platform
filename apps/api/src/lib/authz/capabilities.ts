@@ -43,6 +43,7 @@ export type Capability =
   // platform-only (granted only when ctx.tenant.isPlatform === true)
   | 'admin.tenants.read'
   | 'admin.tenants.suspend'
+  | 'admin.tenants.delete'
   | 'admin.tenants.billing'
   | 'admin.users.read'
   | 'admin.listings.review'
@@ -73,7 +74,7 @@ export const ALL_CAPABILITIES: readonly Capability[] = [
   'discounts.read', 'discounts.write',
   'questions.read', 'questions.write',
   'integration.read', 'integration.api_keys.manage',
-  'admin.tenants.read', 'admin.tenants.suspend', 'admin.tenants.billing',
+  'admin.tenants.read', 'admin.tenants.suspend', 'admin.tenants.delete', 'admin.tenants.billing',
   'admin.users.read',
   'admin.listings.review', 'admin.payouts.read', 'admin.payouts.execute',
   'admin.audit.read',

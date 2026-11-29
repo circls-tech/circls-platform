@@ -19,6 +19,8 @@ import type {
 } from '@/lib/api/types';
 import { type CurrencyCode, currencySymbol, formatMoney } from '@/lib/currency';
 import { Button, Input, StatusPill } from '@/lib/ui';
+import { isShortPass } from '@/lib/plan_length';
+import { visitsLabel } from '@/lib/pass_rules';
 import { CustomerFields } from './CustomerFields';
 
 function fmtDate(formatter: Intl.DateTimeFormat, iso: string) {
@@ -127,6 +129,18 @@ export function MembershipMembers({
     tab,
   );
   const { resolveTz } = useTimezone();
+  const dateTimeFmt = useMemo(
+    () =>
+      new Intl.DateTimeFormat('en-IN', {
+        timeZone: resolveTz(),
+        day: '2-digit',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      }),
+    [resolveTz],
+  );
   const dateFmt = useMemo(
     () =>
       new Intl.DateTimeFormat('en-IN', {
@@ -399,7 +413,16 @@ export function MembershipMembers({
   /** The validity cell: two date inputs while editing, plain text otherwise. */
   function validCell(p2: MembershipPurchase) {
     if (editingId !== p2.userMembershipId) {
-      return `${fmtDate(dateFmt, p2.startsAt)} → ${fmtDate(dateFmt, p2.endsAt)}`;
+      // A pass that is over within days (one sold by the hour, a day pass)
+      // shows its times: two identical dates would say nothing.
+      const fmt = isShortPass(p2.startsAt, p2.endsAt) ? dateTimeFmt : dateFmt;
+      const visits = visitsLabel(p2);
+      // A pass that starts at its first check-in has no dates yet, only a
+      // date to be used by.
+      const when = p2.awaitingCheckIn
+        ? `Not started · use by ${fmtDate(dateFmt, p2.endsAt)}`
+        : `${fmtDate(fmt, p2.startsAt)} → ${fmtDate(fmt, p2.endsAt)}`;
+      return visits ? `${when} · ${visits}` : when;
     }
     return (
       <span className="flex flex-wrap items-center gap-1">

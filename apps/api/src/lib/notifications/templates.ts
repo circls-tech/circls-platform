@@ -143,6 +143,43 @@ const TEMPLATES: Record<string, TemplateDef> = {
     },
   },
 
+  // A membership pass has run out (services/membership_end_notice_service.ts).
+  // Variables: customerName, planName, tenantName, startedAt, endedAt, link
+  // (the plan's page), portalUrl (its members, in the partner portal),
+  // greetingName (the partner copy).
+  'membership.ended': {
+    sms: {
+      body: 'Circls: {{smsLine}}',
+    },
+    email: {
+      subject: 'Your pass has ended: {{planName}}',
+      body:
+        'Hi {{customerName}},\n\n' +
+        '{{customerLine}}\n\n' +
+        'Plan: {{planName}}\n' +
+        '{{visitsLine}}' +
+        '{{startLabel}}: {{startedAt}}\n' +
+        '{{endLabel}}: {{endedAt}}\n\n' +
+        'Want to carry on? See the plan again here:\n{{link}}\n\n— Circls',
+    },
+  },
+
+  // The organiser's copy of the above. Settings → Notifications switches it off.
+  'partner.membership_ended': {
+    email: {
+      subject: 'Pass ended: {{customerName}} · {{planName}}',
+      body:
+        'Hi {{greetingName}},\n\n' +
+        '{{partnerLine}}\n\n' +
+        'Plan: {{planName}}\n' +
+        '{{visitsLine}}' +
+        '{{startLabel}}: {{startedAt}}\n' +
+        '{{endLabel}}: {{endedAt}}\n\n' +
+        'See this plan’s members:\n{{portalUrl}}\n\n' +
+        'You can switch these emails off in Settings → Notifications.\n— Circls',
+    },
+  },
+
   'otp.login': {
     sms: {
       body: 'Your Circls login code is {{code}}. Valid for 10 minutes. Do not share.',

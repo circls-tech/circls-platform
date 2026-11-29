@@ -589,6 +589,20 @@
       "when": 1785786600000,
       "tag": "0085_event_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1785786700000,
+      "tag": "0086_tenant_deleted_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1785786800000,
+      "tag": "0087_membership_pass_rules",
+      "breakpoints": true
     }
   ]
 }

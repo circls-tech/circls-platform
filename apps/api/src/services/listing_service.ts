@@ -31,8 +31,10 @@ import { getStorage } from '../lib/storage.js';
 import { listTiers as listEventTiers } from './event_tiers_service.js';
 import { listTiers as listMembershipTiers } from './membership_tiers_service.js';
 import { Conflict, NotFound } from '../lib/errors.js';
+import { passRulesSummary } from '../lib/pass_rules.js';
 import { writeAudit } from '../lib/audit.js';
 import { latestRejection, type ListingRejection } from './listing_review.js';
+import { assertTenantNotDeleted } from './tenant_deletion_service.js';
 import { onListingReviewed } from './notification_hooks.js';
 
 export const LISTING_TYPES = ['venue', 'arena', 'event', 'membership'] as const;
@@ -93,6 +95,14 @@ async function transitionListing(
   const result = await db.transaction(async (tx) => {
     const row = await loadListing(tx, type, id);
     if (!row) throw new NotFound(`${type} not found`, 'listing_not_found');
+    // The review queue leaves a deleted organisation's listings out; an old
+    // link to one must not put it live (or reject it) either.
+    const [owner] = await tx
+      .select({ deletedAt: tenants.deletedAt })
+      .from(tenants)
+      .where(eq(tenants.id, row.tenantId))
+      .limit(1);
+    if (owner) assertTenantNotDeleted(owner);
     if (row.status !== opts.from) {
       throw new Conflict(
         `Only ${opts.from} listings can be ${opts.action.split('.')[1]}`,
@@ -215,6 +225,7 @@ export interface ListingQueueItem {
 /**
  * The review queue for one listing type, newest first. Defaults to
  * pending_review (what ops acts on) but accepts any status for audit views.
+ * Listings of a deleted organisation are left out: nobody is waiting on them.
  */
 export async function listListingsForReview(input: {
   type: ListingType;
@@ -249,7 +260,7 @@ export async function listListingsForReview(input: {
               ${everRejected}
             FROM events l
             ${tenantJoin}
-            WHERE l.status = ${status}
+            WHERE l.status = ${status} AND t.deleted_at IS NULL
             ORDER BY coalesce(l.series_id, l.id), l.starts_at ASC
           ) q
           ORDER BY q.created_at DESC, q.id DESC
@@ -260,7 +271,7 @@ export async function listListingsForReview(input: {
             ${everRejected}
           FROM ${tableName} l
           ${tenantJoin}
-          WHERE l.status = ${status}
+          WHERE l.status = ${status} AND t.deleted_at IS NULL
           ORDER BY l.created_at DESC, l.id DESC
           LIMIT ${limit}
         `);
@@ -301,6 +312,12 @@ export interface ListingTier {
   capacity: number | null;
   /** Memberships only: how long this tier runs for. */
   durationDays?: number | null;
+  /** Memberships only: set for a pass sold by the hour. */
+  durationHours?: number | null;
+  /** Memberships only: the tier's access rules, in a line. */
+  rulesSummary?: string | null;
+  /** Memberships only: the note door staff are shown. */
+  doorNote?: string | null;
 }
 
 /** A photo on the listing, as the customer would see it. */
@@ -368,6 +385,7 @@ export interface ListingDetail {
   seriesCount?: number;
   // Membership
   durationDays?: number | null;
+  durationHours?: number | null;
   benefits?: MembershipBenefits;
   // Venue link (for arena / membership / venue-scoped event)
   venueId?: string | null;
@@ -430,6 +448,9 @@ async function planTiers(membershipId: string): Promise<ListingTier[]> {
     pricePaise: t.pricePaise,
     capacity: t.capacity,
     durationDays: t.durationDays,
+    durationHours: t.durationHours,
+    rulesSummary: passRulesSummary(t.passRules),
+    doorNote: t.passRules?.doorNote ?? null,
   }));
 }
 
@@ -608,6 +629,7 @@ async function loadListingDetail(type: ListingType, id: string): Promise<Listing
           description: memberships.description,
           pricePaise: memberships.pricePaise,
           durationDays: memberships.durationDays,
+          durationHours: memberships.durationHours,
           benefits: memberships.benefits,
           venueId: memberships.venueId,
           status: memberships.status,

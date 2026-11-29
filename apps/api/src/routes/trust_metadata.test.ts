@@ -96,7 +96,7 @@ describe.skipIf(!runIntegration)('trust metadata (epic #106)', () => {
 
   it('owner switches kinds of org email off and on (Settings → Notifications)', async () => {
     const get = await app.inject({ method: 'GET', url: `/v1/tenants/${tenantId}`, headers: bearer('owner') });
-    expect(get.json().emailPrefs).toEqual({ booking: true, listing: true });
+    expect(get.json().emailPrefs).toEqual({ booking: true, listing: true, membership: true });
     const off = await app.inject({
       method: 'PATCH',
       url: `/v1/tenants/${tenantId}`,
@@ -104,14 +104,14 @@ describe.skipIf(!runIntegration)('trust metadata (epic #106)', () => {
       payload: { emailPrefs: { booking: false } },
     });
     expect(off.statusCode).toBe(200);
-    expect(off.json().emailPrefs).toEqual({ booking: false, listing: true });
+    expect(off.json().emailPrefs).toEqual({ booking: false, listing: true, membership: true });
     const on = await app.inject({
       method: 'PATCH',
       url: `/v1/tenants/${tenantId}`,
       headers: bearer('owner'),
       payload: { emailPrefs: { booking: true } },
     });
-    expect(on.json().emailPrefs).toEqual({ booking: true, listing: true });
+    expect(on.json().emailPrefs).toEqual({ booking: true, listing: true, membership: true });
     // Only the known kinds, as booleans.
     for (const emailPrefs of [{ questions: false }, { booking: 'no' }]) {
       const bad = await app.inject({

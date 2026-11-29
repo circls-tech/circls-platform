@@ -2,14 +2,16 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPlatformTenantId } from '../lib/authz/platform_tenant.js';
 import type { TenantSocials } from '../db/schema/index.js';
-import { BadRequest } from '../lib/errors.js';
+import { PARTNER_CAPS } from '../lib/authz/role_caps.js';
+import { BadRequest, Forbidden, NotFound } from '../lib/errors.js';
 import { assertCap } from '../middleware/require_cap.js';
 import { currentUser } from '../middleware/current_user.js';
 import { requireAuth } from '../middleware/require_auth.js';
-import { requireTenantMembership } from '../middleware/tenant_context.js';
+import { requireTenantMembership, type TenantContext } from '../middleware/tenant_context.js';
 import { getAnalytics } from '../services/analytics_service.js';
 import { listAuditLog } from '../services/audit_log_service.js';
 import { CURRENT_TERMS_VERSION } from '../lib/terms.js';
+import { deleteSuspendedTenant, getTenantDeletionCheck } from '../services/tenant_deletion_service.js';
 import {
   acceptTenantTerms,
   createTenant,
@@ -100,12 +102,17 @@ const updateTenantProfileSchema = z.object({
   country: nullableTrimmed(120),
   // Settings → Notifications: switch a kind of org email on or off.
   emailPrefs: z
-    .object({ booking: z.boolean().optional(), listing: z.boolean().optional() })
+    .object({
+      booking: z.boolean().optional(),
+      listing: z.boolean().optional(),
+      membership: z.boolean().optional(),
+    })
     .strict()
     .transform((v) => {
-      const out: { booking?: boolean; listing?: boolean } = {};
+      const out: { booking?: boolean; listing?: boolean; membership?: boolean } = {};
       if (v.booking !== undefined) out.booking = v.booking;
       if (v.listing !== undefined) out.listing = v.listing;
+      if (v.membership !== undefined) out.membership = v.membership;
       return out;
     })
     .optional(),
@@ -230,6 +237,43 @@ export const tenantRoutes: FastifyPluginAsync = async (app) => {
     const ctx = await requireTenantMembership(user.id, id);
     assertCap(ctx, 'tenant.update');
     return removeTenantLogo(id);
+  });
+
+  // ── Deleting the organisation ───────────────────────────────────────────────
+  // An Owner's alone (tenant.delete in PARTNER_CAPS), and only once Circls has
+  // suspended the organisation: the same two steps the admin console takes
+  // (services/tenant_deletion_service.ts). A suspended tenant is refused every
+  // capability but the read ones, so these read the role's grant directly
+  // instead of going through assertCap. A Circls super admin visiting the
+  // organisation is never its Owner.
+  function assertMayDeleteTenant(ctx: TenantContext): void {
+    if (ctx.superAdmin || !PARTNER_CAPS[ctx.role].includes('tenant.delete')) {
+      throw new Forbidden('Missing capability tenant.delete', 'forbidden_capability', {
+        cap: 'tenant.delete',
+      });
+    }
+  }
+
+  // Partner: what deleting the organisation would leave behind (Owners).
+  app.get('/v1/tenants/:id/deletion-check', { preHandler: requireAuth }, async (req) => {
+    const { id } = req.params as { id: string };
+    const user = await currentUser(req);
+    const ctx = await requireTenantMembership(user.id, id);
+    assertMayDeleteTenant(ctx);
+    const check = await getTenantDeletionCheck(id);
+    if (!check) throw new NotFound('Tenant not found', 'tenant_not_found');
+    return check;
+  });
+
+  // Partner: delete the organisation (Owners, while Circls has it suspended).
+  app.delete('/v1/tenants/:id', { preHandler: requireAuth }, async (req) => {
+    const { id } = req.params as { id: string };
+    const user = await currentUser(req);
+    const ctx = await requireTenantMembership(user.id, id);
+    assertMayDeleteTenant(ctx);
+    const deleted = await deleteSuspendedTenant(id, user.id, 'owner');
+    // Not the row: its billing columns never leave the admin surfaces.
+    return { id: deleted.id, deletedAt: deleted.deletedAt };
   });
 
   // Partner: tenant-scoped, slot-based analytics (today + trailing 7 days, IST).

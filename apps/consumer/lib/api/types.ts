@@ -221,12 +221,40 @@ export interface MembershipBenefits {
 
 /** A plan tier on a membership. `remaining` is `capacity - sold`, or null when
  *  the tier is uncapped. */
+/** A tier's access rules, as the venue set them (apps/api/src/lib/pass_rules.ts). */
+export interface PassRules {
+  startsOnCheckIn?: boolean;
+  /** 1 = Monday … 7 = Sunday. */
+  days?: number[];
+  /** Venue-local "HH:MM" (24h). */
+  hours?: { from: string; to: string };
+  visits?: number;
+  visitsPerWeek?: number;
+  doorNote?: string;
+}
+
+/** Where a member's pass stands. */
+export interface MyPass {
+  rulesSummary: string | null;
+  doorNote: string | null;
+  awaitingStart: boolean;
+  /** ISO-8601: when it ends, or the use-by date while it waits to start. */
+  endsAt: string;
+  visitsUsed: number;
+  visitsTotal: number | null;
+  visitsPerWeek: number | null;
+}
+
 export interface PublicMembershipTier {
   id: string;
   name: string;
   description: string | null;
   pricePaise: number;
   durationDays: number;
+  /** Set for a pass sold by the hour; `durationDays` is then rounded up. */
+  durationHours?: number | null;
+  /** Access rules the venue checks at the door; null/absent = none. */
+  passRules?: PassRules | null;
   benefits: MembershipBenefits;
   capacity: number | null;
   remaining: number | null;
@@ -253,6 +281,8 @@ export interface PublicMembership {
   /** Legacy display fields — mirror the cheapest tier. */
   pricePaise: number;
   durationDays: number;
+  /** Set for a pass sold by the hour; `durationDays` is then rounded up. */
+  durationHours?: number | null;
   /** Typed benefits (PR #110) — always { items: [...] }. */
   benefits: MembershipBenefits;
   /** Plan terms & conditions (PR #110). */
@@ -391,6 +421,8 @@ export interface QrTicket {
   maxScans: number | null;
   scanCount: number;
   status: 'active' | 'used' | 'revoked';
+  /** A membership pass with access rules: where it stands. */
+  pass?: MyPass | null;
   /** Where it stands with friends, on your own booking (null on a friend's view, or never shared). */
   share: TicketShare | null;
 }
@@ -470,6 +502,7 @@ export interface MyBookingDetail {
     id: string;
     name: string;
     durationDays: number;
+    durationHours?: number | null;
     description: string | null;
     /** ISO-8601; when the membership runs out. Null until it exists. */
     endsAt: string | null;

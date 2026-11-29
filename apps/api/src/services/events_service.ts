@@ -78,6 +78,23 @@ export interface EventBookingRow {
   tickets: EventBookingTicketLine[];
   /** Registration-question answers, in question sort order. */
   answers: EventBookingAnswerLine[];
+  /** Door check-in progress across the booking's QR passes. */
+  checkIn: EventBookingCheckIn;
+}
+
+/**
+ * How far a registration is through the door. Counts the passes that stand or
+ * were spent — a revoked pass (cancelled or reissued) is nobody's entry.
+ * `issued` is 0 when the tier sells without QR passes, in which case there is
+ * nothing to check in.
+ */
+export interface EventBookingCheckIn {
+  /** Passes issued for the booking: one per seat. */
+  issued: number;
+  /** Passes scanned at least once. */
+  admitted: number;
+  /** ISO-8601 of the latest scan, or null when none was scanned. */
+  lastScannedAt: string | null;
 }
 
 /**
@@ -99,7 +116,10 @@ export async function listEventBookings(
            b.payment_method,
            u.display_name as user_display_name, u.email as user_email, u.phone_e164 as user_phone,
            coalesce(t.tickets, '[]'::json)::text as tickets,
-           coalesce(ans.answers, '[]'::json)::text as answers
+           coalesce(ans.answers, '[]'::json)::text as answers,
+           coalesce(qr.issued, 0) as qr_issued,
+           coalesce(qr.admitted, 0) as qr_admitted,
+           qr.last_scanned_at as qr_last_scanned_at
     from bookings b
     left join users u on u.id = b.customer_user_id
     left join (
@@ -119,6 +139,14 @@ export async function listEventBookings(
       left join event_registration_questions q on q.id = era.question_id
       group by era.booking_id
     ) ans on ans.booking_id = b.id
+    left join lateral (
+      select count(*)::int as issued,
+             count(*) filter (where qt.scan_count > 0)::int as admitted,
+             max(qt.last_scanned_at) as last_scanned_at
+      from qr_tickets qt
+      where qt.booking_id = b.id
+        and qt.status <> 'revoked'
+    ) qr on true
     where b.tenant_id = ${tenantId}
       and b.item_type = 'event'
       and b.item_data->>'eventId' = ${eventId}
@@ -142,6 +170,13 @@ export async function listEventBookings(
       paymentMethod: r['payment_method'] as string,
       tickets: JSON.parse(r['tickets'] as string) as EventBookingTicketLine[],
       answers: JSON.parse(r['answers'] as string) as EventBookingAnswerLine[],
+      checkIn: {
+        issued: Number(r['qr_issued']),
+        admitted: Number(r['qr_admitted']),
+        lastScannedAt: r['qr_last_scanned_at']
+          ? new Date(r['qr_last_scanned_at'] as string).toISOString()
+          : null,
+      },
     };
   });
 }

@@ -35,6 +35,7 @@ import { cancelPaidBooking } from './cancellation_service.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
 import { autoApproves, isSubmittable, latestRejection, type ListingRejection, submitForReview } from './listing_review.js';
 import { logger } from '../lib/logger.js';
+import { awaitingStart, memberTerms, type MemberPassRules, type PassRules } from '../lib/pass_rules.js';
 import { getStorage } from '../lib/storage.js';
 import { publicKeyIdFor, type PaymentProviderId } from '../lib/gateway.js';
 import * as paymentsService from './payments_service.js';
@@ -135,6 +136,15 @@ export interface MembershipPurchaseRow {
   status: string;
   startsAt: string;
   endsAt: string;
+  /** The pass has not started: its clock begins at the first check-in, and
+   *  `endsAt` is only the date it must be used by. */
+  awaitingCheckIn: boolean;
+  /** Visits counted on the pass so far. */
+  visitsUsed: number;
+  /** A punch pass: the visits it was sold with (null = no total). */
+  visitsTotal: number | null;
+  /** The visits it allows in a week (null = no weekly limit). */
+  visitsPerWeek: number | null;
   createdAt: string;
 }
 
@@ -169,7 +179,8 @@ export async function listMembershipPurchases(
     select um.id, um.status, um.starts_at, um.ends_at, um.created_at,
            u.display_name, u.phone_e164, u.email, mt.name as tier_name,
            um.external_name, um.external_contact, um.user_id, um.payment_id,
-           um.desk_paid_paise, um.desk_payment_method, um.note
+           um.desk_paid_paise, um.desk_payment_method, um.note,
+           um.pass_rules, um.activated_at, um.visits_used
     from user_memberships um
     join memberships m on m.id = um.membership_id
     left join users u on u.id = um.user_id
@@ -199,6 +210,10 @@ export async function listMembershipPurchases(
     status: r['status'] as string,
     startsAt: new Date(r['starts_at'] as string).toISOString(),
     endsAt: new Date(r['ends_at'] as string).toISOString(),
+    awaitingCheckIn: awaitingStart(r['pass_rules'] as PassRules | null, r['activated_at'] ? new Date(r['activated_at'] as string) : null),
+    visitsUsed: Number(r['visits_used'] ?? 0),
+    visitsTotal: (r['pass_rules'] as PassRules | null)?.visits ?? null,
+    visitsPerWeek: (r['pass_rules'] as PassRules | null)?.visitsPerWeek ?? null,
     createdAt: new Date(r['created_at'] as string).toISOString(),
   }));
 }
@@ -280,7 +295,7 @@ export async function createMembership(
   // Legacy display fields mirror the cheapest tier; a tierless draft shows nothing yet.
   const cheapest = tiers.length
     ? tiers.reduce((a, b) => (b.pricePaise < a.pricePaise ? b : a))
-    : { pricePaise: 0, durationDays: 30, benefits: { items: [] } as MembershipBenefits };
+    : { pricePaise: 0, durationDays: 30, durationHours: null, benefits: { items: [] } as MembershipBenefits };
   const created = await db.transaction(async (tx) => {
     const [row] = await tx
       .insert(memberships)
@@ -292,6 +307,7 @@ export async function createMembership(
         // Legacy display fields, kept in sync with the cheapest tier.
         pricePaise: cheapest.pricePaise,
         durationDays: cheapest.durationDays,
+        durationHours: cheapest.durationHours ?? null,
         benefits: cheapest.benefits ?? { items: [] },
         terms: input.terms ?? null,
         qrTicketConfig: input.qrTicketConfig ?? null,
@@ -668,10 +684,11 @@ export async function addExternalMember(
       }
     }
 
-    const durationDays = tier?.durationDays ?? m.durationDays;
-    const startsAt = input.startsAt ?? new Date();
-    const endsAt =
-      input.endsAt ?? new Date(startsAt.getTime() + durationDays * 24 * 60 * 60 * 1000);
+    // Dates the desk typed are the pass's clock: it does not wait for a check-in.
+    const clockSetByHand = input.startsAt !== undefined || input.endsAt !== undefined;
+    const terms = memberTerms(tier ?? m, input.startsAt ?? new Date(), { clockSetByHand });
+    const startsAt = terms.startsAt;
+    const endsAt = input.endsAt ?? terms.endsAt;
     if (endsAt.getTime() <= startsAt.getTime()) {
       throw new BadRequest('The end date must be after the start date', 'bad_date_range');
     }
@@ -692,6 +709,8 @@ export async function addExternalMember(
         paymentId: null,
         startsAt,
         endsAt,
+        passRules: terms.passRules,
+        activatedAt: terms.activatedAt,
         status: 'active',
         externalName: name,
         externalContact: input.contact?.trim() || null,
@@ -904,6 +923,13 @@ export async function updateMember(
       .set({
         startsAt,
         endsAt,
+        // Dates set by hand start the clock: a pass that was waiting for its
+        // first check-in no longer is, or that scan would move them again.
+        ...(awaitingStart(existing.um.passRules, existing.um.activatedAt) &&
+        (startsAt.getTime() !== existing.um.startsAt.getTime() ||
+          endsAt.getTime() !== existing.um.endsAt.getTime())
+          ? { activatedAt: new Date() }
+          : {}),
         ...(nextStatus ? { status: nextStatus } : {}),
       })
       .where(eq(userMemberships.id, userMembershipId));
@@ -1008,9 +1034,9 @@ export async function purchaseMembership(
 
     // Fall back to the membership's legacy fields only when it has no tiers.
     const tierId = tier?.id ?? null;
-    const durationDays = tier?.durationDays ?? m.durationDays;
     const now = new Date();
-    const endsAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
+    const terms = memberTerms(tier ?? m, now);
+    const endsAt = terms.endsAt;
 
     // Gateway + currency follow the membership's venue country when venue-
     // scoped, else the owning tenant's country.
@@ -1056,6 +1082,7 @@ export async function purchaseMembership(
           paymentId: null,
           startsAt: now,
           endsAt,
+          passRules: terms.passRules,
           status: 'active',
         })
         .returning();
@@ -1107,6 +1134,7 @@ export async function purchaseMembership(
         paymentId: null, // patched in Phase 2 once createPaymentOrder returns
         startsAt: now,
         endsAt,
+        passRules: terms.passRules,
         status: 'active',
       })
       .returning();
@@ -1249,6 +1277,13 @@ export interface UserMembershipWithMembership {
   startsAt: Date;
   endsAt: Date;
   status: 'active' | 'expired' | 'cancelled';
+  /** The pass starts at the first check-in and has not been used yet;
+   *  `endsAt` is then the date it must be used by. */
+  awaitingCheckIn: boolean;
+  /** The access rules this pass was sold with (null = a plain membership). */
+  passRules: MemberPassRules | null;
+  /** Visits counted on the pass so far. */
+  visitsUsed: number;
   membership: {
     id: string;
     tenantId: string;
@@ -1257,9 +1292,11 @@ export interface UserMembershipWithMembership {
     description: string | null;
     pricePaise: number;
     durationDays: number;
+    /** Set for a pass sold by the hour; `durationDays` is then rounded up. */
+    durationHours: number | null;
   };
   /** The tier the user bought (null for legacy/no-tier purchases). */
-  tier: { id: string; name: string; pricePaise: number; durationDays: number } | null;
+  tier: { id: string; name: string; pricePaise: number; durationDays: number; durationHours: number | null } | null;
   /** The member's QR entry pass, when the plan has QR tickets enabled. */
   qrTicket: {
     code: string;
@@ -1298,6 +1335,9 @@ export async function listUserMemberships(userId: string): Promise<UserMembershi
     startsAt: r.um.startsAt,
     endsAt: r.um.endsAt,
     status: r.um.status,
+    awaitingCheckIn: awaitingStart(r.um.passRules, r.um.activatedAt),
+    passRules: r.um.passRules,
+    visitsUsed: r.um.visitsUsed,
     membership: {
       id: r.m.id,
       tenantId: r.m.tenantId,
@@ -1307,8 +1347,11 @@ export async function listUserMemberships(userId: string): Promise<UserMembershi
       // Reflect the purchased tier when present; else the legacy plan fields.
       pricePaise: r.t?.pricePaise ?? r.m.pricePaise,
       durationDays: r.t?.durationDays ?? r.m.durationDays,
+      durationHours: (r.t ?? r.m).durationHours,
     },
-    tier: r.t ? { id: r.t.id, name: r.t.name, pricePaise: r.t.pricePaise, durationDays: r.t.durationDays } : null,
+    tier: r.t
+      ? { id: r.t.id, name: r.t.name, pricePaise: r.t.pricePaise, durationDays: r.t.durationDays, durationHours: r.t.durationHours }
+      : null,
     qrTicket: r.qr
       ? {
           code: r.qr.code,

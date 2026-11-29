@@ -298,9 +298,21 @@ The event detail page shows registrations in two separate tables:
   **The amount column is what the attendee paid, not your payout** — it carries the gateway's processing charge and any circls fee. For what you actually earn from an event, see [Earnings](/help/earnings), which reports it net and per event.
 - **Cancelled** — everyone whose registration was cancelled, with the same name, email and phone details.
 
-Each table has its own **Download CSV** button, so you can export either list — for example to email attendees, run check-in from a spreadsheet, or follow up with people who cancelled. When the event has registration questions, the CSV gets **one extra column per question**, so answers line up ready for a spreadsheet. Email and phone come from the customer's circls account; for registrations without a linked account, whatever contact was captured at booking time is shown.
+Each table has a **search box** — type part of a name, an email or a phone number to narrow the list. A phone number is found however it was written down, so `9000022222` finds `+91 90000 22222`.
+
+Each table has its own **Download CSV** button, so you can export either list — for example to email attendees, run check-in from a spreadsheet, or follow up with people who cancelled. The CSV always holds the whole table, whatever you have searched or filtered, and has a **Checked in** column (e.g. "1 of 2"). When the event has registration questions, the CSV gets **one extra column per question**, so answers line up ready for a spreadsheet. Email and phone come from the customer's circls account; for registrations without a linked account, whatever contact was captured at booking time is shown.
 
 Use these tables to check turnout and reconcile payments.
+
+### Who has checked in
+
+When the event issues [QR tickets](/help/qr-tickets), the **Registered** table also shows who is through the door:
+
+- a **Check-in** column on every registration — **Not yet**, **Checked in · 2 of 2**, or, for a party that has only partly arrived, **1 of 3 in**. Hover the badge for the time of the last scan. A registration on a tier that sells without QR passes reads **No pass**: there is nothing to check in for it.
+- three filters above the table — **All**, **Checked in** and **Not checked in** — each with its count, plus a running total of tickets checked in ("12 of 40 tickets checked in"). A part-arrived party is on both lists: someone from it is in, and someone is still to come. Combine a filter with the search box to answer "has Asha arrived?" in one go.
+- a **Check in** button on every registration that still has someone to come, so you can admit a guest straight from the list when they have no QR to show. A registration with one ticket is checked in with one click. One with several shows **Check in…**, which opens its tickets: everyone still to come is ticked, so **Check in all 3** lets the whole party in at once — or untick whoever is not here yet and check in the rest ("Check in 2 of 3"). After that the tickets you left out stay unticked, so nobody is checked in by a stray second click. Each ticket shows whether it is in, and when. It follows the same rules as a scan — a pass outside its validity window is refused and the list says why — and it can't be undone. Any member of your organisation can use it, Read-only included; it is switched off while Circls has your organisation suspended.
+
+Scans made elsewhere — on the **Check-in** page, in the partner app, or by a colleague at another door — show here once you reload the page.
 
 ### Adding someone who registered elsewhere
 
