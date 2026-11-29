@@ -943,6 +943,8 @@ export interface MembershipTier {
   durationHours: number | null;
   /** Access rules checked at check-in (lib/pass_rules.ts); null = none. */
   passRules?: PassRules | null;
+  /** The fewest a customer can buy in one purchase (a group pass); null = one. */
+  minQuantity?: number | null;
   benefits: MembershipBenefits;
   capacity: number | null;
   /** Per-tier QR override: null = inherit the plan config; enabled:false = off
@@ -1042,6 +1044,9 @@ export interface MembershipPurchase {
   visitsTotal?: number | null;
   /** The visits it allows in a week (null = no weekly limit). */
   visitsPerWeek?: number | null;
+  /** Passes still standing that were bought in the same purchase as this
+   *  one, itself included. A refund returns the whole payment and ends them all. */
+  purchasePasses?: number;
   /** ISO-8601 */
   createdAt: string;
   /** True when the partner added this member by hand: no circls account

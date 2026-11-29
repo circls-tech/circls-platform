@@ -281,6 +281,19 @@ export function MembershipMembers({
    * that one only frees the seat, which is why it doesn't say Refund.
    */
   async function refund(p: MembershipPurchase) {
+    // Bought together, refunded together: one payment covers every pass of
+    // the purchase, so it comes back whole and they all end. Say so first.
+    const together = p.purchasePasses ?? 1;
+    if (
+      together > 1 &&
+      !window.confirm(
+        `This pass was bought with ${together - 1} ${together === 2 ? 'other' : 'others'} in one payment. ` +
+          `Refunding returns the whole payment and ends all ${together} passes. ` +
+          'To end just this one without returning money, use Cancel.\n\nRefund all of them?',
+      )
+    ) {
+      return;
+    }
     setErr(null);
     try {
       await refundMember.mutateAsync({
@@ -364,9 +377,13 @@ export function MembershipMembers({
             size="sm"
             loading={refundMember.isPending}
             onClick={() => void refund(p2)}
-            title="Refund what they paid and end the membership"
+            title={
+              (p2.purchasePasses ?? 1) > 1
+                ? `Bought with ${(p2.purchasePasses ?? 1) - 1} more in one payment: refunds the whole payment and ends all ${p2.purchasePasses} passes`
+                : 'Refund what they paid and end the membership'
+            }
           >
-            Refund
+            {(p2.purchasePasses ?? 1) > 1 ? `Refund all ${p2.purchasePasses}` : 'Refund'}
           </Button>
         )}
         {p2.status !== 'cancelled' && canCancel && (

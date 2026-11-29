@@ -41,7 +41,13 @@ export type CheckoutItem =
       /** The code the viewer unlocked an invite-only event with. */
       accessCode?: string;
     })
-  | (CheckoutItemBase & { kind: 'membership'; membershipId: string; membershipTierId?: string });
+  | (CheckoutItemBase & {
+      kind: 'membership';
+      membershipId: string;
+      membershipTierId?: string;
+      /** Several passes in one purchase: the tiers and how many of each. */
+      lines?: { membershipTierId: string; quantity: number }[];
+    });
 
 export interface CheckoutPrefill {
   name?: string;

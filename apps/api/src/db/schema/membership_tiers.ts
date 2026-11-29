@@ -39,6 +39,11 @@ export const membershipTiers = pgTable('membership_tiers', {
    * the first check-in, a note for door staff. Null = none: a plain membership.
    */
   passRules: jsonb('pass_rules').$type<PassRules>(),
+  /**
+   * The fewest of this tier that may be bought in one purchase: a group
+   * pass sold five or more at a time. Null = one (lib/membership_purchase.ts).
+   */
+  minQuantity: integer('min_quantity'),
   /** Typed perks for this tier; same shape as memberships.benefits. */
   benefits: jsonb('benefits').$type<MembershipBenefits>().notNull().default({ items: [] }),
   /** null = unlimited capacity for this tier. */

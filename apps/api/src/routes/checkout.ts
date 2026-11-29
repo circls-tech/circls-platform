@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { purchaseLinesSchema } from '../lib/membership_purchase.js';
 import { BadRequest } from '../lib/errors.js';
 import { checkoutGatewaysOf } from '../lib/gateway.js';
 import { currentUser } from '../middleware/current_user.js';
@@ -36,6 +37,7 @@ const itemSchema = z.union([
     itemType: z.literal('membership'),
     membershipId: z.string().uuid(),
     membershipTierId: z.string().uuid().optional(),
+    lines: purchaseLinesSchema.optional(),
   }),
   z.object({
     itemType: z.literal('slot'),

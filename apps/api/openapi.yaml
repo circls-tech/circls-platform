@@ -1203,6 +1203,41 @@ paths:
           description: Default Response
   /v1/memberships/{id}/purchase:
     post:
+      description: >-
+        Buy passes of a membership plan. Send `membershipTierId` for one pass of
+        one tier (omit it for the cheapest), or `lines` for several passes in one
+        purchase: a quantity of one tier, or several tiers together, up to 20
+        passes. One payment covers them; each pass is its own membership with
+        its own QR. The response carries `userMembershipId` (the first pass) and
+        `userMembershipIds` (all of them). Refused with
+        `membership_min_quantity` when a tier's minimum per purchase is not met,
+        and `membership_tier_sold_out` (with `remaining`) when the quantity does
+        not fit what is left.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                membershipTierId:
+                  type: string
+                  format: uuid
+                lines:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [membershipTierId, quantity]
+                    properties:
+                      membershipTierId:
+                        type: string
+                        format: uuid
+                      quantity:
+                        type: integer
+                        minimum: 1
+                        maximum: 20
       parameters:
         - schema:
             type: string
@@ -2073,6 +2108,43 @@ paths:
           description: Default Response
   /v1/consumer/memberships/{membershipId}/purchase:
     post:
+      description: >-
+        Buy passes of a membership plan. Send `membershipTierId` for one pass of
+        one tier (omit it for the cheapest), or `lines` for several passes in one
+        purchase: a quantity of one tier, or several tiers together, up to 20
+        passes. One payment covers them; each pass is its own membership with
+        its own QR. The response carries `userMembershipId` (the first pass) and
+        `userMembershipIds` (all of them). Refused with
+        `membership_min_quantity` when a tier's minimum per purchase is not met,
+        and `membership_tier_sold_out` (with `remaining`) when the quantity does
+        not fit what is left.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                membershipTierId:
+                  type: string
+                  format: uuid
+                lines:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [membershipTierId, quantity]
+                    properties:
+                      membershipTierId:
+                        type: string
+                        format: uuid
+                      quantity:
+                        type: integer
+                        minimum: 1
+                        maximum: 20
+                couponCode:
+                  type: string
       parameters:
         - schema:
             type: string

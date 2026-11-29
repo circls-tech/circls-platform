@@ -77,7 +77,7 @@ export function salesLedgerSql(opts: { tenantId?: SQL; since?: SQL } = {}): SQL 
          select 1 from bookings sl_b2
           where sl_b2.tenant_id = sl_m.tenant_id
             and sl_b2.item_type = 'membership'
-            and sl_b2.item_data->>'userMembershipId' = sl_um.id::text
+            and (sl_b2.item_data->>'userMembershipId' = sl_um.id::text or sl_b2.id = sl_um.booking_id)
        )
   `;
 }

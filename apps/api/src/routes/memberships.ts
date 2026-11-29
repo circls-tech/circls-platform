@@ -8,6 +8,7 @@ import { assertTermsAccepted } from '../middleware/require_terms.js';
 import { perIdentityRateLimit } from '../lib/rate_limit.js';
 import { MAX_DURATION_HOURS, tierLength } from '../lib/plan_length.js';
 import { passRulesSchema } from '../lib/pass_rules.js';
+import { MAX_MIN_QUANTITY, purchaseLinesSchema } from '../lib/membership_purchase.js';
 import { requireTenantMembership } from '../middleware/tenant_context.js';
 import { benefitsSchema, coerceBenefits } from '../lib/membership_benefits.js';
 import { tierGroupKeySchema, tierGroupsField } from '../lib/membership_tier_groups.js';
@@ -72,6 +73,9 @@ const tierSchema = z
   // Access rules checked at check-in. null = none; omitted (an app that
   // predates them) keeps the rules of the live tier with this name.
   passRules: passRulesSchema.nullable().optional(),
+  // The fewest that may be bought in one purchase (a group pass: 5). null =
+  // one; omitted keeps the live tier's.
+  minQuantity: z.number().int().min(2).max(MAX_MIN_QUANTITY).nullable().optional(),
   benefits: benefitsSchema.optional(),
   capacity: z
     .number()
@@ -103,6 +107,7 @@ function tierToInput(t: z.infer<typeof tierSchema>) {
     pricePaise: t.pricePaise,
     ...tierLength(t),
     passRules: t.passRules,
+    minQuantity: t.minQuantity,
     benefits: t.benefits !== undefined ? coerceBenefits(t.benefits) : { items: [] },
     capacity: t.capacity,
     qrTicketConfig: t.qrTicketConfig !== undefined ? toTierQrTicketConfig(t.qrTicketConfig) : null,
@@ -160,6 +165,8 @@ const regroupSchema = z.object({
 
 const purchaseSchema = z.object({
   membershipTierId: z.string().uuid().optional(),
+  // Several passes in one purchase; when sent it replaces membershipTierId.
+  lines: purchaseLinesSchema.optional(),
 });
 
 const coverPresignSchema = z.object({ contentType: z.string().min(1).max(100) });
@@ -479,6 +486,7 @@ export const membershipRoutes: FastifyPluginAsync = async (app) => {
       membershipId: id,
       userId: user.id,
       membershipTierId: parsed.data.membershipTierId,
+      lines: parsed.data.lines,
     });
   });
 

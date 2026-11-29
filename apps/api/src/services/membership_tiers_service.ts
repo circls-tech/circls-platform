@@ -27,6 +27,9 @@ export interface MembershipTierInput {
   /** Access rules (lib/pass_rules.ts). Null = none; omitted (an app that
    *  predates them) keeps the rules of the live tier with this name. */
   passRules?: PassRules | null | undefined;
+  /** The fewest that may be bought at once (a group pass). Null = one;
+   *  omitted (an app that predates it) keeps the live tier's. */
+  minQuantity?: number | null | undefined;
   benefits?: MembershipBenefits | null;
   capacity?: number | null;
   /** Per-tier QR override: null/omitted = inherit the plan's config;
@@ -157,6 +160,7 @@ export async function replaceTiers(
     return {
       ...t,
       passRules: t.passRules === undefined ? (was?.passRules ?? null) : t.passRules,
+      minQuantity: t.minQuantity === undefined ? (was?.minQuantity ?? null) : t.minQuantity,
       durationHours:
         t.durationHours === undefined
           ? was && was.durationDays === t.durationDays
@@ -185,6 +189,7 @@ export async function replaceTiers(
         durationDays: t.durationDays,
         durationHours: t.durationHours ?? null,
         passRules: cleanPassRules(t.passRules),
+        minQuantity: t.minQuantity ?? null,
         benefits: t.benefits ?? { items: [] },
         capacity: t.capacity ?? null,
         qrTicketConfig: t.qrTicketConfig ?? null,

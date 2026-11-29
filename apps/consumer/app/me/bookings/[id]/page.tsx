@@ -161,8 +161,10 @@ export default function BookingDetailPage({ params }: { params: Promise<{ id: st
               <Card title="Membership">
                 <p className="text-sm font-medium text-ink">{b.membership.name}</p>
                 <p className="mt-0.5 text-sm text-text-secondary">
-                  Valid for {planLength(b.membership)}
-                  {b.membership.durationHours && b.membership.endsAt
+                  {(b.membership.passes ?? 1) > 1
+                    ? `${b.membership.passes} passes, each with its own QR below`
+                    : `Valid for ${planLength(b.membership)}`}
+                  {(b.membership.passes ?? 1) === 1 && b.membership.durationHours && b.membership.endsAt
                     ? `, until ${formatDateTime(b.membership.endsAt)}`
                     : ''}
                 </p>

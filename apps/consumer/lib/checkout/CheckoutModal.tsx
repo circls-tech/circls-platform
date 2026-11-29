@@ -72,7 +72,7 @@ function quoteItem(item: CheckoutItem): QuoteRequest {
   switch (item.kind) {
     case 'slot': return { itemType: 'slot', slotIds: item.slotIds };
     case 'event': return { itemType: 'event', eventId: item.eventId, lines: item.lines.map((l) => ({ tierId: l.tierId, quantity: l.quantity })) };
-    case 'membership': return { itemType: 'membership', membershipId: item.membershipId, ...(item.membershipTierId ? { membershipTierId: item.membershipTierId } : {}) };
+    case 'membership': return { itemType: 'membership', membershipId: item.membershipId, ...(item.membershipTierId ? { membershipTierId: item.membershipTierId } : {}), ...(item.lines?.length ? { lines: item.lines } : {}) };
   }
 }
 
@@ -200,7 +200,7 @@ export function CheckoutModal({ item, prefill, onSuccess, onClose }: { item: Che
         eventBookingIdRef.current = r.booking?.id ?? null;
         order = { gateway: r.gateway ?? 'razorpay', orderId: r.providerOrderId ?? '', keyId: r.keyId ?? '', clientSecret: r.clientSecret ?? '', amountPaise: r.amountPaise ?? 0, currency: r.currency ?? 'INR' };
       } else {
-        const r = await purchaseMembership.mutateAsync({ membershipId: item.membershipId, ...(item.membershipTierId ? { membershipTierId: item.membershipTierId } : {}), ...(appliedCode ? { couponCode: appliedCode } : {}) });
+        const r = await purchaseMembership.mutateAsync({ membershipId: item.membershipId, ...(item.membershipTierId ? { membershipTierId: item.membershipTierId } : {}), ...(item.lines?.length ? { lines: item.lines } : {}), ...(appliedCode ? { couponCode: appliedCode } : {}) });
         order = { gateway: r.gateway ?? 'razorpay', orderId: r.orderId ?? '', keyId: r.keyId ?? '', clientSecret: r.clientSecret ?? '', amountPaise: r.amountPaise ?? 0, currency: r.currency ?? 'INR' };
       }
 

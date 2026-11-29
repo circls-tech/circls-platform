@@ -193,7 +193,7 @@ export async function listActivity(
           select 1 from bookings b2
           where b2.tenant_id = ${tenantId}
             and b2.item_type = 'membership'
-            and b2.item_data->>'userMembershipId' = um.id::text
+            and (b2.item_data->>'userMembershipId' = um.id::text or b2.id = um.booking_id)
         )
     )
     select * from (

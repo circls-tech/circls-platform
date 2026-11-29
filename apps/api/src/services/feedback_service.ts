@@ -153,7 +153,7 @@ function boughtMembershipSql(um: string, tenant: string) {
     select 1 from bookings mb
     where mb.tenant_id = ${tenant}
       and mb.item_type = 'membership'
-      and mb.item_data->>'userMembershipId' = ${um}.id::text
+      and (mb.item_data->>'userMembershipId' = ${um}.id::text or mb.id = ${um}.booking_id)
       and mb.status not in ('confirmed', 'completed'))`);
 }
 

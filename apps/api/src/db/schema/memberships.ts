@@ -123,6 +123,13 @@ export const userMemberships = pgTable('user_memberships', {
    */
   membershipTierId: uuid('membership_tier_id'),
   paymentId: uuid('payment_id').references(() => payments.id),
+  /**
+   * The purchase this pass came from: one booking (and one payment) can hold
+   * several passes — a quantity of one tier, or several tiers. Null for a
+   * pass with no booking behind it: a plain free sign-up, or a member added
+   * by hand. Not an FK so this file needn't import bookings.
+   */
+  bookingId: uuid('booking_id'),
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
   status: userMembershipStatus('status').notNull().default('active'),

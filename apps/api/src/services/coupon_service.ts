@@ -289,7 +289,13 @@ export interface PricedItem {
 /** Resolve base price + tenant + scope-item for a quote/booking request. */
 export async function priceItem(req:
   | { itemType: 'event'; eventId: string; lines?: { tierId: string; quantity: number }[] }
-  | { itemType: 'membership'; membershipId: string; membershipTierId?: string | undefined }
+  | {
+      itemType: 'membership';
+      membershipId: string;
+      membershipTierId?: string | undefined;
+      /** Several passes in one purchase; replaces membershipTierId. */
+      lines?: { membershipTierId: string; quantity: number }[] | undefined;
+    }
   | { itemType: 'slot'; slotIds: string[] },
 ): Promise<PricedItem> {
   if (req.itemType === 'event') {
@@ -352,7 +358,17 @@ export async function priceItem(req:
       .from(membershipTiers)
       .where(and(eq(membershipTiers.membershipId, m.id), isNull(membershipTiers.deletedAt)));
     let basePaise: number;
-    if (req.membershipTierId) {
+    if (req.lines && req.lines.length > 0) {
+      // Several passes (quote/purchase): the base is every pass at its tier's
+      // price. Each tier must belong to this membership and be live.
+      basePaise = 0;
+      for (const line of req.lines) {
+        const tier = live.find((t) => t.id === line.membershipTierId);
+        if (!tier) throw new BadRequest('Unknown tier for this membership', 'bad_request');
+        if (line.quantity <= 0) throw new BadRequest('Quantity must be positive', 'bad_request');
+        basePaise += tier.p * line.quantity;
+      }
+    } else if (req.membershipTierId) {
       // A specific tier (quote/purchase): its price is the base. It must belong
       // to this membership and be live.
       const tier = live.find((t) => t.id === req.membershipTierId);
