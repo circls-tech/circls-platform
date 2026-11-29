@@ -176,6 +176,51 @@ export function formatDayLabel(iso: string): string {
   return weekdayFmt.format(new Date(iso));
 }
 
+/**
+ * How long a membership plan runs: "2 hours" for a pass sold by the hour
+ * (`durationHours` set), else "1 day" / "30 days".
+ */
+export function planLength(l: { durationDays: number; durationHours?: number | null }): string {
+  if (l.durationHours) return `${l.durationHours} ${l.durationHours === 1 ? 'hour' : 'hours'}`;
+  return `${l.durationDays} ${l.durationDays === 1 ? 'day' : 'days'}`;
+}
+
+const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/** "11:00" → "11 AM", "16:30" → "4:30 PM". */
+function clockLabel(hhmm: string): string {
+  const h = Number(hhmm.slice(0, 2));
+  const m = hhmm.slice(3, 5);
+  return `${h % 12 === 0 ? 12 : h % 12}${m === '00' ? '' : `:${m}`} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/**
+ * What a pass's access rules mean for the buyer, one short line each:
+ * "Mon–Fri only", "11 AM–4 PM", "5 visits", "2 visits a week", "Starts when
+ * you first check in". Empty when the tier has none.
+ */
+export function passRulesLines(r: {
+  startsOnCheckIn?: boolean;
+  days?: number[];
+  hours?: { from: string; to: string };
+  visits?: number;
+  visitsPerWeek?: number;
+} | null | undefined): string[] {
+  if (!r) return [];
+  const lines: string[] = [];
+  if (r.days && r.days.length > 0) {
+    const d = [...new Set(r.days)].sort((a, b) => a - b);
+    const name = (n: number) => DAY_NAMES[n - 1] ?? '';
+    const run = d.length > 2 && d.every((v, i) => i === 0 || v === (d[i - 1] ?? 0) + 1);
+    lines.push(`${run ? `${name(d[0] ?? 1)}–${name(d[d.length - 1] ?? 7)}` : d.map(name).join(', ')} only`);
+  }
+  if (r.hours) lines.push(`${clockLabel(r.hours.from)}–${clockLabel(r.hours.to)}`);
+  if (r.visits != null) lines.push(`${r.visits} ${r.visits === 1 ? 'visit' : 'visits'}`);
+  if (r.visitsPerWeek != null) lines.push(`${r.visitsPerWeek} ${r.visitsPerWeek === 1 ? 'visit' : 'visits'} a week`);
+  if (r.startsOnCheckIn) lines.push('Starts when you first check in');
+  return lines;
+}
+
 /** A dialable tel: URI from a display phone number — RFC 3966 allows only
  *  digits and a leading +, so "(617) 555-0142" → "tel:6175550142". */
 export function telHref(phone: string): string {

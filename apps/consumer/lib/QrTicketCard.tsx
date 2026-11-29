@@ -8,6 +8,19 @@ import { Badge, type BadgeTone } from '@/lib/ui';
 function scanStatusLabel(t: QrTicket): string {
   if (t.status === 'used') return 'Used';
   if (t.status === 'revoked') return 'Revoked';
+  // A pass that counts visits says so in visits, not scans: walking back in
+  // the same day is another scan but not another visit.
+  if (t.pass && (t.pass.visitsTotal != null || t.pass.visitsPerWeek != null)) {
+    const parts: string[] = [];
+    if (t.pass.visitsTotal != null) {
+      const left = Math.max(0, t.pass.visitsTotal - t.pass.visitsUsed);
+      parts.push(`${left} of ${t.pass.visitsTotal} ${t.pass.visitsTotal === 1 ? 'visit' : 'visits'} left`);
+    }
+    if (t.pass.visitsPerWeek != null) {
+      parts.push(`${t.pass.visitsPerWeek} ${t.pass.visitsPerWeek === 1 ? 'visit' : 'visits'} a week`);
+    }
+    return parts.join(' · ');
+  }
   if (!t.multiUse) return 'Single entry';
   if (t.maxScans != null) return `Multi-entry · ${t.scanCount} of ${t.maxScans} scans used`;
   return t.scanCount > 0 ? `Multi-entry · ${t.scanCount} scans used` : 'Multi-entry';
@@ -21,6 +34,11 @@ const STATUS_TONES: Record<QrTicket['status'], BadgeTone> = {
 
 /** "Valid from … / until …" line; null when the ticket has no time bounds. */
 function validityLabel(t: QrTicket): string | null {
+  // Not started: its time begins at the first check-in, so the only date
+  // that matters yet is the one to use it by.
+  if (t.pass?.awaitingStart) {
+    return `Starts when you first check in · use by ${formatDateTime(t.pass.endsAt)}`;
+  }
   if (t.validFrom && t.validUntil) {
     return `Valid from ${formatDateTime(t.validFrom)} until ${formatDateTime(t.validUntil)}`;
   }

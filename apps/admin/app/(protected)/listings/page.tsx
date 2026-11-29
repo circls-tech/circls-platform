@@ -39,6 +39,13 @@ const IST_DATE = new Intl.DateTimeFormat('en-IN', {
   day: '2-digit',
 });
 
+/** How long a membership tier runs: "2 hours" for an hourly pass, else "30 days". */
+function planLength(l: { durationDays?: number | null; durationHours?: number | null }): string | null {
+  if (l.durationHours) return `${l.durationHours} ${l.durationHours === 1 ? 'hour' : 'hours'}`;
+  if (l.durationDays != null) return `${l.durationDays} ${l.durationDays === 1 ? 'day' : 'days'}`;
+  return null;
+}
+
 function fmtDate(iso: string | null | undefined): string {
   if (!iso) return '—';
   return IST_DATE.format(new Date(iso));
@@ -237,7 +244,12 @@ function DetailContent({ detail }: { detail: AdminListingDetail }) {
                   </td>
                   {showDuration && (
                     <td className="py-1.5 pr-3 text-right text-slate-700">
-                      {t.durationDays != null ? `${t.durationDays} days` : '—'}
+                      {planLength(t) ?? '—'}
+                      {(t.rulesSummary || t.doorNote) && (
+                        <span className="block text-xs text-slate-500">
+                          {[t.rulesSummary, t.doorNote ? `Door: ${t.doorNote}` : null].filter(Boolean).join(' · ')}
+                        </span>
+                      )}
                     </td>
                   )}
                 </tr>
@@ -350,7 +362,7 @@ function DetailContent({ detail }: { detail: AdminListingDetail }) {
         <Field label="Capacity" value={capacityValue(detail)} />
         <Field
           label="Duration"
-          value={detail.durationDays != null ? `${detail.durationDays} days` : null}
+          value={planLength(detail)}
         />
         {detail.description && (
           <div className="sm:col-span-2">

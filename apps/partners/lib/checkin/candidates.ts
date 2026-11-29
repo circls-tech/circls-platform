@@ -68,6 +68,26 @@ export const OUTCOME_META: Record<
     detail: 'The underlying booking was cancelled.',
     tone: 'red',
   },
+  not_valid_today: {
+    title: 'Not valid today',
+    detail: 'This pass is only good on certain days of the week, and today is not one of them.',
+    tone: 'red',
+  },
+  outside_hours: {
+    title: 'Outside its hours',
+    detail: 'This pass is only good at certain times of day, and now is not one of them.',
+    tone: 'amber',
+  },
+  no_visits_left: {
+    title: 'No visits left',
+    detail: 'Every visit on this pass has been used.',
+    tone: 'red',
+  },
+  weekly_limit_reached: {
+    title: 'No visits left this week',
+    detail: 'This pass has had its visits for this week. It is good again from Monday.',
+    tone: 'amber',
+  },
   not_found: {
     title: 'Not found',
     detail: 'This is not a pass for your organisation. Check the code and try again.',

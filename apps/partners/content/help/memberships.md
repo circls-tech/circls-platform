@@ -17,7 +17,8 @@ Want a hand? **Get help from Circls** on the **New plan** page lets the Circls t
 3. Add at least one **tier** under **Plan tiers**. For each tier set:
    - **Tier name** (required) — e.g. *Gold*.
    - **Price** — enter `0` for a free tier. The field's label shows the plan's currency (₹ or $): a venue-scoped plan uses that venue's currency, an org-wide plan your organisation's — both follow the country on file. US customers pay in dollars via Stripe.
-   - **Days** (required) — how long this tier lasts once bought, e.g. `30`.
+   - **Runs for** and **Unit** (required) — how long this tier lasts, in **Days** (e.g. `30`) or, for a short pass, in **Hours** (e.g. `1` for a one-hour session; up to 72). A pass sold by the hour shows as "1 hour" to customers.
+   - **Access rules** (optional) — open this to say when the pass is good and how many visits it holds. circls checks them at every check-in. See **Access rules** below.
    - **Capacity** (optional) — leave blank for unlimited, or cap how many can be sold.
    - **Description** (optional) and **Benefits** — add structured perks with **Add benefit**: each row has a **label** (e.g. *Priority booking*) and an optional **detail** line. These render as a clean list on the consumer plan page when the tier is selected.
 
@@ -32,6 +33,31 @@ Artwork can also be added or changed later while editing the plan (see below).
 **Preview** (next to **Create plan**, available once the plan has a name) shows the plan's page on the customer site exactly as the form stands — name, description, scope, artwork, tiers, benefits and terms — and follows your edits as you make them; nothing is saved until you press a button below it. **Create plan** sends it to review; **Save as draft** keeps it to yourself for now — a draft needs only a name, its tiers can follow. You land on the new plan's page: a submitted plan starts in **pending review** until Circls approves it; a draft stays a **draft** until you click **Submit for review** there, which needs at least one tier and opens the customer-site preview first.
 
 If you leave the form before pressing either button — **Back**, a link, a reload — what you typed is kept in your browser, and the form opens as you left it next time, with a note saying so. The artwork isn't kept: pick it again. **Start over** on the note clears the form, after asking. If the venue the plan was scoped to has been removed since, the plan falls back to org-wide. The copy is only on this browser and device, lasts a week from your last change, and is dropped when you create the plan, press **Cancel** or sign out.
+
+## Access rules
+
+A tier's description can say "Mon–Fri, 11 AM–4 PM" or "5 visits", but words alone aren't checked. **Access rules** are: set them on a tier and circls enforces them every time that pass is checked in — a scanned QR, a typed code, **Find by name**, the partner app. Each tier has its own; a tier with none is a plain membership, good any day and any time until it ends.
+
+| Rule | What it does | Example |
+| --- | --- | --- |
+| **Good on these days** | The pass only checks in on the days you pick. None picked means every day. | A student pass, Mon–Fri |
+| **Good from / Until** | The pass only checks in between these times, in your venue's own time. | Happy hours, 11:00 to 16:00 |
+| **Visits in all** | A punch pass: it is good for this many visits, then it ends. | 5 or 10 visits in 180 days |
+| **Visits a week** | It is good for this many visits each week, Monday to Sunday. | Classes, 2 a week |
+| **Start the clock at the first check-in** | The pass runs from the moment the customer first walks in, not from when they bought it. | A day pass, a 1-hour pass |
+| **Note for door staff** | Shown on the check-in screen every time, and to the customer before they buy. | Check student ID, ages 15–24 |
+
+How they work:
+
+- **A visit is counted once a day.** Someone who steps out and comes back the same day is let in again without spending another visit.
+- **A punch pass ends when its last visit is used** — at the end of that day, so they can still step out and back. Until then it also ends on its normal end date, whichever comes first. The members list shows the count ("3 of 5 visits").
+- **A pass that starts at the first check-in** has no start yet when it is bought; the members list shows it as **Not started** with a **use by** date 30 days after purchase. The first check-in starts it: a pass in hours runs that many hours from that moment, and a pass in days runs until closing on its last day (so a 1-day pass is good for the rest of the day it is first used, not for 24 hours). If it is never used, it ends on the use-by date.
+- **Age, student status and anything else a person has to look at** can't be checked by circls. Put it in the note for door staff: it appears, highlighted, on every check-in of that pass.
+- **A tier with access rules always issues a QR pass**, even when QR tickets are off for the plan — the rules can only be checked at a check-in. A tier that counts visits can be scanned any number of times; the visits, not the scans, are what run out.
+- **Passes already sold keep the rules they were sold with.** Changing a tier's rules applies to new purchases only.
+- **When you add a member by hand and type their dates**, the pass runs on those dates and does not wait for a check-in. Leave the dates blank to have it start at their first check-in like any other.
+
+What the door sees when a rule turns someone away is listed under [QR tickets → Checking guests in](/help/qr-tickets).
 
 ## Grouping tiers
 
@@ -118,7 +144,9 @@ The section opens on **Active** — the people whose membership is running right
 
 A very long tab shows its most recently added members rather than all of them, and says so above the list — *Showing the 500 most recently added of 640*.
 
-A purchased membership runs for the plan's **duration in days** from the purchase date. Once it has been over for a full day, circls marks it **expired** automatically — the day's grace means nobody is caught out on their last evening. circls checks twice a day, at 5 am and 5 pm IST, so this happens within a day and a half of the end date. Individual memberships can be **active**, **expired** or **cancelled**; a cancelled one is never changed to expired. A member whose end date has just passed stays on the **Active** tab until that check runs.
+A purchased membership runs for the tier's length — in days, or in hours for a pass sold by the hour — from the purchase date, or from the first check-in when the tier starts its clock there (see **Access rules**). Once it has been over for a full day, circls marks it **expired** automatically — the day's grace means nobody is caught out on their last evening. circls checks twice a day, at 5 am and 5 pm IST, so this happens within a day and a half of the end date. Individual memberships can be **active**, **expired** or **cancelled**; a cancelled one is never changed to expired. A member whose end date has just passed stays on the **Active** tab until that check runs.
+
+**The end itself is announced straight away.** Within a minute of a pass's end time, circls emails the member (and texts them, when SMS is switched on and we have their number) and emails your organisation — however long the pass ran, and for members you added by hand as well as those who bought through circls. Cancelling or refunding a membership sends neither. You can switch your own copy off under **Passes ending** in **Settings → Notifications**; see [Emails circls sends you](/help/emails).
 
 An expired member keeps their seat on the tier, exactly as before — expiry does not free up capacity. They drop out of the customer's own **My memberships** list, just as a cancelled one does.
 

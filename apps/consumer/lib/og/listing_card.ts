@@ -84,7 +84,14 @@ export function membershipCard(m: PublicMembershipWithScope): ListingCard {
   return card(
     'Membership',
     m.name,
-    [where, m.durationDays > 0 ? `${m.durationDays}-day plan` : null],
+    [
+      where,
+      m.durationHours
+        ? `${m.durationHours}-hour pass`
+        : m.durationDays > 0
+          ? `${m.durationDays}-day plan`
+          : null,
+    ],
     [m.artworkUrl, sportOf(m.venueTags)],
     `/memberships/${m.id}`,
   );

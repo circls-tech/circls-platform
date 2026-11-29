@@ -6,7 +6,7 @@ import { Header } from '@/components/Header';
 import { BackBar } from '@/components/BackBar';
 import { useMyBooking } from '@/lib/api/consumer';
 import { useAuth } from '@/lib/firebase/auth_context';
-import { formatDate, formatDateTime, formatPaise, formatTime } from '@/lib/format';
+import { formatDate, formatDateTime, formatPaise, formatTime, planLength } from '@/lib/format';
 import { PostBookingRedirectPanel } from '@/components/PostBookingRedirect';
 import { InviteButton } from '@/components/InviteButton';
 import { ShareBookingButton, ticketHolder } from '@/components/ShareBooking';
@@ -161,7 +161,10 @@ export default function BookingDetailPage({ params }: { params: Promise<{ id: st
               <Card title="Membership">
                 <p className="text-sm font-medium text-ink">{b.membership.name}</p>
                 <p className="mt-0.5 text-sm text-text-secondary">
-                  Valid for {b.membership.durationDays} days
+                  Valid for {planLength(b.membership)}
+                  {b.membership.durationHours && b.membership.endsAt
+                    ? `, until ${formatDateTime(b.membership.endsAt)}`
+                    : ''}
                 </p>
                 {b.membership.description && (
                   <p className="mt-3 whitespace-pre-line text-sm text-text-secondary">{b.membership.description}</p>

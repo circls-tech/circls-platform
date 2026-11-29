@@ -89,9 +89,24 @@ The result screen tells your staff exactly what to do:
   or a capped multi-use pass has no scans left.
 - **Not yet valid / Expired** — outside the validity window you configured.
 - **Revoked** — the underlying booking was cancelled.
+- **Not valid today** — a membership pass that is only good on certain days of
+  the week, scanned on another day.
+- **Outside its hours** — a membership pass that is only good at certain times
+  of day, scanned outside them.
+- **No visits left** — every visit on a punch pass has been used.
+- **No visits left this week** — a pass with a weekly limit has had its visits
+  for this week; it is good again from Monday.
 - **Not found** — not a pass for your organisation.
 - **No pass to check in** — only after a **Find by name** pick: no QR pass was
   issued for that booking or membership.
+
+Those last four come from a membership tier's **access rules** — see
+[Memberships → Access rules](/help/memberships). For such a pass the result also
+shows where it stands ("3 of 5 visits", "1 of 2 this week"), whether this
+check-in **started** a pass whose time runs from the first check-in, and — in a
+highlighted box — the tier's **note for door staff**, such as an ID to look at.
+A refused check-in spends nothing, and a visit is counted once a day: a second
+scan the same day lets them back in without using another.
 
 Use **Peek** to look a pass up *without* spending a scan — handy for support
 questions ("how many scans do I have left?") or checking a pass before doors

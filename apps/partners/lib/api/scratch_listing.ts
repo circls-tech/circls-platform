@@ -12,6 +12,8 @@ import {
 } from '@/components/MembershipTiersEditor';
 import type { MembershipTierGroup, TenantProfile, Venue } from './types';
 import { resolveTierGroups, type TierGroupDraft } from '@/lib/tier_groups';
+import { daysForHours } from '@/lib/plan_length';
+import type { PassRules } from '@/lib/pass_rules';
 
 /** The id every scratch listing carries; the consumer page keys on it. */
 export const SCRATCH_ID = 'scratch';
@@ -161,6 +163,8 @@ export interface ScratchMembershipTier {
   description: string | null;
   pricePaise: number;
   durationDays: number;
+  durationHours: number | null;
+  passRules: PassRules | null;
   benefits: ScratchBenefits;
   capacity: number | null;
   remaining: number | null;
@@ -176,6 +180,7 @@ export interface ScratchMembership {
   description: string | null;
   pricePaise: number;
   durationDays: number;
+  durationHours: number | null;
   benefits: ScratchBenefits;
   terms: string | null;
   /** Artwork travels separately as a File. */
@@ -213,7 +218,9 @@ export function scratchMembership(input: {
       name: t.name,
       description: t.description ?? null,
       pricePaise: Number.isFinite(t.pricePaise) ? t.pricePaise : 0,
-      durationDays: Number.isFinite(t.durationDays) ? t.durationDays : 30,
+      durationDays: t.durationHours ? daysForHours(t.durationHours) : (t.durationDays ?? 30),
+      durationHours: t.durationHours ?? null,
+      passRules: t.passRules ?? null,
       benefits: t.benefits ?? { items: [] },
       capacity: t.capacity,
       remaining: t.capacity,
@@ -231,6 +238,7 @@ export function scratchMembership(input: {
     description: input.description.trim() || null,
     pricePaise: cheapest?.pricePaise ?? 0,
     durationDays: cheapest?.durationDays ?? 30,
+    durationHours: cheapest?.durationHours ?? null,
     benefits: cheapest?.benefits ?? { items: [] },
     terms: input.terms.trim() || null,
     artworkUrl: null,
