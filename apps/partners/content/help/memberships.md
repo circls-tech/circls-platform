@@ -20,6 +20,7 @@ Want a hand? **Get help from Circls** on the **New plan** page lets the Circls t
    - **Runs for** and **Unit** (required) — how long this tier lasts, in **Days** (e.g. `30`) or, for a short pass, in **Hours** (e.g. `1` for a one-hour session; up to 72). A pass sold by the hour shows as "1 hour" to customers.
    - **Access rules** (optional) — open this to say when the pass is good and how many visits it holds. circls checks them at every check-in. See **Access rules** below.
    - **Capacity** (optional) — leave blank for unlimited, or cap how many can be sold.
+   - **Min. per purchase** (optional) — the fewest of this tier one customer can buy at once, e.g. `5` for a group pass priced per person. Leave blank for one. The customer's page says "Sold 5 or more at a time" and starts the quantity there. It can't be more than the tier's capacity.
    - **Description** (optional) and **Benefits** — add structured perks with **Add benefit**: each row has a **label** (e.g. *Priority booking*) and an optional **detail** line. These render as a clean list on the consumer plan page when the tier is selected.
 
    Use **+ Add tier** for more tiers (up to 20) and **Remove tier** to drop one. A plan needs at least one tier.
@@ -175,10 +176,22 @@ Owners, Managers and Staff can do everything in this section; Read-only members 
 
 Two actions end a membership, and which you want depends on the money:
 
-- **Refund** hands back what the member paid and ends the membership. It is offered only where circls actually took the money — a hand-added member paid you directly and a free plan has nothing to give back, so neither shows it. The refund is made in full regardless of how much of the membership has run, the same way a staff-cancelled event registration is, and it is recorded in the audit log. Read-only members don't see this button.
+- **Refund** hands back what the member paid and ends the membership. If the pass was bought together with others in one payment (see **Several passes in one purchase** below), the whole payment goes back and all of them end — the button reads **Refund all 5** and asks you to confirm. It is offered only where circls actually took the money — a hand-added member paid you directly and a free plan has nothing to give back, so neither shows it. The refund is made in full regardless of how much of the membership has run, the same way a staff-cancelled event registration is, and it is recorded in the audit log. Read-only members don't see this button.
 - **Cancel** ends the membership and frees its seat on the tier, so someone else can take it, but returns no money. Use it when the refund happened elsewhere, or when there was nothing to refund.
 
 Either way, the member's QR pass stops working straight away — the door reads it as **revoked**. Editing a cancelled member's dates does not bring it back. If you reactivate a cancelled member, their pass works again.
+
+## Several passes in one purchase
+
+A customer can buy more than one pass in a single checkout: several of one tier (five group passes), several tiers together (two day passes and a monthly), or both — up to 20 passes per purchase. They pay once.
+
+- **Each pass is its own membership.** It appears as its own row in the members list under the buyer's name, has its own QR pass where the tier issues one, runs on its own tier's length and access rules, and is checked in on its own.
+- **Capacity counts every pass.** A tier with 3 left can't be bought 4 at a time; the customer is told how many are left.
+- **A minimum is a minimum per purchase.** A tier with **Min. per purchase** set to 5 can't be bought 4 at a time, however many the customer already holds.
+- **A coupon applies to the whole purchase**, not to each pass.
+- **An order that is never paid for gives its passes back.** If a customer reaches the payment step and doesn't finish, the order is cancelled a few minutes later and its passes with it, so they don't hold seats on a capped tier.
+- **Refunds are for the whole purchase.** One payment covers all the passes, so **Refund** on any of them returns that payment and ends them all. **Cancel** still ends a single pass and returns nothing.
+- **Your booking email names what was bought**, e.g. "3 × Day Pass, 1 × Monthly".
 
 ## Customer questions
 

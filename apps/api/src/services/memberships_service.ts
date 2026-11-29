@@ -14,7 +14,7 @@
  * enough; the consumer Flutter app will gate access via payment status.
  */
 import { randomUUID } from 'node:crypto';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import {
   memberships,
@@ -35,6 +35,7 @@ import { cancelPaidBooking } from './cancellation_service.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
 import { autoApproves, isSubmittable, latestRejection, type ListingRejection, submitForReview } from './listing_review.js';
 import { logger } from '../lib/logger.js';
+import { purchaseProblem, type PurchaseLine } from '../lib/membership_purchase.js';
 import { awaitingStart, memberTerms, type MemberPassRules, type PassRules } from '../lib/pass_rules.js';
 import { getStorage } from '../lib/storage.js';
 import { publicKeyIdFor, type PaymentProviderId } from '../lib/gateway.js';
@@ -145,6 +146,10 @@ export interface MembershipPurchaseRow {
   visitsTotal: number | null;
   /** The visits it allows in a week (null = no weekly limit). */
   visitsPerWeek: number | null;
+  /** Passes still standing that were bought in the same purchase as this
+   *  one, itself included. A refund returns the whole payment and ends them
+   *  all. 1 for a pass bought on its own, or with no payment behind it. */
+  purchasePasses: number;
   createdAt: string;
 }
 
@@ -180,7 +185,11 @@ export async function listMembershipPurchases(
            u.display_name, u.phone_e164, u.email, mt.name as tier_name,
            um.external_name, um.external_contact, um.user_id, um.payment_id,
            um.desk_paid_paise, um.desk_payment_method, um.note,
-           um.pass_rules, um.activated_at, um.visits_used
+           um.pass_rules, um.activated_at, um.visits_used,
+           (select count(*)::int from user_memberships x
+             where um.payment_id is not null
+               and x.payment_id = um.payment_id
+               and x.status <> 'cancelled') as purchase_passes
     from user_memberships um
     join memberships m on m.id = um.membership_id
     left join users u on u.id = um.user_id
@@ -214,6 +223,7 @@ export async function listMembershipPurchases(
     visitsUsed: Number(r['visits_used'] ?? 0),
     visitsTotal: (r['pass_rules'] as PassRules | null)?.visits ?? null,
     visitsPerWeek: (r['pass_rules'] as PassRules | null)?.visitsPerWeek ?? null,
+    purchasePasses: Math.max(1, Number(r['purchase_passes'] ?? 1)),
     createdAt: new Date(r['created_at'] as string).toISOString(),
   }));
 }
@@ -584,10 +594,19 @@ export interface PurchaseMembershipInput {
    * from the resolved tier.
    */
   membershipTierId?: string | undefined;
+  /**
+   * Several passes in one purchase: the tiers wanted and how many of each.
+   * When given it replaces `membershipTierId`. One payment covers them all,
+   * and each pass is its own membership with its own QR.
+   */
+  lines?: PurchaseLine[] | undefined;
 }
 
 export interface PurchaseMembershipResult {
+  /** The first pass of the purchase (the only one, for a single-pass purchase). */
   userMembershipId: string;
+  /** Every pass of the purchase, in the order bought. */
+  userMembershipIds: string[];
   paymentId?: string;
   orderId?: string;
   /** Which gateway the order was minted on (paid only). */
@@ -764,7 +783,7 @@ export async function refundMember(
   userMembershipId: string,
   membershipId: string,
   reason: string,
-): Promise<{ refundPaise: number; refundId?: string }> {
+): Promise<{ refundPaise: number; refundId?: string; passesEnded: number }> {
   const [existing] = await db
     .select({ um: userMemberships, tenantId: memberships.tenantId })
     .from(userMemberships)
@@ -811,24 +830,50 @@ export async function refundMember(
     bySelf: false,
   });
 
-  await db.transaction(async (tx) => {
-    await tx
-      .update(userMemberships)
-      .set({ status: 'cancelled' })
-      .where(eq(userMemberships.id, userMembershipId));
-    await writeAudit(
-      tx,
-      ctx,
-      'membership.member_refunded',
-      'user_membership',
-      userMembershipId,
-      { status: existing.um.status },
-      { status: 'cancelled', refundPaise: result.refundPaise, policy: result.policy },
-    );
+  // The refund hands back the whole payment, so every pass bought with it
+  // ends — not only the one the partner clicked. (Their QR passes were
+  // revoked with the booking.)
+  const passesEnded = await db.transaction(async (tx) => {
+    const bought = await tx
+      .select({ id: userMemberships.id, status: userMemberships.status })
+      .from(userMemberships)
+      .where(
+        and(
+          eq(userMemberships.paymentId, existing.um.paymentId!),
+          sql`${userMemberships.status} <> 'cancelled'`,
+        ),
+      )
+      .for('update');
+    if (bought.length > 0) {
+      await tx
+        .update(userMemberships)
+        .set({ status: 'cancelled' })
+        .where(inArray(userMemberships.id, bought.map((b) => b.id)));
+    }
+    for (const pass of bought) {
+      await writeAudit(
+        tx,
+        ctx,
+        'membership.member_refunded',
+        'user_membership',
+        pass.id,
+        { status: pass.status },
+        {
+          status: 'cancelled',
+          refundPaise: result.refundPaise,
+          policy: result.policy,
+          passes: bought.length,
+          // Which pass the partner refunded; the others ended with it.
+          refundedFrom: userMembershipId,
+        },
+      );
+    }
+    return bought.length;
   });
 
   return {
     refundPaise: result.refundPaise,
+    passesEnded,
     ...(result.refundId ? { refundId: result.refundId } : {}),
   };
 }
@@ -1001,42 +1046,78 @@ export async function purchaseMembership(
       .limit(1);
     if (!m) throw new NotFound('Membership not found', 'membership_not_found');
 
-    // Resolve the tier being bought: the requested one, else the cheapest live
-    // tier. Price/duration/capacity all come from this tier.
     const liveTiers = await tx
       .select()
       .from(membershipTiers)
       .where(and(eq(membershipTiers.membershipId, m.id), isNull(membershipTiers.deletedAt)))
       .orderBy(membershipTiers.pricePaise);
-    const tier = input.membershipTierId
-      ? liveTiers.find((t) => t.id === input.membershipTierId)
-      : liveTiers[0];
-    if (input.membershipTierId && !tier) {
-      throw new NotFound('Membership tier not found', 'membership_tier_not_found');
-    }
+
+    // What is being bought: explicit lines (several tiers, a quantity of each)
+    // or, the older single-pass shape, one tier — the requested one, else the
+    // cheapest. Price, duration, rules and capacity all come from each tier.
+    const wanted: { membershipTierId?: string | undefined; quantity: number }[] =
+      input.lines && input.lines.length > 0
+        ? input.lines
+        : [{ membershipTierId: input.membershipTierId, quantity: 1 }];
+    const lines = wanted.map((w) => {
+      const tier = w.membershipTierId
+        ? liveTiers.find((t) => t.id === w.membershipTierId)
+        : liveTiers[0];
+      if (w.membershipTierId && !tier) {
+        throw new NotFound('Membership tier not found', 'membership_tier_not_found');
+      }
+      return { tier: tier ?? null, quantity: w.quantity };
+    });
 
     // Capacity is per-tier (null = unlimited). Count non-cancelled holders of
-    // this tier inside the tx so concurrent buys can't oversell (best-effort).
-    if (tier && tier.capacity != null) {
-      const [{ sold } = { sold: 0 }] = await tx
-        .select({ sold: sql<number>`count(*)::int` })
-        .from(userMemberships)
-        .where(
-          and(
-            eq(userMemberships.membershipTierId, tier.id),
-            sql`${userMemberships.status} <> 'cancelled'`,
-          ),
-        );
-      if (sold >= tier.capacity) {
-        throw new Conflict('This tier is sold out', 'membership_tier_sold_out');
-      }
+    // each capped tier inside the tx so concurrent buys can't oversell
+    // (best-effort); the whole quantity must fit.
+    const cappedIds = lines.flatMap((l) => (l.tier && l.tier.capacity != null ? [l.tier.id] : []));
+    const soldRows =
+      cappedIds.length > 0
+        ? await tx
+            .select({ tierId: userMemberships.membershipTierId, sold: sql<number>`count(*)::int` })
+            .from(userMemberships)
+            .where(
+              and(
+                inArray(userMemberships.membershipTierId, cappedIds),
+                sql`${userMemberships.status} <> 'cancelled'`,
+              ),
+            )
+            .groupBy(userMemberships.membershipTierId)
+        : [];
+    const soldBy = new Map(soldRows.map((r) => [r.tierId, Number(r.sold)]));
+    const problem = purchaseProblem(
+      lines.map((l) => ({
+        tierId: l.tier?.id ?? null,
+        name: l.tier?.name ?? m.name,
+        quantity: l.quantity,
+        capacity: l.tier?.capacity ?? null,
+        sold: l.tier ? (soldBy.get(l.tier.id) ?? 0) : 0,
+        minQuantity: l.tier?.minQuantity ?? null,
+      })),
+    );
+    if (problem) {
+      throw problem.status === 400
+        ? new BadRequest(problem.message, problem.code, problem.details)
+        : new Conflict(problem.message, problem.code, problem.details);
     }
 
-    // Fall back to the membership's legacy fields only when it has no tiers.
-    const tierId = tier?.id ?? null;
+    // One pass per unit bought, each on its own tier's terms. A plan with no
+    // tiers falls back to the membership's legacy fields.
     const now = new Date();
-    const terms = memberTerms(tier ?? m, now);
-    const endsAt = terms.endsAt;
+    const passes = lines.flatMap((l) =>
+      Array.from({ length: l.quantity }, () => ({
+        tierId: l.tier?.id ?? null,
+        unitPricePaise: l.tier?.pricePaise ?? m.pricePaise,
+        terms: memberTerms(l.tier ?? m, now),
+      })),
+    );
+    const lineData = lines.map((l) => ({
+      tierId: l.tier?.id ?? null,
+      quantity: l.quantity,
+      unitPricePaise: l.tier?.pricePaise ?? m.pricePaise,
+    }));
 
     // Gateway + currency follow the membership's venue country when venue-
     // scoped, else the owning tenant's country.
@@ -1046,10 +1127,11 @@ export async function purchaseMembership(
     );
 
     // Money model: discount + consumer commission + gross-up, shaped by the
-    // tenant's billing knobs (memberships have no per-listing overrides). A
-    // 100%/over-base coupon makes a paid membership free; isFree derives from
-    // the grossed-up total, not the base.
-    const basePaise = tier?.pricePaise ?? m.pricePaise;
+    // tenant's billing knobs (memberships have no per-listing overrides). The
+    // base is the whole purchase — every pass at its tier's price — and a
+    // coupon applies to that total. A 100%/over-base coupon makes a paid
+    // purchase free; isFree derives from the grossed-up total, not the base.
+    const basePaise = passes.reduce((n, p) => n + p.unitPricePaise, 0);
     const billingCfg = await resolveBillingConfig({ tenantId: m.tenantId }, tx);
     const breakdown = computeCheckout(
       basePaise,
@@ -1068,42 +1150,57 @@ export async function purchaseMembership(
       pricing && pricing.funder === 'platform' ? basePaise : breakdown.discountedBasePaise;
     const chargeSnapshots = computeChargeSnapshots(preFeeSettleBase, breakdown, billingCfg);
 
+    /** The passes of this purchase, in the order bought; `bookingId` ties them to it. */
+    const insertPasses = async (bookingId: string | null) => {
+      const rows = await tx
+        .insert(userMemberships)
+        .values(
+          passes.map((p) => ({
+            userId: input.userId,
+            membershipId: m.id,
+            membershipTierId: p.tierId,
+            paymentId: null, // patched in Phase 2 once createPaymentOrder returns
+            bookingId,
+            startsAt: now,
+            endsAt: p.terms.endsAt,
+            passRules: p.terms.passRules,
+            status: 'active' as const,
+          })),
+        )
+        .returning();
+      if (rows.length !== passes.length) throw new Error('user_membership insert returned too few rows');
+      return rows;
+    };
+
     // A coupon redemption must reference a bookings row (FK NOT NULL). The
     // original free path skipped the synthetic booking; we still skip it when
     // free AND no coupon, but mint one when a coupon makes the purchase free so
     // the redemption has something to anchor on.
     if (isFree && !pricing) {
-      const [um] = await tx
-        .insert(userMemberships)
-        .values({
-          userId: input.userId,
-          membershipId: m.id,
-          membershipTierId: tierId,
-          paymentId: null,
-          startsAt: now,
-          endsAt,
-          passRules: terms.passRules,
-          status: 'active',
-        })
-        .returning();
-      if (!um) throw new Error('user_membership insert returned no row');
-
-      await writeAudit(
-        tx,
-        { tenantId: m.tenantId, actorUserId: input.userId },
-        'membership.purchased',
-        'user_membership',
-        um.id,
-        null,
-        { membershipId: m.id, membershipTierId: tierId, pricePaise: 0, free: true },
-      );
-
-      return { kind: 'free' as const, userMembershipId: um.id };
+      const ums = await insertPasses(null);
+      for (const um of ums) {
+        await writeAudit(
+          tx,
+          { tenantId: m.tenantId, actorUserId: input.userId },
+          'membership.purchased',
+          'user_membership',
+          um.id,
+          null,
+          {
+            membershipId: m.id,
+            membershipTierId: um.membershipTierId,
+            pricePaise: 0,
+            free: true,
+            passes: ums.length,
+          },
+        );
+      }
+      return { kind: 'free' as const, userMembershipIds: ums.map((u) => u.id) };
     }
 
     // Circls is the merchant, no per-tenant KYC / Linked Account.
     // Synthetic bookings row anchors the payment (payments.booking_id NOT NULL)
-    // and any coupon redemption.
+    // and any coupon redemption. One booking, however many passes.
     const [b] = await tx
       .insert(bookings)
       .values({
@@ -1125,26 +1222,23 @@ export async function purchaseMembership(
       .returning();
     if (!b) throw new Error('booking insert returned no row');
 
-    const [um] = await tx
-      .insert(userMemberships)
-      .values({
-        userId: input.userId,
-        membershipId: m.id,
-        membershipTierId: tierId,
-        paymentId: null, // patched in Phase 2 once createPaymentOrder returns
-        startsAt: now,
-        endsAt,
-        passRules: terms.passRules,
-        status: 'active',
-      })
-      .returning();
-    if (!um) throw new Error('user_membership insert returned no row');
+    const ums = await insertPasses(b.id);
+    const ids = ums.map((u) => u.id);
 
-    // Stamp the user_membership onto the booking so booking-keyed consumers
-    // (QR issuance, reads) can resolve the purchase without a payment join.
+    // Stamp the passes onto the booking too. `userMembershipId` (the first
+    // pass) is what older readers and apps look for; `userMembershipIds` and
+    // `lines` say the whole of it. Each pass also points back through
+    // `user_memberships.booking_id`, which is what queries should join on.
     await tx
       .update(bookings)
-      .set({ itemData: { membershipId: m.id, userMembershipId: um.id } })
+      .set({
+        itemData: {
+          membershipId: m.id,
+          userMembershipId: ids[0],
+          userMembershipIds: ids,
+          lines: lineData,
+        },
+      })
       .where(eq(bookings.id, b.id));
 
     if (pricing) {
@@ -1159,27 +1253,37 @@ export async function purchaseMembership(
       });
     }
 
-    await writeAudit(
-      tx,
-      { tenantId: m.tenantId, actorUserId: input.userId },
-      'membership.purchased',
-      'user_membership',
-      um.id,
-      null,
-      { membershipId: m.id, membershipTierId: tierId, pricePaise: basePaise, totalPaise: breakdown.totalPaise, free: isFree, bookingId: b.id },
-    );
+    for (const [i, um] of ums.entries()) {
+      await writeAudit(
+        tx,
+        { tenantId: m.tenantId, actorUserId: input.userId },
+        'membership.purchased',
+        'user_membership',
+        um.id,
+        null,
+        {
+          membershipId: m.id,
+          membershipTierId: um.membershipTierId,
+          pricePaise: passes[i]?.unitPricePaise ?? 0,
+          totalPaise: breakdown.totalPaise,
+          free: isFree,
+          bookingId: b.id,
+          passes: ums.length,
+        },
+      );
+    }
 
-    // A coupon-driven free membership finishes here — no Razorpay order. Carry
+    // A coupon-driven free purchase finishes here — no gateway order. Carry
     // the booking id out so the caller can send the confirmation (there's no
     // payment webhook to do it).
     if (isFree) {
-      return { kind: 'free' as const, userMembershipId: um.id, bookingId: b.id };
+      return { kind: 'free' as const, userMembershipIds: ids, bookingId: b.id };
     }
 
     return {
       kind: 'paid' as const,
       bookingId: b.id,
-      userMembershipId: um.id,
+      userMembershipIds: ids,
       tenantId: m.tenantId,
       totalPaise: breakdown.totalPaise,
       snapshots: {
@@ -1195,26 +1299,27 @@ export async function purchaseMembership(
 
   if (reserved.kind === 'free') {
     // Free purchases confirm inline (no capture webhook), so mint the QR
-    // ticket here — keyed on the user_membership because the plain free path
+    // tickets here — keyed on each user_membership because the plain free path
     // has no bookings row. Idempotent, so the booking-keyed hook below (which
     // also issues) can't double-mint on the coupon-made-free path. Best-effort:
     // the purchase is already committed, so a QR hiccup must not fail it.
-    try {
-      await issueQrTicketsForUserMembership(reserved.userMembershipId, {
-        bookingId: 'bookingId' in reserved ? (reserved.bookingId ?? null) : null,
-      });
-    } catch (err) {
-      logger.warn(
-        { err, userMembershipId: reserved.userMembershipId },
-        'membership_qr_issue_failed',
-      );
+    const freeBookingId = 'bookingId' in reserved ? (reserved.bookingId ?? null) : null;
+    for (const userMembershipId of reserved.userMembershipIds) {
+      try {
+        await issueQrTicketsForUserMembership(userMembershipId, { bookingId: freeBookingId });
+      } catch (err) {
+        logger.warn({ err, userMembershipId }, 'membership_qr_issue_failed');
+      }
     }
     // Only the coupon-made-free path mints a booking row; the plain free path
     // has nothing for the booking-keyed notification helpers to anchor on.
-    if ('bookingId' in reserved && reserved.bookingId) {
-      await onBookingConfirmed(reserved.bookingId);
+    if (freeBookingId) {
+      await onBookingConfirmed(freeBookingId);
     }
-    return { userMembershipId: reserved.userMembershipId };
+    return {
+      userMembershipId: reserved.userMembershipIds[0]!,
+      userMembershipIds: reserved.userMembershipIds,
+    };
   }
 
   // Phase 2 — paid: createPaymentOrder runs OUTSIDE the booking tx so the FK to
@@ -1249,16 +1354,17 @@ export async function purchaseMembership(
     throw err;
   }
 
-  // Stitch the payment id onto the user_membership now that it exists.
+  // Stitch the payment id onto every pass of the purchase now that it exists.
   if (paymentId) {
     await db
       .update(userMemberships)
       .set({ paymentId })
-      .where(eq(userMemberships.id, reserved.userMembershipId));
+      .where(inArray(userMemberships.id, reserved.userMembershipIds));
   }
 
   return {
-    userMembershipId: reserved.userMembershipId,
+    userMembershipId: reserved.userMembershipIds[0]!,
+    userMembershipIds: reserved.userMembershipIds,
     paymentId,
     orderId,
     gateway,

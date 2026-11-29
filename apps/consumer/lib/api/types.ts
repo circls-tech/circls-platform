@@ -255,6 +255,8 @@ export interface PublicMembershipTier {
   durationHours?: number | null;
   /** Access rules the venue checks at the door; null/absent = none. */
   passRules?: PassRules | null;
+  /** The fewest that may be bought in one purchase (a group pass); null/absent = one. */
+  minQuantity?: number | null;
   benefits: MembershipBenefits;
   capacity: number | null;
   remaining: number | null;
@@ -374,6 +376,8 @@ export interface PurchaseMembershipInput {
   membershipId: string;
   /** The tier to buy; omit for a single-tier plan (server picks the cheapest). */
   membershipTierId?: string;
+  /** Several passes in one purchase: the tiers and how many of each. Replaces membershipTierId. */
+  lines?: { membershipTierId: string; quantity: number }[];
   couponCode?: string;
 }
 
@@ -503,6 +507,8 @@ export interface MyBookingDetail {
     name: string;
     durationDays: number;
     durationHours?: number | null;
+    /** How many passes this purchase bought; each has its own QR ticket. */
+    passes?: number;
     description: string | null;
     /** ISO-8601; when the membership runs out. Null until it exists. */
     endsAt: string | null;

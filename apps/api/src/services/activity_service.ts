@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { purchaseTiersSql } from './membership_passes_sql.js';
 import { db } from '../db/client.js';
 
 /**
@@ -128,7 +129,7 @@ export async function listActivity(
           when 'event'      then e.name
           when 'membership' then m.name
         end                                                      as item_name,
-        mt.name                                                  as tier_name,
+        ${purchaseTiersSql(sql`b.id`, sql`mt.name`)}             as tier_name,
         case b.item_type::text
           when 'event'      then e.starts_at
           when 'membership' then um.starts_at
@@ -193,7 +194,7 @@ export async function listActivity(
           select 1 from bookings b2
           where b2.tenant_id = ${tenantId}
             and b2.item_type = 'membership'
-            and b2.item_data->>'userMembershipId' = um.id::text
+            and (b2.item_data->>'userMembershipId' = um.id::text or b2.id = um.booking_id)
         )
     )
     select * from (

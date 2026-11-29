@@ -300,7 +300,7 @@ export function useBookEvent() {
 export function usePurchaseMembership() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ membershipId, membershipTierId, couponCode }: PurchaseMembershipInput) =>
+    mutationFn: ({ membershipId, membershipTierId, lines, couponCode }: PurchaseMembershipInput) =>
       apiFetch<MembershipPurchaseResult>(
         `/v1/consumer/memberships/${membershipId}/purchase`,
         {
@@ -308,6 +308,7 @@ export function usePurchaseMembership() {
           headers: CHECKOUT_GATEWAYS_HEADER,
           body: JSON.stringify({
             ...(membershipTierId ? { membershipTierId } : {}),
+            ...(lines && lines.length > 0 ? { lines } : {}),
             ...(couponCode ? { couponCode } : {}),
           }),
         },

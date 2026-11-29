@@ -15,6 +15,20 @@ import { useMembership, usePublicOrg } from '@/lib/api/consumer';
 import { usePublicCoupons } from '@/lib/api/checkout';
 import { useAuth } from '@/lib/firebase/auth_context';
 import { currencyForCountry, formatPaise, passRulesLines, planLength } from '@/lib/format';
+import {
+  type Cart,
+  canAdd,
+  cartFromLines,
+  cartLines,
+  cartPayload,
+  cartTitle,
+  cartTotals,
+  maxFor,
+  minFor,
+  reconcileCart,
+  stepTier,
+  toggleTier,
+} from '@/lib/membership_cart';
 import { membershipScope } from '@/lib/trust';
 import { useCheckoutModal, useResumeCheckout } from '@/lib/checkout/CheckoutProvider';
 import { inviteForMembership } from '@/lib/booking_invite';
@@ -99,6 +113,21 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
   const selectedTier: PublicMembershipTier | undefined = tiers.find(
     (t) => t.id === selectedTierId,
   );
+  // The order: one or several tiers, a quantity of each, paid for together.
+  // `selectedTier` above is only the tier last tapped, whose benefits show.
+  const [cart, setCart] = useState<Cart>({});
+  const lines = cartLines(cart, tiers);
+  const totals = cartTotals(lines);
+  // When the plan reloads — after a purchase, or because stock moved — the
+  // order follows it: what is no longer sold goes, what no longer fits is trimmed.
+  useEffect(() => {
+    setCart((c) => reconcileCart(c, m?.tiers ?? []));
+  }, [m]);
+  /** Bought: the order is done, so the next tap starts a new one. */
+  function clearOrder() {
+    setCart({});
+    setSelectedTierId(null);
+  }
 
   // Tiers in partner-named groups show as tabs; `?tab=<group key>` links to one.
   const searchParams = useSearchParams();
@@ -131,23 +160,38 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
   // Sign-in interrupted a purchase on this page — reopen it, and reselect the
   // tier they had chosen so the page matches the modal.
   useResumeCheckout((item, prefill) => {
-    if (item.kind === 'membership' && item.membershipTierId) {
-      setSelectedTierId(item.membershipTierId);
-      const tab = tabs.find((t) => t.tiers.some((x) => x.id === item.membershipTierId));
-      if (tab) setTabKey(tab.key);
+    if (item.kind === 'membership') {
+      const resumed: Cart = item.lines?.length
+        ? cartFromLines(item.lines)
+        : item.membershipTierId
+          ? { [item.membershipTierId]: 1 }
+          : {};
+      const firstId = Object.keys(resumed)[0];
+      if (firstId) {
+        setCart(resumed);
+        setSelectedTierId(firstId);
+        const tab = tabs.find((t) => t.tiers.some((x) => x.id === firstId));
+        if (tab) setTabKey(tab.key);
+      }
     }
-    openCheckout(item, prefill);
+    openCheckout(item, prefill, { onSuccess: clearOrder });
   });
 
   function renderTier(t: PublicMembershipTier) {
-    const selected = selectedTier?.id === t.id;
+    const inOrder = cart[t.id] ?? 0;
+    const selected = inOrder > 0;
     const soldOut = t.remaining === 0;
+    // Not sold out, but its minimum no longer fits: too few left, or the order is full.
+    const noRoom = !selected && !soldOut && !canAdd(t, cart);
     return (
       <button
         key={t.id}
         type="button"
-        onClick={() => setSelectedTierId((prev) => (prev === t.id ? null : t.id))}
-        disabled={soldOut}
+        onClick={() => {
+          setCart((c) => toggleTier(c, t));
+          setSelectedTierId(selected ? null : t.id);
+        }}
+        disabled={soldOut || noRoom}
         aria-pressed={selected}
         className={[
           'flex w-full items-start justify-between gap-4 rounded-card border-[2px] bg-white px-4 py-3.5 text-left shadow-offset-sm transition-[transform,box-shadow,border-color] duration-150',
@@ -170,6 +214,9 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
           {t.passRules?.doorNote && (
             <p className="mt-0.5 text-xs text-ink-soft">At the door: {t.passRules.doorNote}</p>
           )}
+          {minFor(t) > 1 && (
+            <p className="mt-1 text-xs font-medium text-ink-soft">Sold {minFor(t)} or more at a time</p>
+          )}
         </div>
         <div className="shrink-0 text-right">
           <p className="font-display text-xl font-extrabold text-ink">{formatPaise(t.pricePaise, currency)}</p>
@@ -181,13 +228,16 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
               <p className="mt-1 text-xs text-ink-soft">{t.remaining} left</p>
             )
           )}
+          {selected && (
+            <p className="mt-1 text-xs font-semibold text-coral-deep">{inOrder} in your order</p>
+          )}
         </div>
       </button>
     );
   }
 
-  function buy(tier: PublicMembershipTier | undefined) {
-    if (!m || preview) return;
+  function buy() {
+    if (!m || preview || lines.length === 0) return;
     const prefill: { name?: string; contact?: string; couponCode?: string } = {};
     if (user?.displayName) prefill.name = user.displayName;
     if (user?.phoneNumber) prefill.contact = user.phoneNumber;
@@ -196,19 +246,23 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
       {
         kind: 'membership',
         membershipId: m.id,
-        title: tier ? `${m.name} — ${tier.name}` : m.name,
+        title: cartTitle(m.name, lines),
         currency,
-        ...(tier ? { membershipTierId: tier.id } : {}),
+        // One pass of one tier goes as it always has; anything more as lines.
+        ...(lines.length === 1 && totals.passes === 1
+          ? { membershipTierId: lines[0]!.tier.id }
+          : { lines: cartPayload(lines) }),
         invite: inviteForMembership(m),
       },
       prefill,
+      { onSuccess: clearOrder },
     );
   }
 
   return (
     <div className="min-h-screen">
       {preview ? <PreviewBanner noun="membership" /> : <Header />}
-      <main className={`mx-auto max-w-3xl px-4 pt-8${selectedTier ? ' pb-28' : ' pb-8'}`}>
+      <main className={`mx-auto max-w-3xl px-4 pt-8${lines.length > 1 ? ' pb-48' : lines.length === 1 ? ' pb-32' : ' pb-8'}`}>
         {!preview && <BackBar fallbackHref="/memberships" />}
         {scratch && scratchQ.status !== 'ready' ? (
           <ScratchStatusNote status={scratchQ.status} />
@@ -313,10 +367,10 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
                     tiers.map(renderTier)
                   )}
                   <p className="text-xs text-text-secondary">
-                    {selectedTier
-                      ? 'Review and confirm in the bar below.'
+                    {lines.length > 0
+                      ? 'Set how many of each in the bar below, then confirm.'
                       : multiTier
-                        ? 'Pick a tier to continue.'
+                        ? 'Pick one or more tiers to continue.'
                         : 'Tap the plan to continue.'}
                   </p>
                 </div>
@@ -375,26 +429,63 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
         )}
       </main>
 
-      {selectedTier && (
+      {lines.length > 0 && (
         <StickyActionBar
           maxWidthClass="max-w-3xl"
           summary={
-            <>
-              <span className="font-display font-extrabold text-ink">{selectedTier.name}</span>
-              <span className="text-text-secondary">
-                {' '}· {formatPaise(selectedTier.pricePaise, currency)} / {planLength(selectedTier)}
-              </span>
-            </>
+            // One row per tier in the order: how many, and what that comes to.
+            <div className="flex flex-col gap-1.5">
+              {lines.map(({ tier, quantity }) => (
+                <div key={tier.id} className="flex items-center gap-2">
+                  <span className="min-w-0 truncate font-display font-extrabold text-ink">{tier.name}</span>
+                  <button
+                    type="button"
+                    aria-label={
+                      quantity <= minFor(tier) ? `Remove ${tier.name}` : `One fewer ${tier.name}`
+                    }
+                    onClick={() => setCart((c) => stepTier(c, tier, -1))}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-[2px] border-ink bg-white font-bold leading-none text-ink"
+                  >
+                    −
+                  </button>
+                  <span className="w-5 shrink-0 text-center tabular-nums" aria-live="polite">
+                    {quantity}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`One more ${tier.name}`}
+                    disabled={quantity >= maxFor(tier, cart)}
+                    onClick={() => setCart((c) => stepTier(c, tier, 1))}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-[2px] border-ink bg-white font-bold leading-none text-ink disabled:opacity-40"
+                  >
+                    +
+                  </button>
+                  <span className="shrink-0 text-text-secondary">
+                    {formatPaise(tier.pricePaise * quantity, currency)}
+                  </span>
+                </div>
+              ))}
+              {lines.some(({ tier }) => minFor(tier) > 1) && (
+                <span className="text-xs text-text-secondary">
+                  {lines
+                    .filter(({ tier }) => minFor(tier) > 1)
+                    .map(({ tier }) => `${tier.name}: ${minFor(tier)} or more`)
+                    .join(' · ')}
+                </span>
+              )}
+            </div>
           }
           action={
             <Button
-              onClick={() => buy(selectedTier)}
+              onClick={buy}
               disabled={Boolean(preview)}
               title={preview ? 'Buying is turned off in preview' : undefined}
             >
-              {selectedTier.pricePaise === 0
-                ? 'Get membership'
-                : `Buy · ${formatPaise(selectedTier.pricePaise, currency)}`}
+              {totals.totalPaise === 0
+                ? totals.passes === 1
+                  ? 'Get membership'
+                  : `Get ${totals.passes} passes`
+                : `Buy · ${formatPaise(totals.totalPaise, currency)}`}
             </Button>
           }
         />

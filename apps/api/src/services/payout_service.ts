@@ -14,6 +14,7 @@
  *   executePayout()           → admin write (POST /v1/admin/payouts/:id/execute).
  */
 import { and, eq, gte, lt, sql } from 'drizzle-orm';
+import { purchaseTiersSql } from './membership_passes_sql.js';
 import { db } from '../db/client.js';
 import { payments, payoutItems, payouts, tenants } from '../db/schema/index.js';
 import { Conflict, NotFound } from '../lib/errors.js';
@@ -1100,14 +1101,16 @@ async function loadBookingDetails(
                  from event_booking_tickets t
                  join event_ticket_tiers tt on tt.id = t.tier_id
                 where t.booking_id = b.id)
-             when 'membership' then (
-               select mt.name
-                 from user_memberships um
-                 join membership_tiers mt on mt.id = um.membership_tier_id
-                where um.id = (b.item_data->>'userMembershipId')::uuid
-                   or um.payment_id in (select p.id from payments p
-                                         where p.booking_id = b.id and p.kind = 'charge')
-                limit 1)
+             when 'membership' then ${purchaseTiersSql(
+               sql`b.id`,
+               sql`(select mt.name
+                      from user_memberships um
+                      join membership_tiers mt on mt.id = um.membership_tier_id
+                     where um.id = (b.item_data->>'userMembershipId')::uuid
+                        or um.payment_id in (select p.id from payments p
+                                              where p.booking_id = b.id and p.kind = 'charge')
+                     limit 1)`,
+             )}
              when 'slot' then coalesce(
                (select string_agg(distinct a.name, ', ')
                   from slots s join arenas a on a.id = s.arena_id

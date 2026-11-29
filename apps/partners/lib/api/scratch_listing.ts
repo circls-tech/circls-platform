@@ -165,6 +165,7 @@ export interface ScratchMembershipTier {
   durationDays: number;
   durationHours: number | null;
   passRules: PassRules | null;
+  minQuantity: number | null;
   benefits: ScratchBenefits;
   capacity: number | null;
   remaining: number | null;
@@ -221,6 +222,7 @@ export function scratchMembership(input: {
       durationDays: t.durationHours ? daysForHours(t.durationHours) : (t.durationDays ?? 30),
       durationHours: t.durationHours ?? null,
       passRules: t.passRules ?? null,
+      minQuantity: t.minQuantity ?? null,
       benefits: t.benefits ?? { items: [] },
       capacity: t.capacity,
       remaining: t.capacity,

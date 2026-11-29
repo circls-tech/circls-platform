@@ -160,7 +160,9 @@ async function issueQrTicketsForBookingLocked(
     .select()
     .from(qrTickets)
     .where(and(eq(qrTickets.bookingId, bookingId), inArray(qrTickets.status, ['active', 'used'])));
-  if (existing.length > 0) return existing;
+  // A membership purchase can hold several passes, each issued (idempotently)
+  // on its own: a retry after a partial failure must go on to the rest.
+  if (existing.length > 0 && booking.itemType !== 'membership') return existing;
 
   switch (booking.itemType) {
     case 'slot':
@@ -168,12 +170,16 @@ async function issueQrTicketsForBookingLocked(
     case 'event':
       return issueForEventBooking(booking, dbx);
     case 'membership': {
-      const umId = await resolveUserMembershipId(booking, dbx);
-      if (!umId) {
+      const umIds = await resolveUserMembershipIds(booking, dbx);
+      if (umIds.length === 0) {
         logger.warn({ bookingId }, 'qr_ticket_membership_booking_without_user_membership');
         return [];
       }
-      return issueQrTicketsForUserMembership(umId, { bookingId }, dbx);
+      const issued: QrTicket[] = [];
+      for (const umId of umIds) {
+        issued.push(...(await issueQrTicketsForUserMembership(umId, { bookingId }, dbx)));
+      }
+      return issued;
     }
     default:
       return [];
@@ -267,6 +273,22 @@ async function issueForEventBooking(booking: Booking, dbx: Database): Promise<Qr
   }
   if (values.length === 0) return [];
   return dbx.insert(qrTickets).values(values).returning();
+}
+
+/**
+ * The passes a membership booking paid for, in the order bought. Each pass
+ * points at its booking; a booking from before that link is resolved the old
+ * way, to its one pass.
+ */
+async function resolveUserMembershipIds(booking: Booking, dbx: Database): Promise<string[]> {
+  const linked = await dbx
+    .select({ id: userMemberships.id })
+    .from(userMemberships)
+    .where(eq(userMemberships.bookingId, booking.id))
+    .orderBy(userMemberships.createdAt, userMemberships.id);
+  if (linked.length > 0) return linked.map((r) => r.id);
+  const one = await resolveUserMembershipId(booking, dbx);
+  return one ? [one] : [];
 }
 
 /**

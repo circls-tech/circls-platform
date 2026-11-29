@@ -64,6 +64,7 @@ import { listSlots, type SlotWithBounds } from './slot_service.js';
 import { imagesForVenues, type PublicImageRef } from './venue_image_service.js';
 import { previewAllows } from './listing_preview_service.js';
 import { coerceBenefits } from '../lib/membership_benefits.js';
+import type { PurchaseLine } from '../lib/membership_purchase.js';
 import { awaitingStart, passRulesSummary, type PassRules } from '../lib/pass_rules.js';
 import { customerTierGroups } from '../lib/membership_tier_groups.js';
 import { getStorage } from '../lib/storage.js';
@@ -936,6 +937,8 @@ export interface PublicMembershipTier {
   durationHours: number | null;
   /** Access rules checked at check-in (null = none). */
   passRules: PassRules | null;
+  /** The fewest that may be bought in one purchase (null = one). */
+  minQuantity: number | null;
   benefits: MembershipBenefits;
   capacity: number | null;
   remaining: number | null;
@@ -952,6 +955,7 @@ function toPublicMembershipTier(t: MembershipTierWithRemaining): PublicMembershi
     durationDays: t.durationDays,
     durationHours: t.durationHours,
     passRules: t.passRules,
+    minQuantity: t.minQuantity,
     benefits: coerceBenefits(t.benefits),
     capacity: t.capacity,
     remaining: t.remaining,
@@ -1356,16 +1360,22 @@ export async function consumerPurchaseMembership(
   couponCode?: string,
   membershipTierId?: string,
   checkoutGateways?: ReadonlySet<string>,
+  lines?: PurchaseLine[],
 ): Promise<PurchaseMembershipResult> {
   await assertMembershipPurchasable(membershipId);
   const pricing = couponCode
     ? await resolvePricing(
-        { itemType: 'membership', membershipId, ...(membershipTierId ? { membershipTierId } : {}) },
+        {
+          itemType: 'membership',
+          membershipId,
+          ...(membershipTierId ? { membershipTierId } : {}),
+          ...(lines ? { lines } : {}),
+        },
         userId,
         couponCode,
       )
     : null;
-  return purchaseMembership({ membershipId, userId, membershipTierId, checkoutGateways }, pricing);
+  return purchaseMembership({ membershipId, userId, membershipTierId, checkoutGateways, lines }, pricing);
 }
 
 // ── My bookings ──────────────────────────────────────────────────────────────
@@ -1494,6 +1504,8 @@ export interface MyBookingDetail {
     durationDays: number;
     /** Set for a pass sold by the hour; `durationDays` is then rounded up. */
     durationHours: number | null;
+    /** How many passes this purchase bought (each has its own QR ticket). */
+    passes: number;
     description: string | null;
     /** When the membership this purchase started runs out; null until it exists. */
     endsAt: string | null;
@@ -1597,6 +1609,7 @@ export async function getMyBookingDetail(
       mm.description             as membership_description,
       mm.duration_days           as membership_duration_days,
       mm.duration_hours          as membership_duration_hours,
+      (select count(*)::int from user_memberships xp where xp.booking_id = b.id) as membership_passes,
       um.ends_at                 as membership_ends_at,
       coalesce(v.tz_name, ev.tz_name, 'Asia/Kolkata') as tz_name,
       ${ownBookingCondition(userId)} as is_own,
@@ -1734,6 +1747,7 @@ export async function getMyBookingDetail(
           name: r['membership_name'] as string,
           durationDays: Number(r['membership_duration_days']),
           durationHours: r['membership_duration_hours'] == null ? null : Number(r['membership_duration_hours']),
+          passes: Math.max(1, Number(r['membership_passes'] ?? 1)),
           description: (r['membership_description'] as string | null) ?? null,
           endsAt: r['membership_ends_at'] ? new Date(r['membership_ends_at'] as string).toISOString() : null,
         }

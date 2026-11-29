@@ -161,6 +161,8 @@ export interface MembershipTierInput {
   durationHours?: number | null;
   /** Access rules checked at check-in; null = none. */
   passRules?: PassRules | null;
+  /** The fewest a customer can buy in one purchase; null = one. */
+  minQuantity?: number | null;
   benefits?: MembershipBenefits;
   capacity: number | null;
   /** Per-tier QR override: null = inherit the plan-level config;

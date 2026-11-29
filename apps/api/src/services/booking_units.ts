@@ -39,6 +39,11 @@ export function bookingUnitsSql(bookingId: SQL, itemType: SQL): SQL {
                    then coalesce((select sum(t.quantity)::int
                                     from event_booking_tickets t
                                    where t.booking_id = ${bookingId}), 1)
+                   -- A plan purchase is as many units as passes it bought.
+                   when ${itemType} = 'membership'
+                   then greatest(1, (select count(*)::int
+                                       from user_memberships um_units
+                                      where um_units.booking_id = ${bookingId}))
                    else 1
               end)`;
 }

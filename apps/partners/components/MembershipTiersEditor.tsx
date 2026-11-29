@@ -35,6 +35,8 @@ export interface MembershipTierDraft {
   durationUnit?: PlanLengthUnit;
   /** Access rules (missing on a draft saved before they existed = none). */
   rules?: PassRulesDraft;
+  /** The fewest a customer can buy at once (a group pass); blank = one. */
+  minQuantity?: string;
   capacity?: string; // blank = unlimited
   benefits: MembershipBenefitItem[];
   qrMode: TierQrMode;
@@ -52,11 +54,32 @@ export function emptyMembershipTier(): MembershipTierDraft {
     durationDays: '30',
     durationUnit: 'days',
     rules: emptyRulesDraft(),
+    minQuantity: '',
     capacity: '',
     benefits: [],
     qrMode: 'inherit',
     qrConfig: DEFAULT_QR_CONFIG,
   };
+}
+
+/** Most passes one purchase can hold, so the largest minimum a tier can ask for. */
+const MAX_PER_PURCHASE = 20;
+
+/**
+ * The form's "Min. per purchase" as the API takes it: a whole number from 2
+ * up, or null for "one at a time" (blank, 1, or anything that is not a
+ * number). Null is sent outright so clearing the box clears the minimum.
+ */
+export function minQuantityPayload(text: string | undefined): number | null {
+  const n = parseInt(text ?? '', 10);
+  return Number.isFinite(n) && n >= 2 ? Math.min(n, MAX_PER_PURCHASE) : null;
+}
+
+/** A minimum per purchase larger than the tier's capacity can never be met; the API refuses it. */
+export function minAboveCapacity(t: Pick<MembershipTierDraft, 'minQuantity' | 'capacity'>): boolean {
+  const min = minQuantityPayload(t.minQuantity);
+  const capacity = t.capacity?.trim() ? parseInt(t.capacity, 10) : null;
+  return min != null && capacity != null && Number.isFinite(capacity) && min > capacity;
 }
 
 /** Convert a draft's QR mode + rules to the API's tier `qrTicketConfig` field. */
@@ -81,6 +104,7 @@ export function membershipTiersToPayload(
     pricePaise: Math.round(parseFloat(t.priceRupees || '0') * 100),
     ...planLengthPayload(t.durationDays, t.durationUnit),
     passRules: rulesToPayload(t.rules),
+    minQuantity: minQuantityPayload(t.minQuantity),
     benefits: { items: cleanBenefits(t.benefits) },
     capacity: t.capacity?.trim() ? parseInt(t.capacity, 10) : null,
     qrTicketConfig: tierQrToPayload(t),
@@ -94,7 +118,7 @@ export function membershipTierDraftFromApi(
     MembershipTier,
     'name' | 'description' | 'pricePaise' | 'durationDays' | 'capacity' | 'benefits' | 'qrTicketConfig'
   > &
-    Partial<Pick<MembershipTier, 'groupKey' | 'durationHours' | 'passRules'>>,
+    Partial<Pick<MembershipTier, 'groupKey' | 'durationHours' | 'passRules' | 'minQuantity'>>,
 ): MembershipTierDraft {
   return {
     name: t.name,
@@ -103,6 +127,7 @@ export function membershipTierDraftFromApi(
     durationDays: String(t.durationHours ?? t.durationDays),
     durationUnit: t.durationHours ? 'hours' : 'days',
     rules: rulesDraftFromApi(t.passRules),
+    minQuantity: t.minQuantity != null ? String(t.minQuantity) : '',
     capacity: t.capacity == null ? '' : String(t.capacity),
     benefits: t.benefits?.items ?? [],
     qrMode: t.qrTicketConfig == null ? 'inherit' : t.qrTicketConfig.enabled ? 'custom' : 'off',
@@ -199,7 +224,26 @@ export function MembershipTiersEditor({
                 onChange={(e) => update(i, { capacity: e.target.value })}
               />
             </div>
-            <div className="sm:col-span-12">
+            <div className="sm:col-span-3">
+              <Input
+                label="Min. per purchase"
+                type="number"
+                min={2}
+                max={MAX_PER_PURCHASE}
+                inputMode="numeric"
+                placeholder="1"
+                title="The fewest a customer can buy at once, e.g. 5 for a group pass. Leave blank for one."
+                value={t.minQuantity ?? ''}
+                disabled={disabled}
+                onChange={(e) => update(i, { minQuantity: e.target.value })}
+              />
+              {minAboveCapacity(t) && (
+                <p role="alert" className="mt-1 text-xs text-red-600">
+                  More than the capacity: nobody could buy this tier.
+                </p>
+              )}
+            </div>
+            <div className="sm:col-span-9">
               <Input
                 label="Description"
                 placeholder="Optional"

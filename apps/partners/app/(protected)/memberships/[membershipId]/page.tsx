@@ -311,6 +311,9 @@ export default function MembershipDetailPage() {
                               {rulesSummary(t.passRules) && (
                                 <span className="text-slate-400"> · {rulesSummary(t.passRules)}</span>
                               )}
+                              {(t.minQuantity ?? 1) > 1 && (
+                                <span className="text-slate-400"> · {t.minQuantity}+ per purchase</span>
+                              )}
                               {t.capacity != null && (
                                 <span className="text-slate-400">
                                   {' '}

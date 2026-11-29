@@ -603,6 +603,13 @@
       "when": 1785786800000,
       "tag": "0087_membership_pass_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1785866800000,
+      "tag": "0088_membership_multi_pass_purchase",
+      "breakpoints": true
     }
   ]
 }

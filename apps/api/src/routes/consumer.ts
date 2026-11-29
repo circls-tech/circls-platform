@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { purchaseLinesSchema } from '../lib/membership_purchase.js';
 import { env } from '../config/env.js';
 import { BadRequest, NotFound, Unauthorized } from '../lib/errors.js';
 import { checkoutGatewaysOf } from '../lib/gateway.js';
@@ -355,6 +356,8 @@ export const consumerRoutes: FastifyPluginAsync = async (app) => {
   const purchaseMembershipBody = z.object({
     couponCode: z.string().min(1).max(64).optional(),
     membershipTierId: z.string().uuid().optional(),
+    // Several passes in one purchase; when sent it replaces membershipTierId.
+    lines: purchaseLinesSchema.optional(),
   });
   app.post('/v1/consumer/memberships/:membershipId/purchase', { preHandler: [requireAuth, perUserLimit], config: publicLimit }, async (req) => {
     const { membershipId } = req.params as { membershipId: string };
@@ -367,6 +370,7 @@ export const consumerRoutes: FastifyPluginAsync = async (app) => {
       parsed.data.couponCode,
       parsed.data.membershipTierId,
       checkoutGatewaysOf(req.headers),
+      parsed.data.lines,
     );
   });
 
