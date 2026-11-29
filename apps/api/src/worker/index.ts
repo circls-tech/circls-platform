@@ -14,6 +14,7 @@ import { sendAdminDailyDigest } from '../services/admin_digest_service.js';
 import { sendPayoutReminder } from '../services/payout_reminder_service.js';
 import { refreshGoogleCoords } from '../services/coords_refresh_service.js';
 import { purgeOldPhoneLoginCodes } from '../services/phone_login_service.js';
+import { notifyEndedMemberships } from '../services/membership_end_notice_service.js';
 
 /**
  * In-process pg-boss worker. One queue per scheduled job; each handler delegates
@@ -92,6 +93,17 @@ const JOBS: ScheduledJob[] = [
     run: async () => {
       const expired = await expireLapsedMemberships();
       if (expired > 0) logger.info({ expired }, 'membership_expiry_complete');
+    },
+  },
+  {
+    // Every minute, so a pass that ends is told about within a minute however
+    // short it was. Separate from the expiry sweep above, which only flips
+    // the status a day later and tells nobody.
+    queue: 'membership-end-notices',
+    cron: '*/1 * * * *',
+    run: async () => {
+      const ended = await notifyEndedMemberships();
+      if (ended > 0) logger.info({ ended }, 'membership_end_notices_complete');
     },
   },
   {

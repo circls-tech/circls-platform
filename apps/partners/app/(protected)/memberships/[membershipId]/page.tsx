@@ -22,6 +22,8 @@ import { ListingPreviewModal } from '@/components/ListingPreviewModal';
 import { RejectionNotice } from '@/components/RejectionNotice';
 import { RegroupPanel } from '@/components/MembershipTierGroups';
 import { tiersByGroup } from '@/lib/tier_groups';
+import { planLengthShort } from '@/lib/plan_length';
+import { rulesSummary } from '@/lib/pass_rules';
 import {
   MembershipPlanFields,
   planDraftFrom,
@@ -305,7 +307,10 @@ export default function MembershipDetailPage() {
                               ) : (
                                 fmtPrice(t.pricePaise, currency)
                               )}{' '}
-                              · {t.durationDays}d
+                              · {planLengthShort(t)}
+                              {rulesSummary(t.passRules) && (
+                                <span className="text-slate-400"> · {rulesSummary(t.passRules)}</span>
+                              )}
                               {t.capacity != null && (
                                 <span className="text-slate-400">
                                   {' '}
@@ -377,7 +382,7 @@ export default function MembershipDetailPage() {
           <RegroupPanel
             tenantId={tenantId}
             membership={membership}
-            describeTier={(t) => `${fmtPrice(t.pricePaise, currency)} · ${t.durationDays}d`}
+            describeTier={(t) => `${fmtPrice(t.pricePaise, currency)} · ${planLengthShort(t)}`}
           />
         </Card>
       )}

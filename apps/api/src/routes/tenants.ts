@@ -102,12 +102,17 @@ const updateTenantProfileSchema = z.object({
   country: nullableTrimmed(120),
   // Settings → Notifications: switch a kind of org email on or off.
   emailPrefs: z
-    .object({ booking: z.boolean().optional(), listing: z.boolean().optional() })
+    .object({
+      booking: z.boolean().optional(),
+      listing: z.boolean().optional(),
+      membership: z.boolean().optional(),
+    })
     .strict()
     .transform((v) => {
-      const out: { booking?: boolean; listing?: boolean } = {};
+      const out: { booking?: boolean; listing?: boolean; membership?: boolean } = {};
       if (v.booking !== undefined) out.booking = v.booking;
       if (v.listing !== undefined) out.listing = v.listing;
+      if (v.membership !== undefined) out.membership = v.membership;
       return out;
     })
     .optional(),

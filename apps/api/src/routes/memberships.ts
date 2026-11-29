@@ -6,6 +6,8 @@ import { currentUser } from '../middleware/current_user.js';
 import { requireAuth } from '../middleware/require_auth.js';
 import { assertTermsAccepted } from '../middleware/require_terms.js';
 import { perIdentityRateLimit } from '../lib/rate_limit.js';
+import { MAX_DURATION_HOURS, tierLength } from '../lib/plan_length.js';
+import { passRulesSchema } from '../lib/pass_rules.js';
 import { requireTenantMembership } from '../middleware/tenant_context.js';
 import { benefitsSchema, coerceBenefits } from '../lib/membership_benefits.js';
 import { tierGroupKeySchema, tierGroupsField } from '../lib/membership_tier_groups.js';
@@ -54,7 +56,8 @@ const termsField = z
   .nullable()
   .optional();
 
-const tierSchema = z.object({
+const tierSchema = z
+  .object({
   name: z.string().min(1).max(200),
   description: z
     .string()
@@ -62,7 +65,13 @@ const tierSchema = z.object({
     .optional()
     .transform((v) => v ?? null),
   pricePaise: z.number().int().min(0),
-  durationDays: z.number().int().min(1).max(3650),
+  // A tier runs for whole days, or (a pass sold by the hour) for whole
+  // hours: send `durationHours` and `durationDays` is worked out from it.
+  durationDays: z.number().int().min(1).max(3650).optional(),
+  durationHours: z.number().int().min(1).max(MAX_DURATION_HOURS).nullable().optional(),
+  // Access rules checked at check-in. null = none; omitted (an app that
+  // predates them) keeps the rules of the live tier with this name.
+  passRules: passRulesSchema.nullable().optional(),
   benefits: benefitsSchema.optional(),
   capacity: z
     .number()
@@ -77,7 +86,11 @@ const tierSchema = z.object({
   // The plan group this tier shows under; null = ungrouped. Omitted (an app
   // that predates groups) keeps the group of the live tier with this name.
   groupKey: tierGroupKeySchema.nullable().optional(),
-});
+  })
+  .refine((t) => t.durationDays !== undefined || t.durationHours != null, {
+    message: 'Give the tier a length: durationDays, or durationHours',
+    path: ['durationDays'],
+  });
 const tiersField = z.array(tierSchema).min(1).max(20);
 /** On create a draft may have no tiers yet; submission for review asks for one. */
 const createTiersField = z.array(tierSchema).max(20);
@@ -88,7 +101,8 @@ function tierToInput(t: z.infer<typeof tierSchema>) {
     name: t.name,
     description: t.description,
     pricePaise: t.pricePaise,
-    durationDays: t.durationDays,
+    ...tierLength(t),
+    passRules: t.passRules,
     benefits: t.benefits !== undefined ? coerceBenefits(t.benefits) : { items: [] },
     capacity: t.capacity,
     qrTicketConfig: t.qrTicketConfig !== undefined ? toTierQrTicketConfig(t.qrTicketConfig) : null,

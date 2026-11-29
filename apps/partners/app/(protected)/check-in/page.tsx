@@ -16,6 +16,7 @@ import {
   searchCandidates,
 } from '@/lib/checkin/candidates';
 import { useTimezone } from '@/lib/timezone_context';
+import { visitsLabel } from '@/lib/pass_rules';
 import { BookingPassPicker } from '@/components/BookingPassPicker';
 import { Button, Card, Input } from '@/lib/ui';
 
@@ -372,7 +373,34 @@ function CheckInInner() {
                     {ticket.validUntil ? fmt(ticket.validUntil, tz) : 'no expiry'}
                   </dd>
                 </div>
+                {ticket.pass && (visitsLabel(ticket.pass) || ticket.pass.awaitingStart || ticket.pass.startedNow) && (
+                  <div>
+                    <dt className="text-xs font-medium uppercase tracking-wide text-[#475569]">
+                      Pass
+                    </dt>
+                    <dd className="mt-1 text-sm text-slate-700">
+                      {[
+                        visitsLabel(ticket.pass),
+                        ticket.pass.startedNow
+                          ? `Started now · runs until ${fmt(ticket.pass.endsAt, tz)}`
+                          : ticket.pass.awaitingStart
+                            ? 'Not started yet — its time begins when you check them in'
+                            : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </dd>
+                  </div>
+                )}
               </dl>
+            )}
+
+            {/* The tier's own instruction to the door: an ID to look at, an
+                age range. Shown on every scan of that pass, admitted or not. */}
+            {ticket?.pass?.doorNote && (
+              <p className="rounded-[var(--radius)] border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <span className="font-semibold">Check at the door:</span> {ticket.pass.doorNote}
+              </p>
             )}
 
             {!ticket && byName && pickedName && (

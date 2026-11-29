@@ -468,6 +468,12 @@ export interface AdminListingTier {
   /** Null means uncapped, not zero. */
   capacity: number | null;
   durationDays?: number | null;
+  /** Set for a pass sold by the hour. */
+  durationHours?: number | null;
+  /** The tier's access rules in a line, e.g. "Mon–Fri · 11:00–16:00". */
+  rulesSummary?: string | null;
+  /** The note door staff are shown at check-in. */
+  doorNote?: string | null;
 }
 
 export interface AdminListingDetail {
@@ -517,6 +523,7 @@ export interface AdminListingDetail {
   lastRejection?: { reason: string | null; rejectedAt: string };
   // Membership
   durationDays?: number | null;
+  durationHours?: number | null;
   benefits?: Record<string, unknown>;
   // Venue link (arena / membership / venue-scoped event)
   venueId?: string | null;

@@ -14,7 +14,7 @@ import { OffersStrip } from '@/components/OffersStrip';
 import { useMembership, usePublicOrg } from '@/lib/api/consumer';
 import { usePublicCoupons } from '@/lib/api/checkout';
 import { useAuth } from '@/lib/firebase/auth_context';
-import { currencyForCountry, formatPaise } from '@/lib/format';
+import { currencyForCountry, formatPaise, passRulesLines, planLength } from '@/lib/format';
 import { membershipScope } from '@/lib/trust';
 import { useCheckoutModal, useResumeCheckout } from '@/lib/checkout/CheckoutProvider';
 import { inviteForMembership } from '@/lib/booking_invite';
@@ -162,10 +162,18 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
           {t.description && (
             <p className="mt-0.5 text-sm text-text-secondary">{t.description}</p>
           )}
+          {/* What the venue checks at the door, so nobody buys a pass they
+              can't use. */}
+          {passRulesLines(t.passRules).length > 0 && (
+            <p className="mt-1 text-xs font-medium text-ink-soft">{passRulesLines(t.passRules).join(' · ')}</p>
+          )}
+          {t.passRules?.doorNote && (
+            <p className="mt-0.5 text-xs text-ink-soft">At the door: {t.passRules.doorNote}</p>
+          )}
         </div>
         <div className="shrink-0 text-right">
           <p className="font-display text-xl font-extrabold text-ink">{formatPaise(t.pricePaise, currency)}</p>
-          <p className="text-xs text-ink-soft">/ {t.durationDays} days</p>
+          <p className="text-xs text-ink-soft">/ {planLength(t)}</p>
           {soldOut ? (
             <p className="mt-1 text-xs font-semibold text-petal-red">Sold out</p>
           ) : (
@@ -249,7 +257,7 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
                 <div className="mt-4 font-display text-2xl font-extrabold">
                   {multiTier && <span className="font-sans text-xs font-medium text-ink-soft">from </span>}
                   {formatPaise(m.pricePaise, currency)}{' '}
-                  <span className="font-sans text-xs font-medium text-ink-soft">/ {m.durationDays} days</span>
+                  <span className="font-sans text-xs font-medium text-ink-soft">/ {planLength(m)}</span>
                 </div>
               </div>
             </div>
@@ -374,7 +382,7 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
             <>
               <span className="font-display font-extrabold text-ink">{selectedTier.name}</span>
               <span className="text-text-secondary">
-                {' '}· {formatPaise(selectedTier.pricePaise, currency)} / {selectedTier.durationDays} days
+                {' '}· {formatPaise(selectedTier.pricePaise, currency)} / {planLength(selectedTier)}
               </span>
             </>
           }

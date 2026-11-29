@@ -64,6 +64,7 @@ import { listSlots, type SlotWithBounds } from './slot_service.js';
 import { imagesForVenues, type PublicImageRef } from './venue_image_service.js';
 import { previewAllows } from './listing_preview_service.js';
 import { coerceBenefits } from '../lib/membership_benefits.js';
+import { awaitingStart, passRulesSummary, type PassRules } from '../lib/pass_rules.js';
 import { customerTierGroups } from '../lib/membership_tier_groups.js';
 import { getStorage } from '../lib/storage.js';
 import { type BrandSummary, getPublicOrgBySlug, listPublicOrgs, type PublicOrg, type PublicOrgSummary, toBrandSummary } from './tenant_service.js';
@@ -931,6 +932,10 @@ export interface PublicMembershipTier {
   description: string | null;
   pricePaise: number;
   durationDays: number;
+  /** Set for a pass sold by the hour; `durationDays` is then rounded up. */
+  durationHours: number | null;
+  /** Access rules checked at check-in (null = none). */
+  passRules: PassRules | null;
   benefits: MembershipBenefits;
   capacity: number | null;
   remaining: number | null;
@@ -945,6 +950,8 @@ function toPublicMembershipTier(t: MembershipTierWithRemaining): PublicMembershi
     description: t.description,
     pricePaise: t.pricePaise,
     durationDays: t.durationDays,
+    durationHours: t.durationHours,
+    passRules: t.passRules,
     benefits: coerceBenefits(t.benefits),
     capacity: t.capacity,
     remaining: t.remaining,
@@ -1485,6 +1492,8 @@ export interface MyBookingDetail {
     id: string;
     name: string;
     durationDays: number;
+    /** Set for a pass sold by the hour; `durationDays` is then rounded up. */
+    durationHours: number | null;
     description: string | null;
     /** When the membership this purchase started runs out; null until it exists. */
     endsAt: string | null;
@@ -1514,6 +1523,22 @@ export interface MyBookingTicketShare {
   acceptedBy: string | null;
 }
 
+/** Where a membership pass with access rules stands, for the member. */
+export interface MyPass {
+  /** The rules in a line: "Mon–Fri · 11:00–16:00 · 5 visits". */
+  rulesSummary: string | null;
+  /** What door staff will ask for: "Check student ID, ages 15–24". */
+  doorNote: string | null;
+  /** Its clock starts at the first check-in, and it has not been used yet. */
+  awaitingStart: boolean;
+  /** When it ends — or, while it waits to start, the date to use it by. */
+  endsAt: string;
+  visitsUsed: number;
+  /** A punch pass: the visits it was sold with. */
+  visitsTotal: number | null;
+  visitsPerWeek: number | null;
+}
+
 /** One issued QR ticket, as shown on the consumer's booking page. */
 export interface MyBookingQrTicket {
   id: string;
@@ -1527,6 +1552,8 @@ export interface MyBookingQrTicket {
   maxScans: number | null;
   scanCount: number;
   status: string;
+  /** A membership pass with access rules: where it stands. Null otherwise. */
+  pass: MyPass | null;
   /** Its share, on the customer's own view; always null on a friend's. */
   share: MyBookingTicketShare | null;
 }
@@ -1569,6 +1596,7 @@ export async function getMyBookingDetail(
       mm.name                    as membership_name,
       mm.description             as membership_description,
       mm.duration_days           as membership_duration_days,
+      mm.duration_hours          as membership_duration_hours,
       um.ends_at                 as membership_ends_at,
       coalesce(v.tz_name, ev.tz_name, 'Asia/Kolkata') as tz_name,
       ${ownBookingCondition(userId)} as is_own,
@@ -1653,8 +1681,10 @@ export async function getMyBookingDetail(
   const userMembershipId = (r['user_membership_id'] as string | null) ?? null;
   const qrRaw = await db.execute<Record<string, unknown>>(sql`
     select t.id, t.label, t.code, t.valid_from, t.valid_until, t.multi_use, t.max_scans, t.scan_count, t.status,
-           s.token as share_token, s.claimed_at as share_claimed_at, cu.display_name as share_claimed_by
+           s.token as share_token, s.claimed_at as share_claimed_at, cu.display_name as share_claimed_by,
+           um.pass_rules, um.activated_at as pass_activated_at, um.visits_used, um.ends_at as pass_ends_at
     from qr_tickets t
+    left join user_memberships um on um.id = t.user_membership_id
     left join booking_ticket_shares s on s.qr_ticket_id = t.id and s.withdrawn_at is null
     left join users cu on cu.id = s.claimed_by_user_id
     where (t.booking_id = ${bookingId}
@@ -1674,6 +1704,20 @@ export async function getMyBookingDetail(
       maxScans: q['max_scans'] == null ? null : Number(q['max_scans']),
       scanCount: Number(q['scan_count']),
       status: q['status'] as string,
+      pass: q['pass_rules']
+        ? {
+            rulesSummary: passRulesSummary(q['pass_rules'] as PassRules),
+            doorNote: (q['pass_rules'] as PassRules).doorNote ?? null,
+            awaitingStart: awaitingStart(
+              q['pass_rules'] as PassRules,
+              q['pass_activated_at'] ? new Date(q['pass_activated_at'] as string) : null,
+            ),
+            endsAt: new Date(q['pass_ends_at'] as string).toISOString(),
+            visitsUsed: Number(q['visits_used'] ?? 0),
+            visitsTotal: (q['pass_rules'] as PassRules).visits ?? null,
+            visitsPerWeek: (q['pass_rules'] as PassRules).visitsPerWeek ?? null,
+          }
+        : null,
       share:
         q['share_token']
           ? q['share_claimed_at']
@@ -1689,6 +1733,7 @@ export async function getMyBookingDetail(
           id: r['membership_id'] as string,
           name: r['membership_name'] as string,
           durationDays: Number(r['membership_duration_days']),
+          durationHours: r['membership_duration_hours'] == null ? null : Number(r['membership_duration_hours']),
           description: (r['membership_description'] as string | null) ?? null,
           endsAt: r['membership_ends_at'] ? new Date(r['membership_ends_at'] as string).toISOString() : null,
         }
@@ -1760,6 +1805,8 @@ function friendView(d: MyBookingDetail, sharedBy: string | null): MyBookingDetai
       id: t.id,
       label: t.label,
       qrData: t.qrData,
+      // A friend's view never carries a membership pass.
+      pass: null,
       code: t.code,
       validFrom: t.validFrom,
       validUntil: t.validUntil,

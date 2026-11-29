@@ -3,7 +3,7 @@ import { LikeButton } from '@/components/LikeButton';
 import { ShareButton } from '@/components/ShareButton';
 import { cardChipRowClass } from '@/components/chips';
 import { SportImage } from '@/components/SportImage';
-import { currencyForCountry, formatPaise } from '@/lib/format';
+import { currencyForCountry, formatPaise, planLength } from '@/lib/format';
 import { membershipScope } from '@/lib/trust';
 import type { PublicMembershipWithScope } from '@/lib/api/types';
 
@@ -74,7 +74,7 @@ export function MembershipCard({
             <span className="font-sans text-xs font-medium text-ink-soft">from </span>
           )}
           {formatPaise(membership.pricePaise, currencyForCountry(membership.country))}{' '}
-          <span className="font-sans text-xs font-medium text-ink-soft">/ {membership.durationDays} days</span>
+          <span className="font-sans text-xs font-medium text-ink-soft">/ {planLength(membership)}</span>
         </div>
         <span className="mt-3 inline-block rounded-lg border-[2px] border-ink bg-coral px-3.5 py-1.5 font-display text-xs font-bold text-ink shadow-offset-sm">
           View

@@ -38,11 +38,17 @@ export interface TenantEmailPrefs {
   booking?: boolean;
   /** Listing review outcomes (listing.approved / listing.rejected). */
   listing?: boolean;
+  /** A member's pass has ended (partner.membership_ended). */
+  membership?: boolean;
 }
 
 /** The org's email preferences with every kind filled in (missing = on). */
 export function resolveEmailPrefs(p: TenantEmailPrefs | null | undefined): Required<TenantEmailPrefs> {
-  return { booking: p?.booking !== false, listing: p?.listing !== false };
+  return {
+    booking: p?.booking !== false,
+    listing: p?.listing !== false,
+    membership: p?.membership !== false,
+  };
 }
 
 /**

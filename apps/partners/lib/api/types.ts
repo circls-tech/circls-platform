@@ -1,5 +1,7 @@
 // Local mirror of the API response shapes the portal consumes. (A shared
 // @circls/api-types package is a future consolidation; kept local for now.)
+import type { PassRules } from '@/lib/pass_rules';
+
 export interface User {
   id: string;
   firebaseUid: string;
@@ -122,6 +124,8 @@ export interface TenantEmailPrefs {
   booking: boolean;
   /** Listing approved / changes needed. */
   listing: boolean;
+  /** A member's pass has ended. */
+  membership: boolean;
 }
 
 /**
@@ -223,7 +227,12 @@ export type QrScanOutcome =
   | 'revoked'
   | 'expired'
   | 'not_yet_valid'
-  | 'already_used';
+  | 'already_used'
+  // The member's own access rules turned them away.
+  | 'not_valid_today'
+  | 'outside_hours'
+  | 'no_visits_left'
+  | 'weekly_limit_reached';
 
 /** What door staff sees after a scan — enough to admit or turn away. */
 export interface QrScanTicket {
@@ -245,6 +254,24 @@ export interface QrScanTicket {
   /** For a booking's pass: how many passes the booking holds, and how many
    *  of them are still to come after this scan. Null for a membership pass. */
   bookingPasses?: { total: number; waiting: number } | null;
+  /** A member's pass with access rules: where it stands as of this scan. */
+  pass?: QrScanPass | null;
+}
+
+export interface QrScanPass {
+  /** The tier's note for door staff. */
+  doorNote: string | null;
+  /** The pass has not started: its clock begins at the first check-in. */
+  awaitingStart: boolean;
+  /** This scan started the pass's clock. */
+  startedNow: boolean;
+  /** ISO-8601: when the pass ends (its use-by date while it waits to start). */
+  endsAt: string;
+  visitsUsed: number;
+  /** A punch pass: the visits it was sold with. */
+  visitsTotal: number | null;
+  visitsThisWeek: number;
+  visitsPerWeek: number | null;
 }
 
 /** One pass of a booking, as door staff pick from them. Never its code. */
@@ -912,6 +939,10 @@ export interface MembershipTier {
   description: string | null;
   pricePaise: number;
   durationDays: number;
+  /** Set for a pass sold by the hour; `durationDays` is then rounded up. */
+  durationHours: number | null;
+  /** Access rules checked at check-in (lib/pass_rules.ts); null = none. */
+  passRules?: PassRules | null;
   benefits: MembershipBenefits;
   capacity: number | null;
   /** Per-tier QR override: null = inherit the plan config; enabled:false = off
@@ -932,6 +963,7 @@ export interface Membership {
   /** Legacy display fields — mirror the cheapest tier. */
   pricePaise: number;
   durationDays: number;
+  durationHours?: number | null;
   benefits: MembershipBenefits;
   /** Plan terms & conditions (PR #110). */
   terms?: string | null;
@@ -1001,6 +1033,15 @@ export interface MembershipPurchase {
   startsAt: string;
   /** ISO-8601 */
   endsAt: string;
+  /** The pass has not started: its clock begins at the first check-in, and
+   *  `endsAt` is only the date it must be used by. */
+  awaitingCheckIn?: boolean;
+  /** Visits counted on the pass so far. */
+  visitsUsed?: number;
+  /** A punch pass: the visits it was sold with (null = no total). */
+  visitsTotal?: number | null;
+  /** The visits it allows in a week (null = no weekly limit). */
+  visitsPerWeek?: number | null;
   /** ISO-8601 */
   createdAt: string;
   /** True when the partner added this member by hand: no circls account

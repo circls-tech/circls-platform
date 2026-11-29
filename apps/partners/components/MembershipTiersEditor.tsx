@@ -4,6 +4,12 @@ import { Button, Input } from '@/lib/ui';
 import type { MembershipBenefitItem, MembershipTier, QrTicketConfig } from '@/lib/api/types';
 import type { MembershipTierInput } from '@/lib/api/memberships';
 import { type CurrencyCode, currencySymbol } from '@/lib/currency';
+import {
+  MAX_DURATION_DAYS,
+  MAX_DURATION_HOURS,
+  planLengthPayload,
+  type PlanLengthUnit,
+} from '@/lib/plan_length';
 import { BenefitsEditor, cleanBenefits } from './BenefitsEditor';
 import {
   DEFAULT_QR_CONFIG,
@@ -12,6 +18,8 @@ import {
   type TierQrMode,
 } from './QrTicketConfigEditor';
 import { TierGroupSelect } from './MembershipTierGroups';
+import { PassRulesFields } from './PassRulesFields';
+import { emptyRulesDraft, rulesDraftFromApi, rulesToPayload, type PassRulesDraft } from '@/lib/pass_rules';
 import type { TierGroupDraft } from '@/lib/tier_groups';
 
 export type { TierQrMode } from './QrTicketConfigEditor';
@@ -21,7 +29,12 @@ export interface MembershipTierDraft {
   name: string;
   description?: string;
   priceRupees: string; // form input in major units; converted to minor units on submit
+  /** How long the tier runs, counted in `durationUnit` (the name predates hours). */
   durationDays: string;
+  /** Missing (a draft saved before hourly passes) means days. */
+  durationUnit?: PlanLengthUnit;
+  /** Access rules (missing on a draft saved before they existed = none). */
+  rules?: PassRulesDraft;
   capacity?: string; // blank = unlimited
   benefits: MembershipBenefitItem[];
   qrMode: TierQrMode;
@@ -37,6 +50,8 @@ export function emptyMembershipTier(): MembershipTierDraft {
     description: '',
     priceRupees: '0',
     durationDays: '30',
+    durationUnit: 'days',
+    rules: emptyRulesDraft(),
     capacity: '',
     benefits: [],
     qrMode: 'inherit',
@@ -64,7 +79,8 @@ export function membershipTiersToPayload(
     name: t.name.trim(),
     description: t.description?.trim() ? t.description.trim() : undefined,
     pricePaise: Math.round(parseFloat(t.priceRupees || '0') * 100),
-    durationDays: parseInt(t.durationDays || '30', 10),
+    ...planLengthPayload(t.durationDays, t.durationUnit),
+    passRules: rulesToPayload(t.rules),
     benefits: { items: cleanBenefits(t.benefits) },
     capacity: t.capacity?.trim() ? parseInt(t.capacity, 10) : null,
     qrTicketConfig: tierQrToPayload(t),
@@ -78,13 +94,15 @@ export function membershipTierDraftFromApi(
     MembershipTier,
     'name' | 'description' | 'pricePaise' | 'durationDays' | 'capacity' | 'benefits' | 'qrTicketConfig'
   > &
-    Partial<Pick<MembershipTier, 'groupKey'>>,
+    Partial<Pick<MembershipTier, 'groupKey' | 'durationHours' | 'passRules'>>,
 ): MembershipTierDraft {
   return {
     name: t.name,
     description: t.description ?? '',
     priceRupees: String(t.pricePaise / 100),
-    durationDays: String(t.durationDays),
+    durationDays: String(t.durationHours ?? t.durationDays),
+    durationUnit: t.durationHours ? 'hours' : 'days',
+    rules: rulesDraftFromApi(t.passRules),
     capacity: t.capacity == null ? '' : String(t.capacity),
     benefits: t.benefits?.items ?? [],
     qrMode: t.qrTicketConfig == null ? 'inherit' : t.qrTicketConfig.enabled ? 'custom' : 'off',
@@ -123,7 +141,7 @@ export function MembershipTiersEditor({
           className="flex flex-col gap-3 rounded-[var(--radius)] border border-[#e5e7eb] bg-slate-50 p-3"
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-            <div className="sm:col-span-5">
+            <div className="sm:col-span-4">
               <Input
                 label="Tier name"
                 placeholder="e.g. Gold"
@@ -132,7 +150,7 @@ export function MembershipTiersEditor({
                 onChange={(e) => update(i, { name: e.target.value })}
               />
             </div>
-            <div className="sm:col-span-3">
+            <div className="sm:col-span-2">
               <Input
                 label={`Price (${currencySymbol(currency)})`}
                 type="number"
@@ -146,14 +164,28 @@ export function MembershipTiersEditor({
             </div>
             <div className="sm:col-span-2">
               <Input
-                label="Days"
+                label="Runs for"
                 type="number"
                 min={1}
+                max={t.durationUnit === 'hours' ? MAX_DURATION_HOURS : MAX_DURATION_DAYS}
                 inputMode="numeric"
                 value={t.durationDays}
                 disabled={disabled}
                 onChange={(e) => update(i, { durationDays: e.target.value })}
               />
+            </div>
+            <div className="flex flex-col gap-1 sm:col-span-2">
+              <label className="text-[11px] font-medium uppercase tracking-wide text-[#475569]">Unit</label>
+              <select
+                aria-label="Length unit"
+                className="w-full rounded-[var(--radius)] border border-[#e5e7eb] bg-white px-3 py-1.5 text-sm text-[#0f172a] hover:border-slate-300"
+                value={t.durationUnit ?? 'days'}
+                disabled={disabled}
+                onChange={(e) => update(i, { durationUnit: e.target.value === 'hours' ? 'hours' : 'days' })}
+              >
+                <option value="days">Days</option>
+                <option value="hours">Hours</option>
+              </select>
             </div>
             <div className="sm:col-span-2">
               <Input
@@ -174,6 +206,13 @@ export function MembershipTiersEditor({
                 value={t.description ?? ''}
                 disabled={disabled}
                 onChange={(e) => update(i, { description: e.target.value })}
+              />
+            </div>
+            <div className="sm:col-span-12">
+              <PassRulesFields
+                value={t.rules ?? emptyRulesDraft()}
+                disabled={disabled}
+                onChange={(rules) => update(i, { rules })}
               />
             </div>
             <div className="sm:col-span-6">

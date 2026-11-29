@@ -2,6 +2,7 @@ import { integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-c
 import { bigintPaise, createdAt, updatedAt, uuidPk } from './_columns.js';
 import { memberships, type MembershipBenefits } from './memberships.js';
 import type { QrTicketConfig } from './qr_ticket_config.js';
+import type { PassRules } from '../../lib/pass_rules.js';
 import { tenants } from './tenants.js';
 
 /**
@@ -26,6 +27,18 @@ export const membershipTiers = pgTable('membership_tiers', {
   description: text('description'),
   pricePaise: bigintPaise('price_paise').notNull().default(0),
   durationDays: integer('duration_days').notNull(),
+  /**
+   * Set for a pass sold by the hour (lib/plan_length.ts): it runs this many
+   * hours from purchase. `durationDays` then holds the same length rounded up
+   * to whole days, for anything that only knows days. Null = a plan in days.
+   */
+  durationHours: integer('duration_hours'),
+  /**
+   * Access rules enforced at check-in (lib/pass_rules.ts): the days and hours
+   * the pass is good on, how many visits it holds, whether its clock starts at
+   * the first check-in, a note for door staff. Null = none: a plain membership.
+   */
+  passRules: jsonb('pass_rules').$type<PassRules>(),
   /** Typed perks for this tier; same shape as memberships.benefits. */
   benefits: jsonb('benefits').$type<MembershipBenefits>().notNull().default({ items: [] }),
   /** null = unlimited capacity for this tier. */

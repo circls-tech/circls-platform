@@ -31,6 +31,7 @@ import { getStorage } from '../lib/storage.js';
 import { listTiers as listEventTiers } from './event_tiers_service.js';
 import { listTiers as listMembershipTiers } from './membership_tiers_service.js';
 import { Conflict, NotFound } from '../lib/errors.js';
+import { passRulesSummary } from '../lib/pass_rules.js';
 import { writeAudit } from '../lib/audit.js';
 import { latestRejection, type ListingRejection } from './listing_review.js';
 import { assertTenantNotDeleted } from './tenant_deletion_service.js';
@@ -311,6 +312,12 @@ export interface ListingTier {
   capacity: number | null;
   /** Memberships only: how long this tier runs for. */
   durationDays?: number | null;
+  /** Memberships only: set for a pass sold by the hour. */
+  durationHours?: number | null;
+  /** Memberships only: the tier's access rules, in a line. */
+  rulesSummary?: string | null;
+  /** Memberships only: the note door staff are shown. */
+  doorNote?: string | null;
 }
 
 /** A photo on the listing, as the customer would see it. */
@@ -378,6 +385,7 @@ export interface ListingDetail {
   seriesCount?: number;
   // Membership
   durationDays?: number | null;
+  durationHours?: number | null;
   benefits?: MembershipBenefits;
   // Venue link (for arena / membership / venue-scoped event)
   venueId?: string | null;
@@ -440,6 +448,9 @@ async function planTiers(membershipId: string): Promise<ListingTier[]> {
     pricePaise: t.pricePaise,
     capacity: t.capacity,
     durationDays: t.durationDays,
+    durationHours: t.durationHours,
+    rulesSummary: passRulesSummary(t.passRules),
+    doorNote: t.passRules?.doorNote ?? null,
   }));
 }
 
@@ -618,6 +629,7 @@ async function loadListingDetail(type: ListingType, id: string): Promise<Listing
           description: memberships.description,
           pricePaise: memberships.pricePaise,
           durationDays: memberships.durationDays,
+          durationHours: memberships.durationHours,
           benefits: memberships.benefits,
           venueId: memberships.venueId,
           status: memberships.status,
