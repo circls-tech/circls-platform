@@ -17,6 +17,7 @@ import {
 } from '@/lib/checkin/candidates';
 import { useTimezone } from '@/lib/timezone_context';
 import { visitsLabel } from '@/lib/pass_rules';
+import { BookingPassPicker } from '@/components/BookingPassPicker';
 import { Button, Card, Input } from '@/lib/ui';
 
 const TONE_CLASSES: Record<'green' | 'amber' | 'red', string> = {
@@ -92,6 +93,8 @@ function CheckInInner() {
   const [err, setErr] = useState<string | null>(null);
   /** The error came from a pick in Find by name, so it is shown there. */
   const [errByName, setErrByName] = useState(false);
+  /** A booking with several tickets, open for picking who is here. */
+  const [party, setParty] = useState<{ bookingId: string; name: string } | null>(null);
 
   function pick(c: CheckInCandidate, consume: boolean) {
     setPickedName(c.name);
@@ -200,7 +203,25 @@ function CheckInInner() {
         </Card>
       )}
 
-      {!result && (
+      {party && (
+        <Card
+          title={`Check in ${party.name}`}
+          subtitle="This booking has several tickets. Everyone still to come is ticked: check them all in, or untick whoever is not here yet."
+        >
+          <BookingPassPicker
+            tenantId={tenantId}
+            bookingId={party.bookingId}
+            tz={tz}
+            blocked={suspended ? ADMIT_PAUSED : null}
+            onClose={() => {
+              setParty(null);
+              reset();
+            }}
+          />
+        </Card>
+      )}
+
+      {!result && !party && (
         <Card
           title="Find by name"
           subtitle="No QR to hand? Search today's court bookings, today's event registrations and your active members, then check the person in — you never need their code."
@@ -258,9 +279,17 @@ function CheckInInner() {
                         size="sm"
                         petal="#CDBBF7"
                         disabled={validate.isPending || suspended}
-                        onClick={() => pick(c, true)}
+                        onClick={() => {
+                          // Several tickets on one booking: open them, to check in
+                          // the whole party or whoever of it is here.
+                          if (c.progress && c.progress.issued > 1 && 'bookingId' in c.subject) {
+                            setParty({ bookingId: c.subject.bookingId, name: c.name });
+                          } else {
+                            pick(c, true);
+                          }
+                        }}
                       >
-                        Check in
+                        {c.progress && c.progress.issued > 1 ? 'Check in…' : 'Check in'}
                       </Button>
                     </div>
                   </li>
@@ -398,6 +427,22 @@ function CheckInInner() {
                   onClick={() => subject && void run(subject, true)}
                 >
                   Check in (consume)
+                </Button>
+              )}
+              {/* A scanned ticket is often one of several on a booking: offer the
+                  rest, so the party behind this guest need not each be scanned. */}
+              {ticket?.bookingId && ticket.itemType !== 'membership' && !suspended && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    const bookingId = ticket.bookingId;
+                    if (!bookingId) return;
+                    setParty({ bookingId, name: ticket.customerName ?? 'this booking' });
+                    setResult(null);
+                  }}
+                >
+                  Others on this booking
                 </Button>
               )}
               <Button size="sm" petal="#CDBBF7" onClick={reset}>

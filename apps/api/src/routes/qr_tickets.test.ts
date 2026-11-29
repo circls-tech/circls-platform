@@ -24,6 +24,12 @@ describe('qr-tickets/validate body', () => {
     });
   });
 
+  it('accepts a ticketId alone (one pass picked from a booking’s list)', () => {
+    expect(qrScanSubjectOf(qrValidateBodySchema.parse({ ticketId: uuid }))).toEqual({ ticketId: uuid });
+    expect(qrValidateBodySchema.safeParse({ ticketId: uuid, bookingId: uuid }).success).toBe(false);
+    expect(qrValidateBodySchema.safeParse({ ticketId: 'not-a-uuid' }).success).toBe(false);
+  });
+
   it('rejects no subject, two subjects, and a non-uuid id', () => {
     expect(qrValidateBodySchema.safeParse({ consume: true }).success).toBe(false);
     expect(qrValidateBodySchema.safeParse({ code: 'abc', bookingId: uuid }).success).toBe(false);

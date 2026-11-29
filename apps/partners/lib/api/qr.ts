@@ -8,10 +8,12 @@ import {
   overlapsDay,
   slotCandidates,
 } from '@/lib/checkin/candidates';
+import type { PassCheckIn } from '@/lib/checkin/passes';
 import { browserTz, dayBoundsInTz } from '@/lib/time';
 import { apiFetch } from './client';
 import type {
   BookingListItem,
+  BookingPass,
   EventBooking,
   Membership,
   MembershipPurchase,
@@ -23,9 +25,10 @@ import type {
 /**
  * The pass to validate: the opaque `code` carried by the customer's QR (or
  * typed in by staff), or — when staff found the person by name — the booking
- * or membership the pass was issued for.
+ * or membership the pass was issued for, or one particular pass picked from a
+ * booking's list (`ticketId`).
  */
-export type ValidateQrTicketInput = ({ code: string } | CheckInSubject) & {
+export type ValidateQrTicketInput = ({ code: string } | CheckInSubject | { ticketId: string }) & {
   /** false = peek without spending a scan (server defaults to true). */
   consume?: boolean;
 };
@@ -46,6 +49,52 @@ export function useValidateQrTicket(tenantId: string) {
       }),
     onSuccess: (res, input) => {
       if (res.outcome !== 'valid' || input.consume === false) return;
+      void qc.invalidateQueries({ queryKey: ['event-bookings', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['check-in-candidates', tenantId] });
+    },
+  });
+}
+
+/**
+ * The passes one booking holds, for checking a party in together or a few at
+ * a time (components/BookingPassPicker.tsx). Loaded when the picker opens.
+ */
+export function useBookingPasses(tenantId: string, bookingId: string) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['booking-passes', tenantId, bookingId],
+    queryFn: async () =>
+      (await apiFetch<{ rows: BookingPass[] }>(`/v1/tenants/${tenantId}/bookings/${bookingId}/qr-tickets`))
+        .rows,
+    enabled: Boolean(user) && Boolean(tenantId) && Boolean(bookingId),
+  });
+}
+
+/**
+ * Check in the passes picked, one after another, and say what came of each:
+ * one refused pass (expired, already used) does not stop the others. The
+ * lists that show who is in are refreshed whatever happened.
+ */
+export function useCheckInPasses(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (ticketIds: string[]): Promise<PassCheckIn[]> => {
+      const out: PassCheckIn[] = [];
+      for (const ticketId of ticketIds) {
+        try {
+          const result = await apiFetch<QrScanResult>(`/v1/tenants/${tenantId}/qr-tickets/validate`, {
+            method: 'POST',
+            body: JSON.stringify({ ticketId }),
+          });
+          out.push({ ticketId, result });
+        } catch (e) {
+          out.push({ ticketId, error: (e as Error).message });
+        }
+      }
+      return out;
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['booking-passes', tenantId] });
       void qc.invalidateQueries({ queryKey: ['event-bookings', tenantId] });
       void qc.invalidateQueries({ queryKey: ['check-in-candidates', tenantId] });
     },

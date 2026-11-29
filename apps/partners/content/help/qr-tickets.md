@@ -62,9 +62,11 @@ Open **Check-in** in the portal navigation. There are three ways to validate:
 
 A few things to know about **Find by name**:
 
-- It checks in **one pass per click**. A booking for three tickets is checked
-  in with three clicks on the same name; event matches show how many are in so
-  far ("1 of 3 checked in").
+- A booking with **several tickets** shows **Check in…** instead: it opens the
+  tickets, with everyone still to come ticked. Check the whole party in at
+  once ("Check in all 3"), or untick whoever is not here yet and check in the
+  rest. Event matches show how many are in so far ("1 of 3 checked in"). A
+  booking with one ticket is checked in with one click, as before.
 - Only **today** is searched for bookings and events — a pass for another day
   wouldn't be valid anyway. Members are found whenever their membership is
   active.
@@ -107,6 +109,10 @@ check-in **started** a pass whose time runs from the first check-in, and — in 
 highlighted box — the tier's **note for door staff**, such as an ID to look at.
 A refused check-in spends nothing, and a visit is counted once a day: a second
 scan the same day lets them back in without using another.
+
+After scanning one ticket of an event or court booking, **Others on this
+booking** opens the rest of its tickets, so a party arriving together needs
+only one of them scanned.
 
 Use **Peek** to look a pass up *without* spending a scan — handy for support
 questions ("how many scans do I have left?") or checking a pass before doors
