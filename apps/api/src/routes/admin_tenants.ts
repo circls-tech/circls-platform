@@ -407,7 +407,9 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
       const actorUserId = user.id;
 
       return db.transaction(async (tx) => {
-        const before = await tx.query.tenants.findFirst({ where: eq(tenants.id, id) });
+        // Locked, as the delete locks it: read unlocked, a delete could
+        // commit between this check and the write below.
+        const [before] = await tx.select().from(tenants).where(eq(tenants.id, id)).limit(1).for('update');
         if (!before) throw new NotFound('Tenant not found', 'tenant_not_found');
         assertTenantNotDeleted(before);
 
@@ -450,7 +452,9 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
       const actorUserId = user.id;
 
       return db.transaction(async (tx) => {
-        const before = await tx.query.tenants.findFirst({ where: eq(tenants.id, id) });
+        // Locked, as the delete locks it: read unlocked, a delete could
+        // commit between this check and the write below.
+        const [before] = await tx.select().from(tenants).where(eq(tenants.id, id)).limit(1).for('update');
         if (!before) throw new NotFound('Tenant not found', 'tenant_not_found');
         // Reactivating a deleted org would put its listings back in front of
         // customers with nobody left to run them.
@@ -596,7 +600,9 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
       const { id } = params.data;
 
       return db.transaction(async (tx) => {
-        const before = await tx.query.tenants.findFirst({ where: eq(tenants.id, id) });
+        // Locked, as the delete locks it: read unlocked, a delete could
+        // commit between this check and the write below.
+        const [before] = await tx.select().from(tenants).where(eq(tenants.id, id)).limit(1).for('update');
         if (!before) throw new NotFound('Tenant not found', 'tenant_not_found');
         assertTenantNotDeleted(before);
 
@@ -643,7 +649,9 @@ export const adminTenantRoutes: FastifyPluginAsync = async (app) => {
       const patch = body.data;
 
       return db.transaction(async (tx) => {
-        const before = await tx.query.tenants.findFirst({ where: eq(tenants.id, id) });
+        // Locked, as the delete locks it: read unlocked, a delete could
+        // commit between this check and the write below.
+        const [before] = await tx.select().from(tenants).where(eq(tenants.id, id)).limit(1).for('update');
         if (!before) throw new NotFound('Tenant not found', 'tenant_not_found');
 
         // Validate the MERGED fee split so a partial patch can't sneak past

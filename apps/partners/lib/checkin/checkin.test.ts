@@ -55,6 +55,24 @@ describe('matchesPerson', () => {
   it('does not let a name with no digits match every contact', () => {
     expect(matchesPerson('bob', 'Asha', ['+91 90000 22222'])).toBe(false);
   });
+
+  it('compares digits alone only for a query that reads as a phone number', () => {
+    // A digit inside a name or an email is not a phone number.
+    expect(matchesPerson('asha2', 'Bala', ['+91 90000 22222'])).toBe(false);
+    expect(matchesPerson('court 1', 'Bala', ['+91 91111 11111'])).toBe(false);
+    expect(matchesPerson('asha1@x.com', 'Bala', ['+91 91111 11111'])).toBe(false);
+    // …but still matches where it is really there.
+    expect(matchesPerson('asha2', 'Asha2 Rao', [])).toBe(true);
+    expect(matchesPerson('asha1@x.com', 'Bala', ['asha1@x.com'])).toBe(true);
+    // One or two digits match only where they stand as written: compared
+    // as digits alone they would match nearly every number on file.
+    expect(matchesPerson('0 2', 'Bala', ['+91 90000 22222'])).toBe(true);
+    expect(matchesPerson('02', 'Bala', ['+91 90000 22222'])).toBe(false);
+    expect(matchesPerson('002', 'Bala', ['+91 90000 22222'])).toBe(true);
+    // Phone punctuation is fine.
+    expect(matchesPerson('+91-90000', 'Bala', ['919000022222'])).toBe(true);
+    expect(matchesPerson('(900) 002', 'Bala', ['+91 90000 22222'])).toBe(true);
+  });
 });
 
 describe('attendee check-in', () => {

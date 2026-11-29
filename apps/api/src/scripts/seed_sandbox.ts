@@ -10,7 +10,7 @@
  *
  * Run:  pnpm --filter @circls/api seed:sandbox
  */
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { closeDb, db } from '../db/client.js';
 import { env } from '../config/env.js';
 import { firebaseAuth } from '../lib/firebase_admin.js';
@@ -62,7 +62,13 @@ async function ensureAuthUser(u: DemoUser): Promise<void> {
 
 /** Get-or-create a tenant by slug; returns its id. Idempotent. */
 async function ensureTenant(slug: string, name: string, isPlatform: boolean): Promise<string> {
-  const [existing] = await db.select({ id: tenants.id }).from(tenants).where(eq(tenants.slug, slug)).limit(1);
+  // A deleted organisation keeps its slug on the row but no longer owns it:
+  // re-seeding after deleting a demo org makes a fresh one, not a tombstone.
+  const [existing] = await db
+    .select({ id: tenants.id })
+    .from(tenants)
+    .where(and(eq(tenants.slug, slug), isNull(tenants.deletedAt)))
+    .limit(1);
   if (existing) return existing.id;
   const [created] = await db
     .insert(tenants)

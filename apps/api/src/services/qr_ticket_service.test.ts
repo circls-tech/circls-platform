@@ -636,6 +636,29 @@ describe.skipIf(!runIntegration)('qr_ticket_service', () => {
     expect(unknown).toMatchObject({ outcome: 'not_found', ticket: null });
   });
 
+  it('validating by bookingId moves on to the next seat when the passes are multi-use', async () => {
+    const { event, tier } = await makeEvent({ ...QR_ON, multiUse: true, maxScans: null });
+    const res = await bookEvent(event.id, { userId, name: 'Party Of Three' }, null, [
+      { tierId: tier.id, quantity: 3 },
+    ]);
+    const ctx = { tenantId, actorUserId: userId };
+    const subject = { bookingId: res.booking.id };
+
+    // A multi-use pass stays active after its scan; each pick must still
+    // admit a different seat, or the party never gets past "1 of 3".
+    const seats = new Set<string>();
+    for (let i = 0; i < 3; i++) {
+      const r = await validateQrTicket(ctx, subject);
+      expect(r).toMatchObject({ outcome: 'valid', ticket: { scanCount: 1, status: 'active' } });
+      seats.add(r.ticket!.id);
+    }
+    expect(seats.size).toBe(3);
+
+    // Everyone is in: one more pick re-scans a pass rather than failing.
+    const again = await validateQrTicket(ctx, subject);
+    expect(again).toMatchObject({ outcome: 'valid', ticket: { scanCount: 2 } });
+  });
+
   it('validating by userMembershipId finds the membership pass and consumes it like a scan', async () => {
     const [m] = await db
       .insert(memberships)

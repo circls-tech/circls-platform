@@ -33,6 +33,7 @@ import { listTiers as listMembershipTiers } from './membership_tiers_service.js'
 import { Conflict, NotFound } from '../lib/errors.js';
 import { writeAudit } from '../lib/audit.js';
 import { latestRejection, type ListingRejection } from './listing_review.js';
+import { assertTenantNotDeleted } from './tenant_deletion_service.js';
 import { onListingReviewed } from './notification_hooks.js';
 
 export const LISTING_TYPES = ['venue', 'arena', 'event', 'membership'] as const;
@@ -93,6 +94,14 @@ async function transitionListing(
   const result = await db.transaction(async (tx) => {
     const row = await loadListing(tx, type, id);
     if (!row) throw new NotFound(`${type} not found`, 'listing_not_found');
+    // The review queue leaves a deleted organisation's listings out; an old
+    // link to one must not put it live (or reject it) either.
+    const [owner] = await tx
+      .select({ deletedAt: tenants.deletedAt })
+      .from(tenants)
+      .where(eq(tenants.id, row.tenantId))
+      .limit(1);
+    if (owner) assertTenantNotDeleted(owner);
     if (row.status !== opts.from) {
       throw new Conflict(
         `Only ${opts.from} listings can be ${opts.action.split('.')[1]}`,
