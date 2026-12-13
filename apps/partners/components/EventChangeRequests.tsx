@@ -24,7 +24,9 @@ import {
   tierDraftFromApi,
   tiersToChangeRequestPayload,
   type TierDraft,
+  tierTimesError,
 } from '@/components/TiersEditor';
+import { resolveTierGroups, tierGroupDraftsFrom } from '@/lib/tier_groups';
 import { Button, Card, Input } from '@/lib/ui';
 
 /** Friendly labels for the patch keys shown in the pending banner. */
@@ -108,6 +110,7 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
   const [coords, setCoords] = useState<PinCoords | null>(null);
   const [tzForm, setTzForm] = useState('Asia/Kolkata');
 
+  const subEvents = tierGroupDraftsFrom(ev.tierGroups);
   const pending = requests?.rows.find((r) => r.status === 'pending');
   const latest = requests?.rows[0];
 
@@ -129,7 +132,7 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
     setEndsAtLocal(ev.endsAt ? isoToTzLocal(ev.endsAt, eventTz) : '');
     // Keep tier ids so the API updates live tiers in place (sold tickets stay
     // attached); a row added in the editor has no id and becomes a new tier.
-    setTiers(ev.tiers.map(tierDraftFromApi));
+    setTiers(ev.tiers.map((t) => tierDraftFromApi(t, eventTz)));
     setVenueChoice(ev.venueId ?? '');
     const addr = (ev.addressJson ?? {}) as Record<string, unknown>;
     const str = (k: string) => (typeof addr[k] === 'string' ? (addr[k] as string) : '');
@@ -187,6 +190,11 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
       setError('Give every ticket tier a name.');
       return;
     }
+    const timesErr = tierTimesError(tiers);
+    if (timesErr) {
+      setError(timesErr);
+      return;
+    }
 
     const input: EventChangeRequestInput = {};
     // Compare trimmed-to-trimmed: an event stored with stray whitespace would
@@ -231,8 +239,14 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
       input.venueId = venueChoice;
     }
 
-    const originalTiers = tiersToChangeRequestPayload(ev.tiers.map(tierDraftFromApi));
-    const proposedTiers = tiersToChangeRequestPayload(tiers);
+    // Sub-events themselves change in the Sub-events panel, straight away;
+    // here a tier only picks one of the event's current ones.
+    const { keyOf } = resolveTierGroups(subEvents);
+    const originalTiers = tiersToChangeRequestPayload(
+      ev.tiers.map((t) => tierDraftFromApi(t, eventTz)),
+      { tz: eventTz, keyOf },
+    );
+    const proposedTiers = tiersToChangeRequestPayload(tiers, { tz: editTz, keyOf });
     if (JSON.stringify(proposedTiers) !== JSON.stringify(originalTiers)) {
       input.tiers = proposedTiers;
     }
@@ -441,7 +455,13 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
             />
           </div>
 
-          <TiersEditor value={tiers} onChange={setTiers} currency={formCurrency} />
+          <TiersEditor
+            value={tiers}
+            onChange={setTiers}
+            currency={formCurrency}
+            groups={subEvents}
+            tz={editTz}
+          />
           <p className="text-xs text-slate-400">
             Tiers with registrations can&apos;t be removed, and their capacity can&apos;t go below
             tickets already sold.

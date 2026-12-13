@@ -226,3 +226,18 @@ export function passRulesLines(r: {
 export function telHref(phone: string): string {
   return `tel:${phone.replace(/[^+\d]/g, '')}`;
 }
+
+const shortDayFmt = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
+
+/**
+ * When a ticket tier with its own times runs, e.g. "12 Jun, 9:00 – 11:00 am",
+ * or both ends in full when it crosses midnight: "12 Jun, 10:00 PM – 13 Jun,
+ * 1:00 AM". Read on the viewer's clock, like the event's own date.
+ */
+export function formatTierWindow(startIso: string, endIso: string): string {
+  const start = new Date(startIso);
+  const end = new Date(endIso);
+  return shortDayFmt.format(start) === shortDayFmt.format(end)
+    ? `${shortDayFmt.format(start)}, ${formatSlotRange(startIso, endIso)}`
+    : `${formatDateTime(startIso)} – ${formatDateTime(endIso)}`;
+}

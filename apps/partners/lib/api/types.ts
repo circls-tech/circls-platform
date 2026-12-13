@@ -824,6 +824,12 @@ export interface VenueEvent {
   archivedAt: string | null;
   /** Ticket tiers for the event (min 1). Present on the detail endpoint. */
   tiers: EventTier[];
+  /**
+   * Ordered sub-events; a tier joins one through `groupKey`. Same shape as a
+   * membership's tier groups. [] = no sub-events. Optional only so a portal
+   * deployed ahead of its API still renders.
+   */
+  tierGroups?: MembershipTierGroup[];
   /** Detail read only: what a draft or rejected event still lacks before review ('dates' | 'location' | 'tiers'); [] otherwise. */
   missing?: ('dates' | 'location' | 'tiers')[];
   /** Detail read of a rejected event: why Circls rejected it. */
@@ -849,6 +855,11 @@ export interface EventTier {
   capacity: number | null;
   /** Per-tier QR override; null = inherit the event's `qrTicketConfig`. */
   qrTicketConfig: QrTicketConfig | null;
+  /** The sub-event (event `tierGroups` key) this tier is under; null = none. */
+  groupKey?: string | null;
+  /** When this tier runs (ISO), inside the event; null = the whole event. */
+  startsAt?: string | null;
+  endsAt?: string | null;
   sold: number;
   remaining: number | null;
 }
@@ -869,6 +880,13 @@ export interface EventQuestion {
 export interface EventBookingTicketLine {
   tierName: string;
   quantity: number;
+  /** Absent from an API that predates sub-events and tier times. */
+  tierId?: string;
+  /** The tier's sub-event key (name in the event's `tierGroups`); null = none. */
+  groupKey?: string | null;
+  /** The tier's own times (ISO); null = the whole event. */
+  startsAt?: string | null;
+  endsAt?: string | null;
 }
 
 /** One registration-question answer on a booking (label snapshotted at booking). */

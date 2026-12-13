@@ -24,7 +24,7 @@ import {
 } from './listing_review.js';
 import type { PostBookingRedirect } from '../db/schema/post_booking_redirect.js';
 import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
-import { revokeQrTicketsForEvent } from './qr_ticket_service.js';
+import { revokeQrTicketsForEvent, rewindowEventPasses } from './qr_ticket_service.js';
 import { reholdForEvent } from './settlement_hold_service.js';
 import { writeAudit, type AuditCtx } from '../lib/audit.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
@@ -39,10 +39,16 @@ import { onEventCancelled, onListingSubmitted } from './notification_hooks.js';
 import { coordsProvenance, sentCoordsProvenance, withoutGoogleCoords } from '../lib/geocoding/provenance.js';
 import {
   applyLiveTiers,
+  listTiers,
   listTiersWithRemaining,
+  regroupTiers,
   replaceTiers,
+  ungroupMissingTierKeys,
   type TierInput,
 } from './event_tiers_service.js';
+import type { TierGroup } from '../db/schema/memberships.js';
+import { assertKnownGroupKeys } from '../lib/membership_tier_groups.js';
+import { tierTimesProblem, type Window } from '../lib/event_tier_times.js';
 import {
   listQuestions,
   replaceQuestions,
@@ -50,8 +56,15 @@ import {
 } from './event_registration_questions_service.js';
 
 export interface EventBookingTicketLine {
+  tierId: string;
   tierName: string;
   quantity: number;
+  /** The tier's sub-event, by key; null = ungrouped. Its name is in the
+   *  event's `tierGroups`. */
+  groupKey: string | null;
+  /** The tier's own times (ISO), when it has them; null = the whole event. */
+  startsAt: string | null;
+  endsAt: string | null;
 }
 
 export interface EventBookingAnswerLine {
@@ -124,7 +137,9 @@ export async function listEventBookings(
     left join users u on u.id = b.customer_user_id
     left join (
       select ebt.booking_id,
-             json_agg(json_build_object('tierName', tt.name, 'quantity', ebt.quantity)
+             json_agg(json_build_object('tierId', tt.id, 'tierName', tt.name, 'quantity', ebt.quantity,
+                                        'groupKey', tt.group_key, 'startsAt', tt.starts_at,
+                                        'endsAt', tt.ends_at)
                       order by tt.sort_order, tt.name) as tickets
       from event_booking_tickets ebt
       join event_ticket_tiers tt on tt.id = ebt.tier_id
@@ -267,6 +282,8 @@ export interface CreateEventInput {
   /** Per-customer ticket cap for the whole event (all tiers); null/omitted = no limit. */
   maxPerUser?: number | null | undefined;
   tiers: TierInput[];
+  /** Ordered sub-events the tiers are grouped under; [] / omitted = one list. */
+  tierGroups?: TierGroup[] | undefined;
   /** Custom registration questions consumers answer at booking; [] / omitted = none. */
   questions?: RegistrationQuestionInput[] | undefined;
   /** QR entry-ticket rules (null/omitted = disabled). */
@@ -368,6 +385,8 @@ function validateCreateEventInput(input: CreateEventInput): void {
   if (input.startsAt && input.endsAt && input.startsAt >= input.endsAt) {
     throw new BadRequest('startsAt must be before endsAt', 'invalid_event_window');
   }
+  assertKnownGroupKeys(input.tierGroups ?? [], input.tiers.map((t) => t.groupKey), 'event');
+  assertTierTimesFit({ startsAt: input.startsAt ?? null, endsAt: input.endsAt ?? null }, input.tiers);
   if (!input.venueId && input.addressJson && !input.tzName) {
     throw new BadRequest('Org-scoped events require a timezone', 'event_tz_required');
   }
@@ -377,6 +396,22 @@ function validateCreateEventInput(input: CreateEventInput): void {
       'event_access_code_required',
     );
   }
+}
+
+/**
+ * Throws when a tier's own times don't sit inside the event's window (or are
+ * half-set or backwards). Checked on every write that changes either side, so
+ * a submitted event's tiers always fit.
+ */
+function assertTierTimesFit(
+  event: Window,
+  tiers: readonly { name: string; startsAt?: Date | null | undefined; endsAt?: Date | null | undefined }[],
+): void {
+  const problem = tierTimesProblem(
+    event,
+    tiers.map((t) => ({ name: t.name, startsAt: t.startsAt ?? null, endsAt: t.endsAt ?? null })),
+  );
+  if (problem) throw new BadRequest(problem.message, problem.code, problem.details);
 }
 
 /** What an event still lacks before it can go to review, by field. */
@@ -453,6 +488,7 @@ async function insertEventTx(
       maxPerUser: input.maxPerUser ?? null,
       qrTicketConfig: input.qrTicketConfig ?? null,
       postBookingRedirect: input.postBookingRedirect ?? null,
+      tierGroups: input.tierGroups ?? [],
       seriesId,
       visibility: input.visibility ?? 'public',
       // The code only exists while the event is access_code.
@@ -674,6 +710,12 @@ export interface UpdateEventPatch {
   accessCode?: string | null;
   /** When provided, replaces all ticket tiers (draft-only). */
   tiers?: TierInput[];
+  /**
+   * When provided, replaces the event's sub-events (draft, or an approved
+   * change request). Tiers whose sub-event is gone become ungrouped. A live
+   * event regroups through {@link regroupEventTiers} instead.
+   */
+  tierGroups?: TierGroup[];
   /** When provided, replaces all registration questions (draft-only; [] clears). */
   questions?: RegistrationQuestionInput[];
   /**
@@ -902,7 +944,28 @@ async function applyEventPatchTx(
     throw new BadRequest('startsAt must be before endsAt', 'invalid_event_window');
   }
 
+  // Sub-events and tier times are checked against what the event will be
+  // after this write: the patch's tiers (a live tier sent without times or a
+  // sub-event keeps its current ones) or, when none are sent, the current ones.
+  const groups = patch.tierGroups ?? existing.tierGroups;
+  const currentTiers = await listTiers(tx, eventId);
+  const currentById = new Map(currentTiers.map((t) => [t.id, t]));
+  const nextTiers = patch.tiers
+    ? patch.tiers.map((t) => {
+        const current = 'id' in t && typeof t.id === 'string' ? currentById.get(t.id) : undefined;
+        return {
+          name: t.name,
+          groupKey: t.groupKey !== undefined ? t.groupKey : (current?.groupKey ?? null),
+          startsAt: t.startsAt !== undefined ? t.startsAt : (current?.startsAt ?? null),
+          endsAt: t.startsAt !== undefined ? (t.endsAt ?? null) : (current?.endsAt ?? null),
+        };
+      })
+    : currentTiers;
+  if (patch.tiers) assertKnownGroupKeys(groups, nextTiers.map((t) => t.groupKey), 'event');
+  assertTierTimesFit({ startsAt, endsAt }, nextTiers);
+
   const set: Partial<NewEvent> = {};
+  if (patch.tierGroups !== undefined) set.tierGroups = patch.tierGroups;
   if (patch.name !== undefined) set.name = patch.name;
   if (patch.description !== undefined) set.description = patch.description;
   if (patch.startsAt !== undefined) set.startsAt = patch.startsAt;
@@ -979,6 +1042,21 @@ async function applyEventPatchTx(
     } else {
       await replaceTiers(tx, eventId, ctx.tenantId, patch.tiers);
     }
+  }
+  if (patch.tierGroups !== undefined) {
+    // Tiers re-sent above already point at known sub-events; this catches the
+    // ones left as they were when a sub-event they sat under was removed.
+    await ungroupMissingTierKeys(tx, eventId, patch.tierGroups.map((g) => g.key));
+  }
+
+  // Passes already issued carry the window they were sold for. On a live
+  // event, a moved event window or changed tier times move them too, so the
+  // door admits people at the new time rather than the old one.
+  if (
+    opts.tierMode === 'live' &&
+    (patch.tiers !== undefined || patch.startsAt !== undefined || patch.endsAt !== undefined)
+  ) {
+    await rewindowEventPasses(tx, eventId);
   }
 
   if (patch.questions !== undefined) {
@@ -1066,6 +1144,49 @@ export async function applyApprovedChangePatch(
   return applyEventPatchTx(tx, ctx, existing, patch, {
     auditAction: 'event.updated',
     tierMode: 'live',
+  });
+}
+
+/**
+ * Rename, reorder or regroup an event's sub-events. Allowed in every status,
+ * live included, like a membership's plan groups: it touches only the
+ * sub-events and each tier's sub-event and order — never a price, time or
+ * capacity — and keeps the tiers' ids, so sold tickets are unaffected.
+ * `tiers` lists every live tier once, in display order.
+ */
+export async function regroupEventTiers(
+  ctx: AuditCtx,
+  eventId: string,
+  input: { tierGroups: TierGroup[]; tiers: { id: string; groupKey: string | null }[] },
+): Promise<Event> {
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(events)
+      .where(and(eq(events.id, eventId), eq(events.tenantId, ctx.tenantId)))
+      .limit(1)
+      .for('update');
+    if (!existing) throw new NotFound('Event not found', 'event_not_found');
+    if (existing.status === 'cancelled') {
+      throw new Conflict('A cancelled event cannot be changed', 'event_not_editable', { status: existing.status });
+    }
+    assertKnownGroupKeys(input.tierGroups, input.tiers.map((t) => t.groupKey), 'event');
+    await regroupTiers(tx, eventId, input.tiers);
+    const [updated] = await tx
+      .update(events)
+      .set({ tierGroups: input.tierGroups })
+      .where(eq(events.id, eventId))
+      .returning();
+    await writeAudit(
+      tx,
+      ctx,
+      'event.tiers_regrouped',
+      'event',
+      eventId,
+      { tierGroups: existing.tierGroups },
+      { tierGroups: input.tierGroups, tiers: input.tiers },
+    );
+    return updated!;
   });
 }
 

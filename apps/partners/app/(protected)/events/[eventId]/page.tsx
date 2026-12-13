@@ -36,9 +36,13 @@ import {
   TiersEditor,
   emptyTier,
   tierDraftFromApi,
+  tierTimesError,
   tiersToPayload,
   type TierDraft,
 } from '@/components/TiersEditor';
+import { EventSubEventsPanel, EventTierList, tierDisplayName } from '@/components/EventTierList';
+import { EVENT_GROUP_COPY, TierGroupsFields } from '@/components/MembershipTierGroups';
+import { resolveTierGroups, tierGroupDraftsFrom, type TierGroupDraft } from '@/lib/tier_groups';
 import { EventQuestionsEditor } from '@/components/EventQuestionsEditor';
 import {
   hasChoiceQuestionWithoutOptions,
@@ -156,6 +160,7 @@ export default function OrgEventDetailPage() {
   const [startsAtLocal, setStartsAtLocal] = useState('');
   const [endsAtLocal, setEndsAtLocal] = useState('');
   const [tiers, setTiers] = useState<TierDraft[]>([emptyTier()]);
+  const [tierGroups, setTierGroups] = useState<TierGroupDraft[]>([]);
   const [questions, setQuestions] = useState<QuestionDraft[]>([]);
   const [qrConfig, setQrConfig] = useState<QrTicketConfig | null>(null);
   const [visibilityDraft, setVisibilityDraft] = useState<VisibilityDraft>(emptyVisibility());
@@ -216,7 +221,8 @@ export default function OrgEventDetailPage() {
     setDescription(ev.description ?? '');
     setStartsAtLocal(ev.startsAt ? isoToTzLocal(ev.startsAt, tz) : '');
     setEndsAtLocal(ev.endsAt ? isoToTzLocal(ev.endsAt, tz) : '');
-    setTiers(ev.tiers.length > 0 ? ev.tiers.map(tierDraftFromApi) : [emptyTier()]);
+    setTiers(ev.tiers.length > 0 ? ev.tiers.map((t) => tierDraftFromApi(t, tz)) : [emptyTier()]);
+    setTierGroups(tierGroupDraftsFrom(ev.tierGroups));
     setQuestions((ev.questions ?? []).map(questionDraftFromApi));
     setQrConfig(ev.qrTicketConfig ?? null);
     setVisibilityDraft(visibilityFromApi(ev));
@@ -319,6 +325,11 @@ export default function OrgEventDetailPage() {
       setErrorMsg('Give every ticket tier a name.');
       return;
     }
+    const timesErr = tierTimesError(tiers);
+    if (timesErr) {
+      setErrorMsg(timesErr);
+      return;
+    }
     if (hasChoiceQuestionWithoutOptions(questions)) {
       setErrorMsg('Give every choice question at least 2 options.');
       return;
@@ -372,6 +383,7 @@ export default function OrgEventDetailPage() {
       scopePatch = { venueId: venueChoice };
     }
 
+    const { groups: resolvedGroups, keyOf } = resolveTierGroups(tierGroups);
     try {
       await update.mutateAsync({
         eventId,
@@ -381,7 +393,8 @@ export default function OrgEventDetailPage() {
           ...(startsAtLocal && endsAtLocal
             ? { startsAt: localToTzIso(startsAtLocal, editTz), endsAt: localToTzIso(endsAtLocal, editTz) }
             : {}),
-          tiers: tiersToPayload(tiers),
+          tiers: tiersToPayload(tiers, { tz: editTz, keyOf }),
+          tierGroups: resolvedGroups,
           questions: questionsToPayload(questions),
           maxPerUser: maxPerUserToPayload(maxPerUser),
           qrTicketConfig: qrConfig,
@@ -549,25 +562,8 @@ export default function OrgEventDetailPage() {
                   <dt className="text-xs font-medium uppercase tracking-wide text-[#475569]">
                     Ticket tiers
                   </dt>
-                  <dd className="mt-1 flex flex-col gap-1 text-sm text-slate-700">
-                    {ev.tiers.length === 0 && <span className="text-slate-400">—</span>}
-                    {ev.tiers.map((t) => (
-                      <div key={t.id} className="flex justify-between gap-4">
-                        <span>
-                          {t.name}
-                          {t.capacity != null && (
-                            <span className="text-slate-400"> · cap {t.capacity}</span>
-                          )}
-                        </span>
-                        <span>
-                          {t.pricePaise === 0 ? (
-                            <span className="text-emerald-600">Free</span>
-                          ) : (
-                            formatMoney(t.pricePaise, currency, { decimals: 2 })
-                          )}
-                        </span>
-                      </div>
-                    ))}
+                  <dd className="mt-1 text-sm text-slate-700">
+                    <EventTierList ev={ev} currency={currency} tz={effectiveTz} />
                   </dd>
                 </div>
                 {ev.questions.length > 0 && (
@@ -707,11 +703,20 @@ export default function OrgEventDetailPage() {
             </Card>
           )}
 
+          {!editing && canWrite && (ev.status === 'published' || ev.status === 'pending_review') && ev.tiers.length > 0 && (
+            <Card
+              title="Sub-events"
+              subtitle="Split the event into sub-events customers pick from, and choose which tiers sit under each. Changes go live straight away; prices and times stay with a change request."
+            >
+              <EventSubEventsPanel tenantId={tenantId} ev={ev} currency={currency} tz={eventTz} />
+            </Card>
+          )}
+
           {!editing && ev.status === 'published' && (
             <>
               <LiveEventSettings
                 key={ev.id}
-                tiers={ev.tiers}
+                tiers={ev.tiers.map((t) => ({ ...t, name: tierDisplayName(t, ev.tierGroups) }))}
                 maxPerUser={ev.maxPerUser}
                 description={ev.description}
                 qrTicketConfig={ev.qrTicketConfig}
@@ -878,10 +883,23 @@ export default function OrgEventDetailPage() {
                   />
                 </div>
 
+                <TierGroupsFields
+                  value={tierGroups}
+                  copy={EVENT_GROUP_COPY}
+                  onChange={(next, removed) => {
+                    setTierGroups(next);
+                    if (removed) {
+                      setTiers((ts) => ts.map((t) => (t.groupLocalId === removed ? { ...t, groupLocalId: null } : t)));
+                    }
+                  }}
+                />
+
                 <TiersEditor
                   value={tiers}
                   onChange={setTiers}
                   currency={editCurrency}
+                  groups={tierGroups}
+                  tz={editTz}
                 />
 
                 <EventQuestionsEditor value={questions} onChange={setQuestions} />
@@ -1009,6 +1027,7 @@ export default function OrgEventDetailPage() {
               canAddRegistration={ev.status === 'published' && authed && canBook}
               tz={effectiveTz}
               currency={currency}
+              tierGroups={ev.tierGroups ?? []}
               walkInOpen={walkInOpen}
               onWalkInOpenChange={setWalkInOpen}
             />

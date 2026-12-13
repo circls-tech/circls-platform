@@ -1,8 +1,9 @@
 import type { MembershipTierGroup } from '@/lib/api/types';
 
 /**
- * A membership's tiers as tabs: one per partner-named group, in the partner's
- * order, each with the tiers in it. Tiers outside every group get a last
+ * A listing's tiers as tabs (a membership's tier groups, an event's
+ * sub-events): one per partner-named group, in the partner's order, each
+ * with the tiers in it. Tiers outside every group get a last
  * "More options" tab. No groups (or none with tiers) means no tabs: the page
  * shows one list, as before groups existed.
  */

@@ -29,6 +29,17 @@ export const eventTicketTiers = pgTable('event_ticket_tiers', {
    *  `{ enabled: false }` = QR off for this tier even when the event enables
    *  it; an enabled config replaces the event's rules wholesale. */
   qrTicketConfig: jsonb('qr_ticket_config').$type<QrTicketConfig>(),
+  /** Key of the event's `tierGroups` entry (sub-event) this tier is shown
+   *  under; null = ungrouped. Not an FK: groups live in the event's jsonb. */
+  groupKey: text('group_key'),
+  /**
+   * When this tier runs, inside the event's window (sub-event A at 9am, B at
+   * 2pm). Both null = the whole event. A DB CHECK requires both or neither,
+   * start first. The tier stops selling at its end; its QR passes, reminders
+   * and cancellation window follow these times (lib/event_tier_times.ts).
+   */
+  startsAt: timestamp('starts_at', { withTimezone: true }),
+  endsAt: timestamp('ends_at', { withTimezone: true }),
   sortOrder: integer('sort_order').notNull().default(0),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

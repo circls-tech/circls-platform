@@ -17,11 +17,14 @@ import {
   type EventChangeRequest,
   type EventChangeRequestPatch,
   type EventChangeRequestSnapshot,
+  type ChangeRequestTier,
 } from '../db/schema/event_change_requests.js';
 import { events, type Event } from '../db/schema/events.js';
 import { tenants } from '../db/schema/tenants.js';
 import { writeAudit, type AuditCtx } from '../lib/audit.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
+import { assertKnownGroupKeys } from '../lib/membership_tier_groups.js';
+import { tierTimesProblem } from '../lib/event_tier_times.js';
 import {
   listTiers,
   listTiersWithRemaining,
@@ -72,6 +75,17 @@ export function patchedFields(patch: EventChangeRequestPatch): string[] {
   return PATCH_KEYS.filter((k) => patch[k] !== undefined);
 }
 
+/** A stored tier row → the Date-typed tier the events service applies. */
+function toLiveTierInput(t: ChangeRequestTier): LiveTierInput {
+  const { startsAt, endsAt, ...rest } = t;
+  return {
+    ...rest,
+    ...(startsAt !== undefined
+      ? { startsAt: startsAt ? new Date(startsAt) : null, endsAt: endsAt ? new Date(endsAt) : null }
+      : {}),
+  };
+}
+
 /** Stored ISO-string patch → the Date-typed patch the events service applies. */
 function toUpdatePatch(patch: EventChangeRequestPatch): UpdateEventPatch {
   const out: UpdateEventPatch = {};
@@ -84,7 +98,7 @@ function toUpdatePatch(patch: EventChangeRequestPatch): UpdateEventPatch {
   if (patch.lng !== undefined) out.lng = patch.lng;
   if (patch.coordsPlaceId !== undefined) out.coordsPlaceId = patch.coordsPlaceId;
   if (patch.tzName !== undefined) out.tzName = patch.tzName;
-  if (patch.tiers !== undefined) out.tiers = patch.tiers as LiveTierInput[];
+  if (patch.tiers !== undefined) out.tiers = patch.tiers.map(toLiveTierInput);
   return out;
 }
 
@@ -132,6 +146,21 @@ async function validatePatchAgainstEvent(
       throw new BadRequest('An event needs at least one ticket tier', 'event_tiers_required');
     }
     const live = await listTiers(database, event.id);
+    // Sub-events and tier times against the event as it would be: a tier sent
+    // without them keeps what it has.
+    const current = new Map(live.map((t) => [t.id, t]));
+    const proposed = patch.tiers.map(toLiveTierInput).map((t) => {
+      const was = t.id ? current.get(t.id) : undefined;
+      return {
+        name: t.name,
+        groupKey: t.groupKey !== undefined ? t.groupKey : (was?.groupKey ?? null),
+        startsAt: t.startsAt !== undefined ? t.startsAt : (was?.startsAt ?? null),
+        endsAt: t.startsAt !== undefined ? (t.endsAt ?? null) : (was?.endsAt ?? null),
+      };
+    });
+    assertKnownGroupKeys(event.tierGroups, proposed.map((t) => t.groupKey), 'event');
+    const timeProblem = tierTimesProblem({ startsAt, endsAt }, proposed);
+    if (timeProblem) throw new BadRequest(timeProblem.message, timeProblem.code, timeProblem.details);
     const liveById = new Map(live.map((t) => [t.id, t]));
     const sold = await soldByTier(database, live.map((t) => t.id));
     const keptIds = new Set<string>();
@@ -197,6 +226,9 @@ async function buildSnapshot(
       pricePaise: t.pricePaise,
       capacity: t.capacity,
       qrTicketConfig: t.qrTicketConfig,
+      groupKey: t.groupKey,
+      startsAt: t.startsAt?.toISOString() ?? null,
+      endsAt: t.endsAt?.toISOString() ?? null,
     }));
   }
   return snapshot;

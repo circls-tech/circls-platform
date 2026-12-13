@@ -5,7 +5,7 @@
  * consumer site's public listing types — the page renders them exactly as it
  * renders a fetched listing — so a field added there is added here too.
  */
-import { tiersToPayload, type TierDraft } from '@/components/TiersEditor';
+import { tiersToPayload, type TierDraft, type TierPayloadOpts } from '@/components/TiersEditor';
 import {
   membershipTiersToPayload,
   type MembershipTierDraft,
@@ -35,6 +35,10 @@ export interface ScratchEventTier {
   pricePaise: number;
   capacity: number | null;
   remaining: number | null;
+  groupKey: string | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  ended: boolean;
 }
 
 /** Mirrors the consumer's PublicEventWithVenue (detail view). */
@@ -56,6 +60,8 @@ export interface ScratchEvent {
   status: 'published';
   brand: ScratchBrand;
   tiers: ScratchEventTier[];
+  /** Sub-events that hold at least one tier, as customers would see them. */
+  tierGroups: MembershipTierGroup[];
   questions: never[];
   locationName: string;
   locLat: number | null;
@@ -84,8 +90,8 @@ export function brandOf(tenantId: string, profile: TenantProfile | undefined): S
   };
 }
 
-function eventTiers(tiers: TierDraft[]): ScratchEventTier[] {
-  return tiersToPayload(tiers)
+function eventTiers(tiers: TierDraft[], opts: TierPayloadOpts): ScratchEventTier[] {
+  return tiersToPayload(tiers, opts)
     .filter((t) => t.name)
     .map((t, i) => ({
       id: `${SCRATCH_ID}-${i}`,
@@ -94,6 +100,10 @@ function eventTiers(tiers: TierDraft[]): ScratchEventTier[] {
       pricePaise: Number.isFinite(t.pricePaise) ? t.pricePaise : 0,
       capacity: t.capacity,
       remaining: t.capacity,
+      groupKey: t.groupKey ?? null,
+      startsAt: t.startsAt || null,
+      endsAt: t.endsAt || null,
+      ended: false,
     }));
 }
 
@@ -116,13 +126,17 @@ export function scratchEvent(input: {
   startsAt: string;
   endsAt: string;
   tiers: TierDraft[];
+  /** The form's sub-events; absent = none. */
+  tierGroups?: TierGroupDraft[];
   maxPerUser: number | null;
   /** The venue the event is at, or null with `address` for a standalone one. */
   venue: Venue | null | undefined;
   address?: ScratchAddress;
   tz: string;
 }): ScratchEvent {
-  const tiers = eventTiers(input.tiers);
+  const { groups, keyOf } = resolveTierGroups(input.tierGroups ?? []);
+  const tiers = eventTiers(input.tiers, { tz: input.tz, keyOf });
+  const used = new Set(tiers.map((t) => t.groupKey));
   const v = input.venue ?? null;
   const addr = input.address;
   const city = addr?.city.trim();
@@ -143,6 +157,7 @@ export function scratchEvent(input: {
     status: 'published',
     brand: input.brand,
     tiers,
+    tierGroups: groups.filter((g) => used.has(g.key)),
     questions: [],
     locationName: v?.name ?? (city ? city : input.brand.name),
     locLat: v?.lat ?? null,

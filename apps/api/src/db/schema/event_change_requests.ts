@@ -24,6 +24,11 @@ export interface ChangeRequestTier {
   pricePaise: number;
   capacity?: number | null;
   qrTicketConfig?: QrTicketConfig | null;
+  /** The sub-event the tier sits under (null = ungrouped); absent = keep. */
+  groupKey?: string | null;
+  /** The tier's own times as ISO strings (null = the whole event); absent = keep. */
+  startsAt?: string | null;
+  endsAt?: string | null;
 }
 
 /** The approval-gated fields; dates travel as ISO strings inside jsonb. */

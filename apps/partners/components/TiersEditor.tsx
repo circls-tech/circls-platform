@@ -4,6 +4,9 @@ import { Button, Input } from '@/lib/ui';
 import type { EventTier, QrTicketConfig } from '@/lib/api/types';
 import type { TierInput } from '@/lib/api/events';
 import { type CurrencyCode, currencySymbol } from '@/lib/currency';
+import { isoToTzLocal, localToTzIso } from '@/lib/time';
+import type { TierGroupDraft } from '@/lib/tier_groups';
+import { EVENT_GROUP_COPY, TierGroupSelect } from './MembershipTierGroups';
 import {
   DEFAULT_QR_CONFIG,
   QrTicketRulesFields,
@@ -25,6 +28,14 @@ export interface TierDraft {
   qrMode: TierQrMode;
   /** Custom rules; only sent when qrMode === 'custom'. */
   qrConfig: QrTicketConfig;
+  /** The sub-event this tier sits under, by the group draft's local id; null
+   *  or absent = none. Absent on a draft autosaved before sub-events. */
+  groupLocalId?: string | null;
+  /** True when the tier runs at its own time inside the event. */
+  ownTime?: boolean;
+  /** Its own start and end, as `datetime-local` values on the event's clock. */
+  startsLocal?: string;
+  endsLocal?: string;
 }
 
 export function emptyTier(): TierDraft {
@@ -45,32 +56,73 @@ function tierQrToPayload(t: TierDraft): QrTicketConfig | null {
   return { ...t.qrConfig, enabled: true };
 }
 
+/**
+ * How drafts become the API payload: the event's timezone, to read a tier's
+ * own times on its clock, and the key each sub-event draft saves under
+ * (lib/tier_groups resolveTierGroups). Without `tz` the tiers carry no
+ * times; without `keyOf`, no sub-event.
+ */
+export interface TierPayloadOpts {
+  tz?: string;
+  keyOf?: (localId: string | null | undefined) => string | null;
+}
+
 /** Convert drafts to the API payload shape. */
-export function tiersToPayload(tiers: TierDraft[]): TierInput[] {
+export function tiersToPayload(tiers: TierDraft[], opts: TierPayloadOpts = {}): TierInput[] {
   return tiers.map((t) => ({
     name: t.name.trim(),
     description: t.description?.trim() ? t.description.trim() : undefined,
     pricePaise: Math.round(parseFloat(t.priceRupees || '0') * 100),
     capacity: t.capacity?.trim() ? parseInt(t.capacity, 10) : null,
     qrTicketConfig: tierQrToPayload(t),
+    ...(opts.keyOf ? { groupKey: opts.keyOf(t.groupLocalId) } : {}),
+    ...(opts.tz ? tierTimesPayload(t, opts.tz) : {}),
   }));
+}
+
+/** A tier's own times as ISO strings on the event's clock, or both null. */
+function tierTimesPayload(t: TierDraft, tz: string): Pick<TierInput, 'startsAt' | 'endsAt'> {
+  if (!t.ownTime || !t.startsLocal || !t.endsLocal) return { startsAt: null, endsAt: null };
+  return { startsAt: localToTzIso(t.startsLocal, tz), endsAt: localToTzIso(t.endsLocal, tz) };
+}
+
+/**
+ * Why a tier's own times can't be saved, or null: both are needed, start
+ * first. Whether they fit inside the event is the API's to say, with the
+ * event's final dates in hand.
+ */
+export function tierTimesError(tiers: TierDraft[]): string | null {
+  for (const t of tiers) {
+    if (!t.ownTime) continue;
+    const label = t.name.trim() || 'A ticket tier';
+    if (!t.startsLocal || !t.endsLocal) return `${label}: set both a start and an end time, or untick "Runs at its own time".`;
+    if (t.startsLocal >= t.endsLocal) return `${label}: the start time must be before the end time.`;
+  }
+  return null;
 }
 
 /** Like {@link tiersToPayload} but keeps live-tier ids — the change-request
  *  payload shape, where an id means "update that tier in place". */
-export function tiersToChangeRequestPayload(tiers: TierDraft[]): (TierInput & { id?: string })[] {
+export function tiersToChangeRequestPayload(
+  tiers: TierDraft[],
+  opts: TierPayloadOpts = {},
+): (TierInput & { id?: string })[] {
   return tiers.map((t) => ({
     ...(t.id ? { id: t.id } : {}),
-    ...tiersToPayload([t])[0]!,
+    ...tiersToPayload([t], opts)[0]!,
   }));
 }
 
-/** Hydrate a draft from an event's tier (as returned by GET event). */
+/** Hydrate a draft from an event's tier (as returned by GET event); `tz`
+ *  shows its own times on the event's clock. */
 export function tierDraftFromApi(
-  t: Pick<EventTier, 'name' | 'description' | 'pricePaise' | 'capacity' | 'qrTicketConfig'> & {
-    id?: string;
-  },
+  t: Pick<EventTier, 'name' | 'description' | 'pricePaise' | 'capacity' | 'qrTicketConfig'> &
+    Partial<Pick<EventTier, 'groupKey' | 'startsAt' | 'endsAt'>> & {
+      id?: string;
+    },
+  tz?: string,
 ): TierDraft {
+  const timed = Boolean(t.startsAt && t.endsAt && tz);
   return {
     ...(t.id ? { id: t.id } : {}),
     name: t.name,
@@ -79,6 +131,11 @@ export function tierDraftFromApi(
     capacity: t.capacity == null ? '' : String(t.capacity),
     qrMode: t.qrTicketConfig == null ? 'inherit' : t.qrTicketConfig.enabled ? 'custom' : 'off',
     qrConfig: t.qrTicketConfig?.enabled ? t.qrTicketConfig : DEFAULT_QR_CONFIG,
+    // A saved sub-event's local id is its key (tierGroupDraftsFrom).
+    groupLocalId: t.groupKey ?? null,
+    ownTime: timed,
+    startsLocal: timed ? isoToTzLocal(t.startsAt!, tz!) : '',
+    endsLocal: timed ? isoToTzLocal(t.endsAt!, tz!) : '',
   };
 }
 
@@ -87,11 +144,21 @@ export function TiersEditor({
   onChange,
   currency,
   disabled,
+  groups,
+  tz,
+  timesHint,
 }: {
   value: TierDraft[];
   onChange: (next: TierDraft[]) => void;
   currency: CurrencyCode;
   disabled?: boolean;
+  /** The event's sub-events; each tier picks one when there are any. */
+  groups?: readonly TierGroupDraft[];
+  /** The event's timezone. Given = each tier may run at its own time. */
+  tz?: string;
+  /** A line under the time inputs (a recurring event's base tiers say their
+   *  times are set against the first date). */
+  timesHint?: string;
 }) {
   function update(i: number, patch: Partial<TierDraft>) {
     onChange(value.map((t, j) => (j === i ? { ...t, ...patch } : t)));
@@ -149,6 +216,52 @@ export function TiersEditor({
               onChange={(e) => update(i, { description: e.target.value })}
             />
           </div>
+          {groups && groups.some((g) => g.name.trim()) && (
+            <div className="sm:col-span-6">
+              <TierGroupSelect
+                groups={groups}
+                copy={EVENT_GROUP_COPY}
+                value={t.groupLocalId ?? null}
+                disabled={disabled}
+                onChange={(localId) => update(i, { groupLocalId: localId })}
+              />
+            </div>
+          )}
+          {tz && (
+            <div className="flex flex-col gap-2 sm:col-span-12">
+              <label className="flex items-center gap-2 text-sm text-[#334155]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(t.ownTime)}
+                  disabled={disabled}
+                  onChange={(e) => update(i, { ownTime: e.target.checked })}
+                />
+                Runs at its own time
+                <span className="text-xs text-[#94a3b8]">
+                  (inside the event; stops selling when it ends)
+                </span>
+              </label>
+              {t.ownTime && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Input
+                    label={`Starts (${tz})`}
+                    type="datetime-local"
+                    value={t.startsLocal ?? ''}
+                    disabled={disabled}
+                    onChange={(e) => update(i, { startsLocal: e.target.value })}
+                  />
+                  <Input
+                    label={`Ends (${tz})`}
+                    type="datetime-local"
+                    value={t.endsLocal ?? ''}
+                    disabled={disabled}
+                    onChange={(e) => update(i, { endsLocal: e.target.value })}
+                  />
+                  {timesHint && <p className="text-xs text-[#94a3b8] sm:col-span-2">{timesHint}</p>}
+                </div>
+              )}
+            </div>
+          )}
           <div className="sm:col-span-12">
             <TierQrModeControl
               mode={t.qrMode}

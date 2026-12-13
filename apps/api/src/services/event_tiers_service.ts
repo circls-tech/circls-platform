@@ -4,7 +4,7 @@
  * is draft (the caller — events_service — enforces draft). All write helpers take
  * a transaction handle so they compose inside the event create/update tx.
  */
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { eventBookingTickets } from '../db/schema/event_booking_tickets.js';
 import { eventTicketTiers, type EventTicketTier } from '../db/schema/event_ticket_tiers.js';
@@ -24,12 +24,62 @@ export interface TierInput {
   /** Per-tier QR override: null/omitted = inherit the event's config;
    *  `{ enabled: false }` = off for this tier; enabled = custom rules. */
   qrTicketConfig?: QrTicketConfig | null;
+  /** The sub-event (event `tierGroups` key) this tier sits under; null =
+   *  ungrouped. Omitted on a live edit = keep the tier's current one. */
+  groupKey?: string | null;
+  /** When this tier runs, inside the event's window; both null = the whole
+   *  event. Omitted on a live edit = keep the tier's current times. */
+  startsAt?: Date | null;
+  endsAt?: Date | null;
 }
 
 export interface TierWithRemaining extends EventTicketTier {
   sold: number;
   /** capacity - sold, or null when the tier is uncapped. */
   remaining: number | null;
+}
+
+/**
+ * Rename, reorder or regroup an event's tiers into sub-events: every live
+ * tier listed once, in display order, with its sub-event. Touches only each
+ * tier's group and order, never a price, time or capacity, and keeps the ids,
+ * so it is allowed on a live event.
+ */
+export async function regroupTiers(
+  tx: Tx,
+  eventId: string,
+  order: readonly { id: string; groupKey: string | null }[],
+): Promise<void> {
+  const live = await listTiers(tx, eventId);
+  const liveIds = new Set(live.map((t) => t.id));
+  const sentIds = new Set(order.map((t) => t.id));
+  if (sentIds.size !== order.length || sentIds.size !== liveIds.size || [...sentIds].some((id) => !liveIds.has(id))) {
+    throw new BadRequest(
+      "List every one of the event's ticket tiers exactly once",
+      'event_tiers_mismatch',
+      { expected: liveIds.size, received: order.length },
+    );
+  }
+  for (const [i, t] of order.entries()) {
+    await tx
+      .update(eventTicketTiers)
+      .set({ groupKey: t.groupKey, sortOrder: i })
+      .where(eq(eventTicketTiers.id, t.id));
+  }
+}
+
+/** Ungroup the live tiers whose sub-event is no longer among `keys`. */
+export async function ungroupMissingTierKeys(tx: Tx, eventId: string, keys: readonly string[]): Promise<void> {
+  await tx
+    .update(eventTicketTiers)
+    .set({ groupKey: null })
+    .where(
+      and(
+        eq(eventTicketTiers.eventId, eventId),
+        isNull(eventTicketTiers.deletedAt),
+        keys.length > 0 ? notInArray(eventTicketTiers.groupKey, [...keys]) : sql`true`,
+      ),
+    );
 }
 
 /** Live (non-deleted) tiers for an event, ordered for display. */
@@ -93,6 +143,9 @@ export async function replaceTiers(tx: Tx, eventId: string, tenantId: string, ti
         pricePaise: t.pricePaise,
         capacity: t.capacity ?? null,
         qrTicketConfig: t.qrTicketConfig ?? null,
+        groupKey: t.groupKey ?? null,
+        startsAt: t.startsAt ?? null,
+        endsAt: t.endsAt ?? null,
         sortOrder: i,
       })),
     )
@@ -155,6 +208,8 @@ export async function applyLiveTiers(
           pricePaise: t.pricePaise,
           capacity,
           qrTicketConfig: t.qrTicketConfig ?? null,
+          ...(t.groupKey !== undefined ? { groupKey: t.groupKey } : {}),
+          ...(t.startsAt !== undefined ? { startsAt: t.startsAt, endsAt: t.endsAt ?? null } : {}),
           sortOrder: i,
         })
         .where(eq(eventTicketTiers.id, t.id));
@@ -167,6 +222,9 @@ export async function applyLiveTiers(
         pricePaise: t.pricePaise,
         capacity: t.capacity ?? null,
         qrTicketConfig: t.qrTicketConfig ?? null,
+        groupKey: t.groupKey ?? null,
+        startsAt: t.startsAt ?? null,
+        endsAt: t.endsAt ?? null,
         sortOrder: i,
       });
     }

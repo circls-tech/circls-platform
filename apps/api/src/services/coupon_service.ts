@@ -16,6 +16,7 @@ import { arenas } from '../db/schema/arenas.js';
 import { couponRedemptions } from '../db/schema/coupon_redemptions.js';
 import { writeAudit, type AuditCtx } from '../lib/audit.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
+import { tierSaleEnded } from '../lib/event_tier_times.js';
 import { isUniqueViolation } from '../db/errors.js';
 
 /** The item being purchased, used for scope matching. */
@@ -318,6 +319,11 @@ export async function priceItem(req:
           throw new BadRequest('Unknown ticket tier for this event', 'bad_request');
         }
         if (line.quantity <= 0) throw new BadRequest('Quantity must be positive', 'bad_request');
+        // Same cutoff as the booking itself (booking_service.claimEventSeats),
+        // so the checkout says so before the buyer tries to pay.
+        if (tierSaleEnded(tier, ev)) {
+          throw new Conflict(`${tier.name} has ended`, 'event_tier_ended', { tierId: tier.id });
+        }
         basePaise += tier.pricePaise * line.quantity;
       }
       return {

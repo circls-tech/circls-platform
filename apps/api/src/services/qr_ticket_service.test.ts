@@ -13,7 +13,7 @@ import {
   users,
   venues,
 } from '../db/schema/index.js';
-import { bookEvent, prepareOnlineBookingWithPayment } from './booking_service.js';
+import { addExternalEventRegistration, bookEvent, prepareOnlineBookingWithPayment } from './booking_service.js';
 import { cancelPaidBooking } from './cancellation_service.js';
 import { cancelEvent } from './events_service.js';
 import { purchaseMembership } from './memberships_service.js';
@@ -293,13 +293,15 @@ describe.skipIf(!runIntegration)('qr_ticket_service', () => {
       { ...QR_ON, validUntilOffsetMin: 30 },
       { startsAt: new Date('2020-01-01T10:00:00Z'), endsAt: new Date('2020-01-01T12:00:00Z') },
     );
-    const pRes = await bookEvent(past.event.id, { userId }, null, [
-      { tierId: past.tier.id, quantity: 1 },
-    ]);
+    // An ended event no longer sells online, so the desk records this one.
+    const pRes = await addExternalEventRegistration({ tenantId, actorUserId: userId }, past.event.id, {
+      name: 'Came in 2020',
+      lines: [{ tierId: past.tier.id, quantity: 1 }],
+    });
     const [pTicket] = await db
       .select()
       .from(qrTickets)
-      .where(sql`booking_id = ${pRes.booking.id}`);
+      .where(sql`booking_id = ${pRes.bookingId}`);
     const pScan = await validateQrTicket({ tenantId, actorUserId: userId }, pTicket!.code);
     expect(pScan.outcome).toBe('expired');
   });

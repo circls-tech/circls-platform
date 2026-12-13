@@ -32,6 +32,10 @@ export const qrTickets = pgTable('qr_tickets', {
   bookingId: uuid('booking_id'),
   /** Set for membership tickets (with or without a synthetic booking). */
   userMembershipId: uuid('user_membership_id'),
+  /** The event tier an event pass was issued for, so a change to the tier's
+   *  or the event's times can move the pass's window. Null for passes issued
+   *  before tiers were recorded and for every non-event pass. Not an FK. */
+  eventTierId: uuid('event_tier_id'),
   itemType: bookingItemType('item_type').notNull(),
   /** Door-staff label: tier name, arena name, or membership (+ tier) name. */
   label: text('label'),

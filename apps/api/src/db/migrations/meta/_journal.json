@@ -617,6 +617,13 @@
       "when": 1785946800000,
       "tag": "0089_cancel_abandoned_membership_passes",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1786026800000,
+      "tag": "0090_event_sub_events_tier_times",
+      "breakpoints": true
     }
   ]
 }

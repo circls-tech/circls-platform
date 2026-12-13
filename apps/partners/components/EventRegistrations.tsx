@@ -1,7 +1,15 @@
 'use client';
 
 import { Fragment, useState } from 'react';
-import type { EventBooking, EventQuestion, EventTier, QrScanResult } from '@/lib/api/types';
+import type {
+  EventBooking,
+  EventBookingTicketLine,
+  EventQuestion,
+  EventTier,
+  MembershipTierGroup,
+  QrScanResult,
+} from '@/lib/api/types';
+import { tierDisplayName, tierTimeLabel } from './EventTierList';
 import { useCancelBookingWithReason, useMyRole, useRefundPreview } from '@/lib/api/queries';
 import { useValidateQrTicket } from '@/lib/api/qr';
 import {
@@ -34,9 +42,26 @@ function fmt(iso: string, tz: string) {
   }).format(new Date(iso));
 }
 
+/** How one ticket line reads: "Singles ×2", or with its sub-event and own time. */
+type TicketLabeler = (t: EventBookingTicketLine) => string;
+
+const plainTicket: TicketLabeler = (t) => `${t.tierName} ×${t.quantity}`;
+
+/**
+ * "Singles (Sub-event A, 09:00–11:00, 1 Jun) ×2": a ticket line with the
+ * sub-event it is under and its tier's own time, when it has them.
+ */
+export function ticketLabeler(groups: readonly MembershipTierGroup[], tz: string): TicketLabeler {
+  const names = new Map(groups.map((g) => [g.key, g.name]));
+  return (t) => {
+    const extra = [t.groupKey ? names.get(t.groupKey) : null, tierTimeLabel(t, tz)].filter(Boolean);
+    return `${t.tierName}${extra.length > 0 ? ` (${extra.join(', ')})` : ''} ×${t.quantity}`;
+  };
+}
+
 /** "General ×2, VIP ×1" — one entry per ticket line of the booking. */
-function ticketsLabel(b: EventBooking, separator = ', '): string {
-  return b.tickets.map((t) => `${t.tierName} ×${t.quantity}`).join(separator);
+function ticketsLabel(b: EventBooking, separator = ', ', label: TicketLabeler = plainTicket): string {
+  return b.tickets.map(label).join(separator);
 }
 
 /** Answers of a booking (answers are optional — questions may not be asked). */
@@ -62,7 +87,12 @@ function answerColumns(rows: EventBooking[]): { questionId: string; label: strin
   return cols;
 }
 
-function bookingsToCsv(rows: EventBooking[], tz: string, currency: CurrencyCode): string {
+function bookingsToCsv(
+  rows: EventBooking[],
+  tz: string,
+  currency: CurrencyCode,
+  label: TicketLabeler = plainTicket,
+): string {
   const answerCols = answerColumns(rows);
   return toCsv(
     [
@@ -82,7 +112,7 @@ function bookingsToCsv(rows: EventBooking[], tz: string, currency: CurrencyCode)
       b.customerName ?? '',
       b.customerEmail ?? '',
       b.customerPhone ?? '',
-      ticketsLabel(b, '; '),
+      ticketsLabel(b, '; ', label),
       checkInCount(b),
       b.status,
       b.paymentMethod === 'external' ? 'External' : (b.totalPaise / 100).toFixed(2),
@@ -106,6 +136,8 @@ interface RegistrationsTableProps {
   currency: CurrencyCode;
   /** Basename for the downloaded file, e.g. `summer-cup-registered`. */
   csvName: string;
+  /** How a ticket line reads (its sub-event and own time, when it has them). */
+  labelTicket?: TicketLabeler;
   /** Status differs per row only in the registered table; hide it for cancelled. */
   showStatus: boolean;
   /** When set, each row gets a Cancel action (registered table only). */
@@ -157,6 +189,7 @@ function RegistrationsTable({
   tz,
   currency,
   csvName,
+  labelTicket = plainTicket,
   showStatus,
   onCancel,
   cancellingId,
@@ -188,7 +221,7 @@ function RegistrationsTable({
             size="sm"
             disabled={!hasRows}
             title={hasRows ? `Download ${title.toLowerCase()} as CSV` : 'Nothing to download'}
-            onClick={() => downloadCsv(bookingsToCsv(rows, tz, currency), `${csvName}.csv`)}
+            onClick={() => downloadCsv(bookingsToCsv(rows, tz, currency, labelTicket), `${csvName}.csv`)}
           >
             Download CSV
           </Button>
@@ -277,8 +310,8 @@ function RegistrationsTable({
                     {b.tickets.length > 0 ? (
                       <span className="flex flex-col gap-0.5">
                         {b.tickets.map((t) => (
-                          <span key={t.tierName} className="whitespace-nowrap">
-                            {t.tierName} ×{t.quantity}
+                          <span key={t.tierId ?? t.tierName} className="whitespace-nowrap">
+                            {labelTicket(t)}
                           </span>
                         ))}
                       </span>
@@ -441,6 +474,8 @@ export interface EventRegistrationsProps {
   tz: string;
   /** Display currency for amounts (see lib/currency). */
   currency: CurrencyCode;
+  /** The event's sub-events, to name each ticket's (absent = none). */
+  tierGroups?: MembershipTierGroup[];
   /** Whether the walk-in form is open. Omit to let this component own it;
    *  pass it when a Reception button elsewhere on the page opens the desk. */
   walkInOpen?: boolean;
@@ -462,9 +497,11 @@ export function EventRegistrations({
   canAddRegistration,
   tz,
   currency,
+  tierGroups,
   walkInOpen,
   onWalkInOpenChange,
 }: EventRegistrationsProps) {
+  const labelTicket = ticketLabeler(tierGroups ?? [], tz);
   const cancel = useCancelBookingWithReason();
   // Controlled when a Reception button owns the state, uncontrolled otherwise,
   // so the venue-scoped copy of this page keeps working untouched.
@@ -551,7 +588,7 @@ export function EventRegistrations({
           tenantId={tenantId}
           eventId={eventId}
           eventName={eventName}
-          tiers={tiers}
+          tiers={tiers.map((t) => ({ ...t, name: tierDisplayName(t, tierGroups) }))}
           questions={questions}
           currency={currency}
           onClose={() => setAddingRegistration(false)}
@@ -565,6 +602,7 @@ export function EventRegistrations({
         tz={tz}
         currency={currency}
         csvName={`${slug}-registered`}
+        labelTicket={labelTicket}
         showStatus
         onCancel={canCancel ? setPendingCancel : undefined}
         cancellingId={cancel.isPending ? cancel.variables?.bookingId ?? null : null}
@@ -617,6 +655,7 @@ export function EventRegistrations({
         tz={tz}
         currency={currency}
         csvName={`${slug}-cancelled`}
+        labelTicket={labelTicket}
         showStatus={false}
       />
 

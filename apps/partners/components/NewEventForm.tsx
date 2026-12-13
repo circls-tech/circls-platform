@@ -19,7 +19,15 @@ import { applyAddressSuggestion } from '@/lib/address_suggestion';
 import { AddressAutocomplete } from '@/components/AddressAutocomplete';
 import { CityDidYouMean } from '@/components/CityDidYouMean';
 import { MapPinPicker } from '@/components/MapPinPicker';
-import { TiersEditor, emptyTier, tiersToPayload, type TierDraft } from '@/components/TiersEditor';
+import {
+  TiersEditor,
+  emptyTier,
+  tierTimesError,
+  tiersToPayload,
+  type TierDraft,
+} from '@/components/TiersEditor';
+import { EVENT_GROUP_COPY, TierGroupsFields } from '@/components/MembershipTierGroups';
+import { resolveTierGroups, type TierGroupDraft } from '@/lib/tier_groups';
 import { EventQuestionsEditor } from '@/components/EventQuestionsEditor';
 import {
   hasChoiceQuestionWithoutOptions,
@@ -76,6 +84,8 @@ interface EventFields {
   startsAtLocal: string;
   endsAtLocal: string;
   tiers: TierDraft[];
+  /** Sub-events. Absent from a form autosaved before they existed. */
+  tierGroups?: TierGroupDraft[];
   questions: QuestionDraft[];
   qrConfig: QrTicketConfig | null;
   maxPerUser: string | null;
@@ -102,6 +112,7 @@ function eventFieldsFrom(seed: DuplicateDraft | null, startAt: EventStartAt | un
     startsAtLocal: '',
     endsAtLocal: '',
     tiers: seed?.tiers ?? [emptyTier()],
+    tierGroups: seed?.tierGroups ?? [],
     questions: seed?.questions ?? [],
     qrConfig: seed?.qrConfig ?? null,
     maxPerUser: seed?.maxPerUser ?? null,
@@ -181,6 +192,7 @@ export function NewEventForm({
     if (!canPreview) setPreviewOpen(false);
   }, [canPreview]);
   const [tiers, setTiers] = useState<TierDraft[]>(initial.tiers);
+  const [tierGroups, setTierGroups] = useState<TierGroupDraft[]>(initial.tierGroups ?? []);
   const [questions, setQuestions] = useState<QuestionDraft[]>(initial.questions);
   const [qrConfig, setQrConfig] = useState<QrTicketConfig | null>(initial.qrConfig);
   // null = no per-customer ticket limit; else the count input's string value.
@@ -215,6 +227,7 @@ export function NewEventForm({
     startsAtLocal,
     endsAtLocal,
     tiers,
+    tierGroups,
     questions,
     qrConfig,
     maxPerUser,
@@ -306,6 +319,11 @@ export function NewEventForm({
       setErr('Give every ticket tier a name, or remove the empty ones.');
       return;
     }
+    const timesErr = tierTimesError(namedTiers);
+    if (timesErr) {
+      setErr(timesErr);
+      return;
+    }
     if (hasChoiceQuestionWithoutOptions(questions)) {
       setErr('Give every choice question at least 2 options.');
       return;
@@ -320,8 +338,9 @@ export function NewEventForm({
     }
 
     const isWeekly = recurrence.mode === 'weekly';
+    const { groups: resolvedGroups, keyOf } = resolveTierGroups(tierGroups);
     const occurrences = isWeekly
-      ? occurrencePayloads(recurrence, tzForVenue, localToTzIso)
+      ? occurrencePayloads(recurrence, tzForVenue, localToTzIso, keyOf)
       : undefined;
     if (isWeekly) {
       if (!recurrence.until) {
@@ -344,14 +363,28 @@ export function NewEventForm({
       name,
       ...(description ? { description } : {}),
       ...(occurrences
-        ? { occurrences }
+        ? {
+            occurrences,
+            // The date the tiers' own times were set against: the API moves
+            // them from here to each date, even when this one is skipped or
+            // isn't one of the repeat days.
+            ...(startsAtLocal && endsAtLocal
+              ? {
+                  startsAt: localToTzIso(startsAtLocal, effectiveTz),
+                  endsAt: localToTzIso(endsAtLocal, effectiveTz),
+                }
+              : {}),
+          }
         : startsAtLocal && endsAtLocal
           ? {
               startsAt: localToTzIso(startsAtLocal, effectiveTz),
               endsAt: localToTzIso(endsAtLocal, effectiveTz),
             }
           : {}),
-      tiers: tiersToPayload(namedTiers),
+      // A recurring event's base tier times are set against its first date;
+      // the API moves them to each later date.
+      tiers: tiersToPayload(namedTiers, { tz: effectiveTz, keyOf }),
+      tierGroups: resolvedGroups,
       questions: questionsToPayload(questions),
       maxPerUser: maxPerUserToPayload(maxPerUser),
       qrTicketConfig: qrConfig,
@@ -539,9 +572,31 @@ export function NewEventForm({
             }
             baseTiers={tiers}
             currency={currency}
+            groups={tierGroups}
+            tzFor={tzForVenue}
           />
 
-          <TiersEditor value={tiers} onChange={setTiers} currency={currency} />
+          <TierGroupsFields
+            value={tierGroups}
+            copy={EVENT_GROUP_COPY}
+            onChange={(next, removed) => {
+              setTierGroups(next);
+              if (removed) {
+                setTiers((ts) => ts.map((t) => (t.groupLocalId === removed ? { ...t, groupLocalId: null } : t)));
+              }
+            }}
+          />
+
+          <TiersEditor
+            value={tiers}
+            onChange={setTiers}
+            currency={currency}
+            groups={tierGroups}
+            tz={effectiveTz}
+            {...(recurrence.mode === 'weekly'
+              ? { timesHint: 'Set these on the first date; every later date gets the same times.' }
+              : {})}
+          />
 
           <EventQuestionsEditor value={questions} onChange={setQuestions} />
 
@@ -621,6 +676,7 @@ export function NewEventForm({
           startsAt: startsAtLocal ? localToTzIso(startsAtLocal, effectiveTz) : '',
           endsAt: endsAtLocal ? localToTzIso(endsAtLocal, effectiveTz) : '',
           tiers,
+          tierGroups,
           maxPerUser: maxPerUserToPayload(maxPerUser),
           venue: scope === 'venue' ? selectedVenue : null,
           ...(scope === 'standalone'

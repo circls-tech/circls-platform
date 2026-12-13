@@ -32,6 +32,7 @@ import {
   type RegistrationAnswerInput,
 } from './event_registration_questions_service.js';
 import { eventTicketTiers } from '../db/schema/event_ticket_tiers.js';
+import { tierSaleEnded } from '../lib/event_tier_times.js';
 
 /** One ticket-tier line in an event booking: which tier and how many seats. */
 export interface EventLine {
@@ -624,7 +625,9 @@ export async function addExternalEventRegistration(
 
     // No userId: this attendee has no circls account, so the per-person cap
     // cannot be attributed to them. Per-tier capacity still applies.
-    const { lineValues } = await claimEventSeats(tx, ev, input.lines, null);
+    // The desk may record a registration after a tier has ended (someone who
+    // paid at the door), so the sell-by cutoff is not applied here.
+    const { lineValues } = await claimEventSeats(tx, ev, input.lines, null, { stopAtTierEnd: false });
 
     const payCtx = await resolvePaymentContext({ venueId: ev.venueId, tenantId: ev.tenantId }, tx);
 
@@ -706,6 +709,8 @@ async function claimEventSeats(
   ev: typeof events.$inferSelect,
   lines: EventLine[],
   userId: string | null,
+  /** Refuse a tier that has ended (its own end, else the event's). */
+  opts: { stopAtTierEnd: boolean },
 ): Promise<{
   basePaise: number;
   lineValues: { tierId: string; quantity: number; unitPricePaise: number }[];
@@ -785,6 +790,11 @@ async function claimEventSeats(
     const tier = tierById.get(line.tierId);
     if (!tier) throw new BadRequest('Unknown ticket tier for this event', 'bad_request');
     if (line.quantity <= 0) throw new BadRequest('Quantity must be positive', 'bad_request');
+    // A tier sells until it ends: a sub-event that ran this morning stops
+    // selling while this afternoon's keeps going.
+    if (opts.stopAtTierEnd && tierSaleEnded(tier, ev)) {
+      throw new Conflict(`${tier.name} has ended`, 'event_tier_ended', { tierId: tier.id });
+    }
     if (tier.capacity !== null) {
       const [row] = await tx
         .select({ sold: sql<number>`coalesce(sum(${eventBookingTickets.quantity}), 0)::int` })
@@ -855,7 +865,7 @@ export async function bookEvent(
       throw new BadRequest('Duplicate ticket tier in request', 'bad_request');
     }
 
-    const { basePaise, lineValues } = await claimEventSeats(tx, ev, lines, customer.userId);
+    const { basePaise, lineValues } = await claimEventSeats(tx, ev, lines, customer.userId, { stopAtTierEnd: true });
 
     // Gateway + currency follow the event's venue country (fallback: tenant).
     const payCtx = await resolvePaymentContext(

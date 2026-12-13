@@ -4,6 +4,7 @@ import { visibilityFromApi, type VisibilityDraft } from '@/components/EventVisib
 import type { PostBookingRedirect, QrTicketConfig, VenueEvent } from '@/lib/api/types';
 import type { PinCoords } from '@/lib/map_view';
 import { questionDraftFromApi, type QuestionDraft } from './questions';
+import { tierGroupDraftsFrom, type TierGroupDraft } from '@/lib/tier_groups';
 
 /** Standalone-address form fields hydrated from an event (as returned by GET). */
 export interface AddressDraft {
@@ -59,6 +60,7 @@ export interface DuplicateDraft {
   name: string;
   description: string;
   tiers: TierDraft[];
+  tierGroups: TierGroupDraft[];
   questions: QuestionDraft[];
   maxPerUser: string | null;
   qrConfig: QrTicketConfig | null;
@@ -79,11 +81,13 @@ export function duplicateDraftFromEvent(source: VenueEvent): DuplicateDraft {
     address: addressDraftFromApi(source),
     name: source.name,
     description: source.description ?? '',
-    // Live tier ids are dropped: a copy gets tiers of its own.
+    // Live tier ids are dropped: a copy gets tiers of its own. Their own
+    // times go too, with the dates they sat inside; sub-events stay.
     tiers:
       source.tiers.length > 0
         ? source.tiers.map(({ id: _id, ...t }) => tierDraftFromApi(t))
         : [emptyTier()],
+    tierGroups: tierGroupDraftsFrom(source.tierGroups),
     questions: (source.questions ?? []).map(questionDraftFromApi),
     maxPerUser: maxPerUserFromApi(source.maxPerUser),
     qrConfig: source.qrTicketConfig,

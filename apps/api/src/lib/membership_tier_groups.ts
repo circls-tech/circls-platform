@@ -1,4 +1,7 @@
 /**
+ * Tier groups. Written for a membership's plan groups and shared with an
+ * event's sub-events, which have the same shape and rules.
+ *
  * Plan groups on a membership: the partner names a few groups ("Day Passes",
  * "Punch Passes", …) and puts each plan (tier) in one, so customers pick from
  * a tab per group instead of one long list. Groups live in
@@ -46,15 +49,21 @@ export const tierGroupsField = z
     });
   });
 
-/** Throws when a plan names a group the membership doesn't have. */
+/**
+ * Throws when a tier names a group its listing doesn't have: a membership's
+ * plan group, or (`kind: 'event'`) an event's sub-event.
+ */
 export function assertKnownGroupKeys(
   groups: readonly MembershipTierGroup[],
   groupKeys: readonly (string | null | undefined)[],
+  kind: 'membership' | 'event' = 'membership',
 ): void {
   const known = new Set(groups.map((g) => g.key));
   for (const key of groupKeys) {
     if (key != null && !known.has(key)) {
-      throw new BadRequest(`There is no plan group "${key}"`, 'membership_tier_group_unknown', { groupKey: key });
+      throw kind === 'event'
+        ? new BadRequest(`There is no sub-event "${key}"`, 'event_tier_group_unknown', { groupKey: key })
+        : new BadRequest(`There is no plan group "${key}"`, 'membership_tier_group_unknown', { groupKey: key });
     }
   }
 }

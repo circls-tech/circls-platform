@@ -41,13 +41,15 @@ export interface MembershipBenefits {
  * plan joins one through `membership_tiers.group_key`. Presentation only, so
  * it can change while the membership is live.
  */
-export interface MembershipTierGroup {
+export interface TierGroup {
   /** Stable within the membership; plans reference it, links use it (?tab=). */
   key: string;
   name: string;
   /** One line on who the group is for. */
   tagline: string | null;
 }
+/** A membership's plan group; events use the same shape for sub-events. */
+export type MembershipTierGroup = TierGroup;
 
 export const memberships = pgTable('memberships', {
   id: uuidPk(),

@@ -19,7 +19,15 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { parseTstzRange } from '../lib/tstzrange.js';
 import { db } from '../db/client.js';
-import { bookings, events, payments, slots, userMemberships } from '../db/schema/index.js';
+import {
+  bookings,
+  eventBookingTickets,
+  eventTicketTiers,
+  events,
+  payments,
+  slots,
+  userMemberships,
+} from '../db/schema/index.js';
 import { Conflict, NotFound } from '../lib/errors.js';
 import { type AuditCtx, writeAudit } from '../lib/audit.js';
 import { getGateway, isGatewayProvider, type PaymentProviderId } from '../lib/gateway.js';
@@ -124,17 +132,30 @@ async function loadCancellationInputs(
       .limit(1);
     slotStart = s?.startsAt ? new Date(s.startsAt) : null;
   }
-  // Event bookings carry no time_range and no slots — the event's start
-  // instant plays the slot-start role for the refund-policy tiers.
+  // Event bookings carry no time_range and no slots — the start of what was
+  // booked plays the slot-start role for the refund-policy tiers: the
+  // earliest of its tiers' own times (a sub-event at 9am), else the event's.
   if (!slotStart && booking.itemType === 'event') {
     const eventId = (booking.itemData as { eventId?: string } | null)?.eventId;
     if (eventId) {
-      const [ev] = await exec
-        .select({ startsAt: events.startsAt })
-        .from(events)
-        .where(eq(events.id, eventId))
-        .limit(1);
-      slotStart = ev?.startsAt ?? null;
+      // An untimed line runs from the event's start, which is never later
+      // than a timed tier's, so the minimum over both is the answer.
+      const [first] = await exec
+        .select({ startsAt: sql<string | null>`min(coalesce(${eventTicketTiers.startsAt}, ${events.startsAt}))::text` })
+        .from(eventBookingTickets)
+        .innerJoin(eventTicketTiers, eq(eventTicketTiers.id, eventBookingTickets.tierId))
+        .innerJoin(events, eq(events.id, eventTicketTiers.eventId))
+        .where(eq(eventBookingTickets.bookingId, bookingId));
+      if (first?.startsAt) {
+        slotStart = new Date(first.startsAt);
+      } else {
+        const [ev] = await exec
+          .select({ startsAt: events.startsAt })
+          .from(events)
+          .where(eq(events.id, eventId))
+          .limit(1);
+        slotStart = ev?.startsAt ?? null;
+      }
     }
   }
   // Membership purchases carry no time_range and no slots either. The
