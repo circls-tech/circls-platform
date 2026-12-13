@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/lib/firebase/auth_context';
 import { apiFetch } from './client';
+import type { AddOnInput } from '@/lib/add_ons';
 import type {
   EventBooking,
   EventQuestion,
@@ -109,6 +110,8 @@ export interface CreateTenantEventInput {
   tiers: TierInput[];
   /** Ordered sub-events the tiers' `groupKey`s point at; omit for none. */
   tierGroups?: MembershipTierGroup[];
+  /** Extras sold with the tickets; `tierIndexes` point into `tiers`. */
+  addOns?: AddOnInput[];
   /** Registration questions consumers answer at booking; omit for none. */
   questions?: EventQuestionInput[];
   /** Per-customer ticket cap for the whole event (all tiers); null/omitted = no limit. */
@@ -252,6 +255,8 @@ export interface UpdateEventInput {
   tiers?: TierInput[];
   /** Replace the sub-events (draft only; a live event uses `useRegroupEvent`). */
   tierGroups?: MembershipTierGroup[];
+  /** Set the add-ons (draft only; a live event uses a change request). */
+  addOns?: AddOnInput[];
   /** Replace-all registration questions (draft only; [] clears). */
   questions?: EventQuestionInput[];
   /** Re-scope the event: a venue id → venue-scoped; null → standalone. */
@@ -517,6 +522,8 @@ export interface EventChangeRequestInput {
   coordsPlaceId?: string | null;
   tzName?: string;
   tiers?: ChangeRequestTierInput[];
+  /** The add-ons as proposed: `id` = update in place, none = add, left out = remove. */
+  addOns?: AddOnInput[];
 }
 
 export interface EventChangeRequest {

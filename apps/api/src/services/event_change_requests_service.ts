@@ -25,6 +25,7 @@ import { writeAudit, type AuditCtx } from '../lib/audit.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
 import { assertKnownGroupKeys } from '../lib/membership_tier_groups.js';
 import { tierTimesProblem } from '../lib/event_tier_times.js';
+import { listAddOnsWithRemaining, type AddOnWithRemaining } from './add_ons_service.js';
 import {
   listTiers,
   listTiersWithRemaining,
@@ -53,6 +54,7 @@ const PATCH_KEYS = [
   'coordsPlaceId',
   'tzName',
   'tiers',
+  'addOns',
 ] as const;
 
 const LOCATION_KEYS = new Set(['venueId', 'addressJson', 'lat', 'lng', 'coordsPlaceId', 'tzName']);
@@ -99,6 +101,7 @@ function toUpdatePatch(patch: EventChangeRequestPatch): UpdateEventPatch {
   if (patch.coordsPlaceId !== undefined) out.coordsPlaceId = patch.coordsPlaceId;
   if (patch.tzName !== undefined) out.tzName = patch.tzName;
   if (patch.tiers !== undefined) out.tiers = patch.tiers.map(toLiveTierInput);
+  if (patch.addOns !== undefined) out.addOns = patch.addOns;
   return out;
 }
 
@@ -121,6 +124,27 @@ async function validatePatchAgainstEvent(
   event: Event,
   patch: EventChangeRequestPatch,
 ): Promise<void> {
+  if (patch.addOns !== undefined) {
+    // Fail fast on what the apply would refuse: a tier position past the end
+    // of the tier list, an unknown add-on, or stock below what was sold.
+    const tierCount = patch.tiers?.length ?? (await listTiers(database, event.id)).length;
+    const live = await listAddOnsWithRemaining(database, { eventId: event.id });
+    const liveById = new Map(live.map((a) => [a.id, a]));
+    for (const a of patch.addOns) {
+      if (a.tierIndexes?.some((i) => i >= tierCount)) {
+        throw new BadRequest(`${a.name} is offered with a ticket tier that doesn't exist`, 'add_on_tier_unknown');
+      }
+      if (!a.id) continue;
+      const was = liveById.get(a.id);
+      if (!was) throw new BadRequest('Unknown add-on for this event', 'bad_request', { addOnId: a.id });
+      if (a.stock != null && a.stock < was.sold) {
+        throw new Conflict(`${a.name}: stock can't go below the ${was.sold} already sold`, 'add_on_stock_below_sold', {
+          addOnId: a.id,
+          sold: was.sold,
+        });
+      }
+    }
+  }
   // Change requests are for published events, which always carry both dates;
   // a draft never gets here (it is edited directly).
   const startsAt = patch.startsAt !== undefined ? new Date(patch.startsAt) : requireDates(event).startsAt;
@@ -216,6 +240,16 @@ async function buildSnapshot(
       snapshot.lng = event.lng;
     }
     snapshot.tzName = event.tzName;
+  }
+  if (patch.addOns !== undefined) {
+    snapshot.addOns = (await listAddOnsWithRemaining(database, { eventId: event.id })).map((a) => ({
+      id: a.id,
+      name: a.name,
+      pricePaise: a.pricePaise,
+      stock: a.stock,
+      maxPerOrder: a.maxPerOrder,
+      tierIds: a.tierIds,
+    }));
   }
   if (patch.tiers !== undefined) {
     const live = await listTiers(database, event.id);
@@ -454,6 +488,8 @@ export interface ChangeRequestDetail {
     /** Current live tiers with sold counts — shows the admin what a removal
      *  or capacity decrease is up against. */
     tiers: TierWithRemaining[];
+    /** Current live add-ons with sold counts, for the add-on diff. */
+    addOns: AddOnWithRemaining[];
   };
 }
 
@@ -475,6 +511,7 @@ export async function getChangeRequestDetail(id: string): Promise<ChangeRequestD
 
   const { request, event } = row;
   const tiers = await listTiersWithRemaining(db, event.id);
+  const addOns = await listAddOnsWithRemaining(db, { eventId: event.id });
   const currentVenue = event.venueId ? await getVenueById(event.venueId) : undefined;
   const proposedVenue = request.patch.venueId ? await getVenueById(request.patch.venueId) : undefined;
 
@@ -502,6 +539,7 @@ export async function getChangeRequestDetail(id: string): Promise<ChangeRequestD
       lng: event.lng,
       tzName: event.tzName,
       tiers,
+      addOns,
     },
   };
 }

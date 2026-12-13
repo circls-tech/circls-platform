@@ -1,3 +1,4 @@
+import { addOnsField } from '../lib/add_ons.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { BadRequest, NotFound } from '../lib/errors.js';
@@ -134,6 +135,7 @@ const createSchema = z
     benefits: benefitsSchema.optional(),
     tiers: createTiersField.optional(),
     tierGroups: tierGroupsField.optional(),
+    addOns: addOnsField.optional(),
     qrTicketConfig: qrTicketConfigSchema.optional(),
   })
   .refine(
@@ -155,6 +157,8 @@ const updateSchema = z.object({
   benefits: benefitsSchema.optional(),
   tiers: tiersField.optional(),
   tierGroups: tierGroupsField.optional(),
+  // Editable with the tiers (not while the plan is live).
+  addOns: addOnsField.optional(),
   qrTicketConfig: qrTicketConfigSchema.optional(),
 });
 
@@ -206,6 +210,7 @@ export const membershipRoutes: FastifyPluginAsync = async (app) => {
       ...(parsed.data.draft !== undefined ? { draft: parsed.data.draft } : {}),
       ...(parsed.data.tiers ? { tiers: parsed.data.tiers.map(tierToInput) } : {}),
       ...(parsed.data.tierGroups ? { tierGroups: parsed.data.tierGroups } : {}),
+      ...(parsed.data.addOns ? { addOns: parsed.data.addOns } : {}),
       ...(parsed.data.pricePaise !== undefined ? { pricePaise: parsed.data.pricePaise } : {}),
       ...(parsed.data.durationDays !== undefined ? { durationDays: parsed.data.durationDays } : {}),
       ...(parsed.data.benefits !== undefined ? { benefits: coerceBenefits(parsed.data.benefits) } : {}),
@@ -243,6 +248,7 @@ export const membershipRoutes: FastifyPluginAsync = async (app) => {
     if (parsed.data.benefits !== undefined) patch.benefits = coerceBenefits(parsed.data.benefits);
     if (parsed.data.tiers !== undefined) patch.tiers = parsed.data.tiers.map(tierToInput);
     if (parsed.data.tierGroups !== undefined) patch.tierGroups = parsed.data.tierGroups;
+    if (parsed.data.addOns !== undefined) patch.addOns = parsed.data.addOns;
     if (parsed.data.qrTicketConfig !== undefined)
       patch.qrTicketConfig = toQrTicketConfig(parsed.data.qrTicketConfig);
     return updateMembership({ tenantId, actorUserId: user.id }, id, patch);

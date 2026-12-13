@@ -39,6 +39,7 @@ import type { EventChangeRequestPatch } from '../db/schema/event_change_requests
 import type { TierInput } from '../services/event_tiers_service.js';
 import { tierGroupKeySchema, tierGroupsField } from '../lib/membership_tier_groups.js';
 import { shiftTierTimes } from '../lib/event_tier_times.js';
+import { addOnsField } from '../lib/add_ons.js';
 import {
   MAX_EVENT_QUESTIONS,
   MAX_OPTION_LENGTH,
@@ -191,6 +192,7 @@ const createEventSchema = z
     endsAt: z.string().datetime().optional(),
     tiers: createTiersField,
     tierGroups: tierGroupsField.optional(),
+    addOns: addOnsField.optional(),
     questions: questionsField.optional(),
     maxPerUser: maxPerUserField,
     qrTicketConfig: qrTicketConfigSchema.optional(),
@@ -224,6 +226,7 @@ const createTenantEventSchema = z
     endsAt: z.string().datetime().optional(),
     tiers: createTiersField,
     tierGroups: tierGroupsField.optional(),
+    addOns: addOnsField.optional(),
     questions: questionsField.optional(),
     maxPerUser: maxPerUserField,
     qrTicketConfig: qrTicketConfigSchema.optional(),
@@ -268,6 +271,9 @@ const updateEventSchema = z.object({
   // Draft-only, like `tiers`: replaces the sub-events. A live event regroups
   // through PUT …/tier-groups.
   tierGroups: tierGroupsField.optional(),
+  // Draft-only, like `tiers`; a live event changes its add-ons through a
+  // change request.
+  addOns: addOnsField.optional(),
   questions: questionsField.optional(),
   maxPerUser: maxPerUserField,
   qrTicketConfig: qrTicketConfigSchema.optional(),
@@ -306,6 +312,7 @@ const changeRequestSchema = z
     coordsPlaceId: placeIdSchema.nullable().optional(),
     tzName: z.string().min(1).optional(),
     tiers: z.array(liveTierSchema).min(1).max(20).optional(),
+    addOns: addOnsField.optional(),
   })
   .refine((d) => Object.values(d).some((v) => v !== undefined), {
     message: 'A change request needs at least one field',
@@ -377,6 +384,16 @@ async function resolveOccurrences(
       startsAt: new Date(occ.startsAt),
       endsAt: new Date(occ.endsAt),
       tiers: occ.tiers ? occ.tiers.map(tierToInput) : base.tiers.map((t) => shiftTierTimes(t, delta)),
+      // A date with its own tiers: an add-on limited to tiers it doesn't have
+      // keeps the ones it does, else is offered with every tier of that date.
+      ...(occ.tiers && base.addOns
+        ? {
+            addOns: base.addOns.map((a) => {
+              const kept = a.tierIndexes?.filter((i) => i < occ.tiers!.length) ?? null;
+              return { ...a, tierIndexes: kept && kept.length > 0 ? kept : null };
+            }),
+          }
+        : {}),
     };
   });
 }
@@ -438,6 +455,7 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
       description: parsed.data.description,
       tiers: parsed.data.tiers.map(tierToInput),
       tierGroups: parsed.data.tierGroups ?? [],
+      addOns: parsed.data.addOns ?? [],
       questions: parsed.data.questions ?? [],
       maxPerUser: parsed.data.maxPerUser ?? null,
       visibility: parsed.data.visibility,
@@ -525,6 +543,7 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
       description: parsed.data.description,
       tiers: parsed.data.tiers.map(tierToInput),
       tierGroups: parsed.data.tierGroups ?? [],
+      addOns: parsed.data.addOns ?? [],
       questions: parsed.data.questions ?? [],
       maxPerUser: parsed.data.maxPerUser ?? null,
       visibility: parsed.data.visibility,
@@ -570,6 +589,7 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
     if (parsed.data.endsAt !== undefined) patch.endsAt = new Date(parsed.data.endsAt);
     if (parsed.data.tiers !== undefined) patch.tiers = parsed.data.tiers.map(tierToInput);
     if (parsed.data.tierGroups !== undefined) patch.tierGroups = parsed.data.tierGroups;
+    if (parsed.data.addOns !== undefined) patch.addOns = parsed.data.addOns;
     if (parsed.data.questions !== undefined) patch.questions = parsed.data.questions;
     if (parsed.data.maxPerUser !== undefined) patch.maxPerUser = parsed.data.maxPerUser;
     if (parsed.data.visibility !== undefined) patch.visibility = parsed.data.visibility;
@@ -768,6 +788,8 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
           };
         });
       }
+
+      if (d.addOns !== undefined) patch.addOns = d.addOns;
 
       return createChangeRequest({ tenantId, actorUserId: user.id }, id, patch);
     },

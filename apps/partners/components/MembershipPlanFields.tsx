@@ -15,6 +15,8 @@ import { QrTicketConfigEditor } from '@/components/QrTicketConfigEditor';
 import { TierGroupsFields } from '@/components/MembershipTierGroups';
 import { resolveTierGroups, tierGroupDraftsFrom, type TierGroupDraft } from '@/lib/tier_groups';
 import type { MembershipTierGroup } from '@/lib/api/types';
+import { AddOnsEditor } from '@/components/AddOnsEditor';
+import { addOnDraftFromApi, addOnsToPayload, tierKeyOf, type AddOnDraft, type AddOnInput } from '@/lib/add_ons';
 
 /**
  * Everything a plan is, minus its artwork.
@@ -35,6 +37,8 @@ export interface MembershipPlanDraft {
   /** Optional groups the tiers are shown under. Absent in drafts autosaved
    *  before groups existed, hence optional. */
   tierGroups?: TierGroupDraft[];
+  /** Extras sold with the passes. Absent in drafts autosaved before add-ons. */
+  addOns?: AddOnDraft[];
   qrConfig: QrTicketConfig | null;
 }
 
@@ -46,6 +50,7 @@ export function emptyPlanDraft(): MembershipPlanDraft {
     terms: '',
     tiers: [emptyMembershipTier()],
     tierGroups: [],
+    addOns: [],
     qrConfig: null,
   };
 }
@@ -59,6 +64,8 @@ export function planDraftFrom(m: Membership): MembershipPlanDraft {
     tiers:
       m.tiers.length > 0 ? m.tiers.map(membershipTierDraftFromApi) : [emptyMembershipTier()],
     tierGroups: tierGroupDraftsFrom(m.tierGroups),
+    // A saved tier's draft key is its id (membershipTierDraftFromApi).
+    addOns: (m.addOns ?? []).map((a) => addOnDraftFromApi(a, (id) => id)),
     qrConfig: m.qrTicketConfig ?? null,
   };
 }
@@ -70,6 +77,7 @@ export interface MembershipPlanInput {
   terms: string | null;
   tiers: MembershipTierInput[];
   tierGroups: MembershipTierGroup[];
+  addOns: AddOnInput[];
   qrTicketConfig: QrTicketConfig | null;
 }
 
@@ -82,6 +90,7 @@ export function planDraftToInput(d: MembershipPlanDraft): MembershipPlanInput {
     terms: d.terms.trim() ? d.terms.trim() : null,
     tiers: membershipTiersToPayload(d.tiers, keyOf),
     tierGroups: groups,
+    addOns: addOnsToPayload(d.addOns ?? [], d.tiers.map(tierKeyOf)),
     qrTicketConfig: d.qrConfig,
   };
 }
@@ -165,6 +174,14 @@ export function MembershipPlanFields({
         onChange={(t) => set('tiers', t)}
         currency={currencyFor(value.venueId || null)}
         groups={value.tierGroups ?? []}
+      />
+
+      <AddOnsEditor
+        value={value.addOns ?? []}
+        onChange={(a) => set('addOns', a)}
+        currency={currencyFor(value.venueId || null)}
+        tiers={value.tiers.map((t, i) => ({ key: tierKeyOf(t, i), name: t.name }))}
+        noun="passes"
       />
 
       <QrTicketConfigEditor

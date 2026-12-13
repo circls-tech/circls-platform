@@ -147,6 +147,22 @@ export interface PublicTier {
 }
 
 /**
+ * An extra sold with an event's tickets or a membership's passes (shoe
+ * rental, racquet hire). `tierIds` = the tiers it comes with (null = any).
+ */
+export interface PublicAddOn {
+  id: string;
+  name: string;
+  description: string | null;
+  pricePaise: number;
+  /** Null = unlimited. */
+  remaining: number | null;
+  /** Most one purchase may hold; null = no cap of its own. */
+  maxPerOrder: number | null;
+  tierIds: string[] | null;
+}
+
+/**
  * The organiser's "what to do next" link, handed over once a booking is
  * confirmed — a registration form, a community chat invite, a waiver. Never
  * part of a public listing: it arrives with the booking, so only people who
@@ -203,6 +219,8 @@ export interface PublicEvent {
    * membership's tier groups.
    */
   tierGroups?: MembershipTierGroup[];
+  /** Extras sold with the tickets (detail view only; absent from an older API). */
+  addOns?: PublicAddOn[];
   /** Registration questions answered at booking; [] on list responses. */
   questions: PublicEventQuestion[];
   /** Recurring events: groups the series' dates; null/absent for one-offs. */
@@ -311,6 +329,8 @@ export interface PublicMembership {
   tiers: PublicMembershipTier[];
   /** Ordered tier groups that have tiers; empty or absent = one list. */
   tierGroups?: MembershipTierGroup[];
+  /** Extras sold with the passes (detail view only; absent from an older API). */
+  addOns?: PublicAddOn[];
 }
 
 // ── Booking / purchase results ────────────────────────────────────────────────
@@ -392,6 +412,8 @@ export interface PurchaseMembershipInput {
   /** Several passes in one purchase: the tiers and how many of each. Replaces membershipTierId. */
   lines?: { membershipTierId: string; quantity: number }[];
   couponCode?: string;
+  /** Extras bought with the passes. */
+  addOns?: { addOnId: string; quantity: number }[];
 }
 
 export interface MyBooking {
@@ -501,6 +523,8 @@ export interface MyBookingDetail {
   /** IANA zone the booking happens in (the venue's, or a venue-less event's). */
   timeZone: string;
   slots: MyBookingSlot[];
+  /** Add-ons bought with the tickets or passes. Absent from an older API. */
+  addOns?: { name: string; quantity: number; unitPricePaise: number }[];
   event: {
     id: string;
     name: string;

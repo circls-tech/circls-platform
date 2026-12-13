@@ -4,6 +4,9 @@ import type { BookingInvite } from '@/lib/booking_invite';
 
 export type CheckoutLine = { tierId: string; tierName: string; quantity: number; unitPricePaise: number };
 
+/** An add-on in the cart (shoe rental…), with what the summary shows. */
+export type CheckoutAddOn = { addOnId: string; name: string; quantity: number; unitPricePaise: number };
+
 /**
  * A slot held in a venue's cart, carrying the display info the cart summary
  * needs. Lives here rather than on the venue page so it can be persisted across
@@ -40,6 +43,8 @@ export type CheckoutItem =
       questions?: PublicEventQuestion[];
       /** The code the viewer unlocked an invite-only event with. */
       accessCode?: string;
+      /** Extras bought with the tickets. */
+      addOns?: CheckoutAddOn[];
     })
   | (CheckoutItemBase & {
       kind: 'membership';
@@ -47,6 +52,8 @@ export type CheckoutItem =
       membershipTierId?: string;
       /** Several passes in one purchase: the tiers and how many of each. */
       lines?: { membershipTierId: string; quantity: number }[];
+      /** Extras bought with the passes. */
+      addOns?: CheckoutAddOn[];
     });
 
 export interface CheckoutPrefill {

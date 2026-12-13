@@ -30,6 +30,7 @@ import {
 import { getStorage } from '../lib/storage.js';
 import { listTiers as listEventTiers } from './event_tiers_service.js';
 import type { TierGroup } from '../db/schema/memberships.js';
+import { listAddOns, type AddOnOwner } from './add_ons_service.js';
 import { listTiers as listMembershipTiers } from './membership_tiers_service.js';
 import { Conflict, NotFound } from '../lib/errors.js';
 import { passRulesSummary } from '../lib/pass_rules.js';
@@ -326,6 +327,31 @@ export interface ListingTier {
   endsAt?: Date | null;
 }
 
+/** An add-on as a reviewer needs it: what it is, its price and limits, and which tiers it comes with. */
+export interface ListingAddOn {
+  id: string;
+  name: string;
+  description: string | null;
+  pricePaise: number;
+  stock: number | null;
+  maxPerOrder: number | null;
+  /** Names of the tiers it is offered with; null = every tier. */
+  tierNames: string[] | null;
+}
+
+async function listingAddOns(owner: AddOnOwner, tiers: ListingTier[]): Promise<ListingAddOn[]> {
+  const names = new Map(tiers.map((t) => [t.id, t.name]));
+  return (await listAddOns(db, owner)).map((a) => ({
+    id: a.id,
+    name: a.name,
+    description: a.description,
+    pricePaise: a.pricePaise,
+    stock: a.stock,
+    maxPerOrder: a.maxPerOrder,
+    tierNames: a.tierIds && a.tierIds.length > 0 ? a.tierIds.map((id) => names.get(id) ?? 'a removed tier') : null,
+  }));
+}
+
 /** A photo on the listing, as the customer would see it. */
 export interface ListingImage {
   id: string;
@@ -386,6 +412,8 @@ export interface ListingDetail {
   priceMaxPaise?: number | null;
   /** What the listing actually sells. Empty for venues and arenas. */
   tiers?: ListingTier[];
+  /** Events and memberships: the extras sold with them. */
+  addOns?: ListingAddOn[];
   /** Recurring events: series grouping + total dates in the series. */
   seriesId?: string | null;
   seriesCount?: number;
@@ -617,6 +645,7 @@ async function loadListingDetail(type: ListingType, id: string): Promise<Listing
         type,
         ...rest,
         tiers,
+        addOns: await listingAddOns({ eventId: r.id }, tiers),
         capacity,
         priceMinPaise,
         priceMaxPaise,
@@ -668,6 +697,7 @@ async function loadListingDetail(type: ListingType, id: string): Promise<Listing
         type,
         ...r,
         tiers,
+        addOns: await listingAddOns({ membershipId: r.id }, tiers),
         capacity,
         priceMinPaise,
         priceMaxPaise,

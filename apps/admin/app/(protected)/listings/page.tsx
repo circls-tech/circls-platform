@@ -19,6 +19,7 @@ import type {
   AdminChangeRequestRow,
   AdminListingDetail,
   AdminListingRow,
+  AdminListingAddOn,
   AdminListingTier,
   AdminListingType,
 } from '@/lib/api/types';
@@ -103,6 +104,7 @@ const CHANGE_FIELD_LABELS: Record<string, string> = {
   lng: 'Location',
   tzName: 'Location',
   tiers: 'Ticket tiers',
+  addOns: 'Add-ons',
 };
 
 function changeFieldChips(fields: string[]): string[] {
@@ -270,6 +272,36 @@ function DetailContent({ detail }: { detail: AdminListingDetail }) {
     );
   }
 
+  /** A listing's add-ons: name, price, limits, and the tiers they come with. */
+  function addOnTable(addOns: AdminListingAddOn[] | undefined) {
+    if (!addOns || addOns.length === 0) return null;
+    return (
+      <div className="sm:col-span-2">
+        <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Add-ons ({addOns.length})</dt>
+        <dd className="mt-1 flex flex-col gap-1 text-sm text-slate-800">
+          {addOns.map((a) => (
+            <div key={a.id} className="flex justify-between gap-4">
+              <span>
+                {a.name}
+                <span className="block text-xs text-slate-500">
+                  {[
+                    a.description,
+                    a.stock != null ? `${a.stock} in stock` : 'Unlimited',
+                    a.maxPerOrder != null ? `max ${a.maxPerOrder} per purchase` : null,
+                    a.tierNames ? `with ${a.tierNames.join(', ')}` : 'with every tier',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </span>
+              <span className="text-slate-700">{formatPrice(a.pricePaise)}</span>
+            </div>
+          ))}
+        </dd>
+      </div>
+    );
+  }
+
   /** "₹500" for one price, "₹500 – ₹2,000" across tiers. */
   function priceValue(d: AdminListingDetail): string | null {
     if (d.priceMinPaise == null) return formatPrice(d.pricePaise);
@@ -353,6 +385,7 @@ function DetailContent({ detail }: { detail: AdminListingDetail }) {
           </div>
         )}
         {tierTable(detail.tiers ?? [])}
+        {addOnTable(detail.addOns)}
         {photoStrip(detail.images)}
       </dl>
     );
@@ -380,6 +413,7 @@ function DetailContent({ detail }: { detail: AdminListingDetail }) {
           </div>
         )}
         {tierTable(detail.tiers ?? [], true)}
+        {addOnTable(detail.addOns)}
         {benefitEntries.length > 0 && (
           <div className="sm:col-span-2">
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Benefits</dt>
@@ -794,6 +828,62 @@ function ChangeDetailContent({ detail }: { detail: AdminChangeRequestDetail }) {
                       <td className="py-1.5 pr-3">{formatPrice(t.pricePaise)}</td>
                       <td className="py-1.5 pr-3">{t.capacity ?? '∞'}</td>
                       <td className="py-1.5 pr-3">{tierWhen(t)}</td>
+                      <td className="py-1.5">Added</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </dd>
+        </div>
+      )}
+
+      {patch.addOns !== undefined && (
+        <div>
+          <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Add-ons</dt>
+          <dd className="mt-1 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs uppercase tracking-wide text-slate-400">
+                <tr>
+                  <th className="py-1 pr-3 font-medium">Add-on</th>
+                  <th className="py-1 pr-3 font-medium">Price</th>
+                  <th className="py-1 pr-3 font-medium">Stock</th>
+                  <th className="py-1 font-medium">Change</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(event.addOns ?? []).map((a) => {
+                  const p = (patch.addOns ?? []).find((x) => x.id === a.id);
+                  if (!p) {
+                    return (
+                      <tr key={a.id} className="text-rose-700">
+                        <td className="py-1.5 pr-3 line-through">{a.name}</td>
+                        <td className="py-1.5 pr-3 line-through">{formatPrice(a.pricePaise)}</td>
+                        <td className="py-1.5 pr-3 line-through">{a.stock ?? '∞'}</td>
+                        <td className="py-1.5">Removed{a.sold > 0 ? ` (${a.sold} sold stay with their bookings)` : ''}</td>
+                      </tr>
+                    );
+                  }
+                  const edited =
+                    p.name !== a.name || p.pricePaise !== a.pricePaise || (p.stock ?? null) !== a.stock || (p.maxPerOrder ?? null) !== a.maxPerOrder;
+                  return (
+                    <tr key={a.id}>
+                      <td className="py-1.5 pr-3">{p.name !== a.name ? <><span className="text-slate-400 line-through">{a.name}</span> <span className="font-medium">{p.name}</span></> : a.name}</td>
+                      <td className="py-1.5 pr-3">{p.pricePaise !== a.pricePaise ? <><span className="text-slate-400 line-through">{formatPrice(a.pricePaise)}</span> <span className="font-medium">{formatPrice(p.pricePaise)}</span></> : formatPrice(a.pricePaise)}</td>
+                      <td className="py-1.5 pr-3">
+                        {(p.stock ?? null) !== a.stock ? <><span className="text-slate-400 line-through">{a.stock ?? '∞'}</span> <span className="font-medium">{p.stock ?? '∞'}</span></> : (a.stock ?? '∞')}
+                        <span className="ml-1 text-xs text-slate-400">({a.sold} sold)</span>
+                      </td>
+                      <td className="py-1.5 text-slate-500">{edited ? 'Edited' : 'Unchanged (or tiers changed)'}</td>
+                    </tr>
+                  );
+                })}
+                {(patch.addOns ?? [])
+                  .filter((a) => !a.id)
+                  .map((a, i) => (
+                    <tr key={`new-${i}`} className="text-emerald-700">
+                      <td className="py-1.5 pr-3 font-medium">{a.name}</td>
+                      <td className="py-1.5 pr-3">{formatPrice(a.pricePaise)}</td>
+                      <td className="py-1.5 pr-3">{a.stock ?? '∞'}</td>
                       <td className="py-1.5">Added</td>
                     </tr>
                   ))}

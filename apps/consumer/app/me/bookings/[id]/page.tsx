@@ -172,6 +172,22 @@ export default function BookingDetailPage({ params }: { params: Promise<{ id: st
               </Card>
             )}
 
+            {/* Extras bought with the tickets or passes */}
+            {(b.addOns ?? []).length > 0 && (
+              <Card title="Add-ons">
+                <ul className="flex flex-col gap-1.5">
+                  {b.addOns!.map((a, i) => (
+                    <li key={i} className="flex justify-between gap-3 text-sm">
+                      <span className="font-semibold text-ink">
+                        {a.name} ×{a.quantity}
+                      </span>
+                      <span className="text-text-secondary">{formatPaise(a.unitPricePaise * a.quantity, b.currency)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
+
             {/* Membership purchase */}
             {b.itemType === 'membership' && b.membership && (
               <Card title="Membership">

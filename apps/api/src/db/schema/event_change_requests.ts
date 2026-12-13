@@ -1,6 +1,7 @@
 import { jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, updatedAt, uuidPk } from './_columns.js';
 import type { QrTicketConfig } from './qr_ticket_config.js';
+import type { AddOnInput } from '../../lib/add_ons.js';
 import { events } from './events.js';
 import { tenants } from './tenants.js';
 import { users } from './users.js';
@@ -45,6 +46,20 @@ export interface EventChangeRequestPatch {
   coordsPlaceId?: string | null;
   tzName?: string;
   tiers?: ChangeRequestTier[];
+  /** The event's add-ons as proposed (lib/add_ons.ts): `id` = update in
+   *  place, none = add, a live one left out = remove. `tierIndexes` point
+   *  into the proposed tiers, else the current ones. */
+  addOns?: AddOnInput[];
+}
+
+/** A live add-on as it stood when the request was made. */
+export interface ChangeRequestAddOnSnapshot {
+  id: string;
+  name: string;
+  pricePaise: number;
+  stock: number | null;
+  maxPerOrder: number | null;
+  tierIds: string[] | null;
 }
 
 /** What the event looked like when the request was made — powers the admin's
@@ -62,6 +77,7 @@ export interface EventChangeRequestSnapshot {
   coordsPlaceId?: string | null;
   tzName?: string | null;
   tiers?: (ChangeRequestTier & { id: string })[];
+  addOns?: ChangeRequestAddOnSnapshot[];
 }
 
 export const eventChangeRequests = pgTable('event_change_requests', {

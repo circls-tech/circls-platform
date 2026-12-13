@@ -1,5 +1,7 @@
 'use client';
 
+import { AddOnsEditor } from '@/components/AddOnsEditor';
+import { addOnDraftFromApi, addOnsError, addOnsToPayload, tierKeyOf, type AddOnDraft } from '@/lib/add_ons';
 import { type FormEvent, useState } from 'react';
 import type { VenueEvent } from '@/lib/api/types';
 import {
@@ -97,6 +99,7 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
   const [startsAtLocal, setStartsAtLocal] = useState('');
   const [endsAtLocal, setEndsAtLocal] = useState('');
   const [tiers, setTiers] = useState<TierDraft[]>([]);
+  const [addOns, setAddOns] = useState<AddOnDraft[]>([]);
   // '' => standalone; otherwise a venue id.
   const [venueChoice, setVenueChoice] = useState('');
   const [line1, setLine1] = useState('');
@@ -133,6 +136,7 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
     // Keep tier ids so the API updates live tiers in place (sold tickets stay
     // attached); a row added in the editor has no id and becomes a new tier.
     setTiers(ev.tiers.map((t) => tierDraftFromApi(t, eventTz)));
+    setAddOns((ev.addOns ?? []).map((a) => addOnDraftFromApi(a, (id) => id)));
     setVenueChoice(ev.venueId ?? '');
     const addr = (ev.addressJson ?? {}) as Record<string, unknown>;
     const str = (k: string) => (typeof addr[k] === 'string' ? (addr[k] as string) : '');
@@ -195,6 +199,11 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
       setError(timesErr);
       return;
     }
+    const addOnsErr = addOnsError(addOns);
+    if (addOnsErr) {
+      setError(addOnsErr);
+      return;
+    }
 
     const input: EventChangeRequestInput = {};
     // Compare trimmed-to-trimmed: an event stored with stray whitespace would
@@ -250,6 +259,15 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
     if (JSON.stringify(proposedTiers) !== JSON.stringify(originalTiers)) {
       input.tiers = proposedTiers;
     }
+    // Add-ons point at tiers by position: in the proposed tiers when those
+    // change, else in the current ones.
+    const originalAddOns = addOnsToPayload(
+      (ev.addOns ?? []).map((a) => addOnDraftFromApi(a, (id) => id)),
+      ev.tiers.map((t) => t.id),
+    );
+    const proposedAddOns = addOnsToPayload(addOns, tiers.map(tierKeyOf));
+    // Live tiers keep their ids, so unchanged add-ons need not be re-sent.
+    if (JSON.stringify(proposedAddOns) !== JSON.stringify(originalAddOns)) input.addOns = proposedAddOns;
 
     if (Object.keys(input).length === 0) {
       setError('Nothing has changed.');
@@ -461,6 +479,13 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
             currency={formCurrency}
             groups={subEvents}
             tz={editTz}
+          />
+          <AddOnsEditor
+            value={addOns}
+            onChange={setAddOns}
+            currency={formCurrency}
+            tiers={tiers.map((t, i) => ({ key: tierKeyOf(t, i), name: t.name }))}
+            noun="tickets"
           />
           <p className="text-xs text-slate-400">
             Tiers with registrations can&apos;t be removed, and their capacity can&apos;t go below

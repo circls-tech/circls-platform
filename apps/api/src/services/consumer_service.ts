@@ -48,6 +48,8 @@ import { priceItem, resolveCouponForCheckout } from './coupon_service.js';
 import { normalizeActivityEventType } from './engagement_signals.js';
 import { listTiersWithRemaining, type TierWithRemaining } from './event_tiers_service.js';
 import { tierSaleEnded } from '../lib/event_tier_times.js';
+import type { AddOnLine } from '../lib/add_ons.js';
+import { addOnsForBookings, listAddOnsWithRemaining, type AddOnWithRemaining } from './add_ons_service.js';
 import type { TierGroup } from '../db/schema/memberships.js';
 import { listQuestions, type RegistrationAnswerInput } from './event_registration_questions_service.js';
 import type {
@@ -512,6 +514,8 @@ export interface PublicEventWithVenue extends PublicEventColumns {
    * show the tiers as one list. [] on list rows (single-event read only).
    */
   tierGroups: TierGroup[];
+  /** Extras sold with the tickets; [] on list rows and while locked. */
+  addOns: PublicAddOn[];
   /** Registration questions answered at booking; [] on list rows (single-event read only). */
   questions: PublicRegistrationQuestion[];
   /** Upcoming published dates in this event's series (1 for one-off events). */
@@ -562,6 +566,35 @@ function toPublicTier(t: TierWithRemaining, event: Pick<Event, 'startsAt' | 'end
     startsAt: t.startsAt,
     endsAt: t.endsAt,
     ended: tierSaleEnded(t, event),
+  };
+}
+
+/**
+ * An add-on as customers see it: what it is, its price, what is left, and
+ * the tiers it comes with (null = any). Only the detail reads carry them.
+ */
+export interface PublicAddOn {
+  id: string;
+  name: string;
+  description: string | null;
+  pricePaise: number;
+  /** Null = unlimited. */
+  remaining: number | null;
+  /** Most one purchase may hold; null = no cap of its own. */
+  maxPerOrder: number | null;
+  /** The tiers it is offered with; null = every tier. */
+  tierIds: string[] | null;
+}
+
+function toPublicAddOn(a: AddOnWithRemaining): PublicAddOn {
+  return {
+    id: a.id,
+    name: a.name,
+    description: a.description,
+    pricePaise: a.pricePaise,
+    remaining: a.remaining,
+    maxPerOrder: a.maxPerOrder,
+    tierIds: a.tierIds && a.tierIds.length > 0 ? a.tierIds : null,
   };
 }
 
@@ -621,6 +654,7 @@ function toPublicEvent(
     images,
     tiers: [],
     tierGroups: [],
+    addOns: [],
     questions: [],
   };
 }
@@ -792,6 +826,7 @@ export async function getPublicEventById(
     ...toPublicEvent(joinRow, images, { unlocked }),
     tiers,
     tierGroups: shown.groups,
+    addOns: unlocked ? (await listAddOnsWithRemaining(db, { eventId: joinRow.e.id })).map(toPublicAddOn) : [],
     questions,
     ...(seriesOccurrences
       ? { seriesOccurrences, seriesCount: seriesOccurrences.length }
@@ -944,6 +979,8 @@ export interface PublicMembershipWithScope extends Membership {
   brand: BrandSummary;
   /** Live plan tiers (min 1). `pricePaise`/`durationDays` above mirror the cheapest. */
   tiers: PublicMembershipTier[];
+  /** Extras sold with the passes; present on the detail read only. */
+  addOns?: PublicAddOn[];
 }
 
 /**
@@ -1149,7 +1186,8 @@ export async function getPublicMembershipById(
   const r = rows[0] as MembershipJoinRow | undefined;
   if (!r) return null;
   const [withTiers] = await attachMembershipTiers([r]);
-  return withTiers ?? null;
+  if (!withTiers) return null;
+  return { ...withTiers, addOns: (await listAddOnsWithRemaining(db, { membershipId: withTiers.id })).map(toPublicAddOn) };
 }
 
 /** Visibility gate for a membership row joined to tenants and (left) venues. */
@@ -1213,8 +1251,14 @@ export interface ConsumerSlotBookingInput {
 async function resolvePricing(
   req:
     | { itemType: 'slot'; slotIds: string[] }
-    | { itemType: 'event'; eventId: string; lines?: { tierId: string; quantity: number }[] }
-    | { itemType: 'membership'; membershipId: string; membershipTierId?: string },
+    | { itemType: 'event'; eventId: string; lines?: { tierId: string; quantity: number }[]; addOns?: AddOnLine[] }
+    | {
+        itemType: 'membership';
+        membershipId: string;
+        membershipTierId?: string;
+        lines?: PurchaseLine[];
+        addOns?: AddOnLine[];
+      },
   userId: string,
   couponCode: string,
 ): Promise<CouponPricing> {
@@ -1368,12 +1412,13 @@ export async function consumerBookEvent(
   couponCode?: string,
   answers: RegistrationAnswerInput[] = [],
   accessCode?: string,
+  addOns: AddOnLine[] = [],
 ): Promise<BookEventResult> {
   await assertEventBookable(eventId, { accessCode });
   const pricing = couponCode
-    ? await resolvePricing({ itemType: 'event', eventId, lines }, customer.userId, couponCode)
+    ? await resolvePricing({ itemType: 'event', eventId, lines, addOns }, customer.userId, couponCode)
     : null;
-  return bookEvent(eventId, customer, pricing, lines, answers);
+  return bookEvent(eventId, customer, pricing, lines, answers, addOns);
 }
 
 /** Purchase a membership as a consumer (must be on sale — see assertMembershipPurchasable). */
@@ -1384,6 +1429,7 @@ export async function consumerPurchaseMembership(
   membershipTierId?: string,
   checkoutGateways?: ReadonlySet<string>,
   lines?: PurchaseLine[],
+  addOns: AddOnLine[] = [],
 ): Promise<PurchaseMembershipResult> {
   await assertMembershipPurchasable(membershipId);
   const pricing = couponCode
@@ -1393,12 +1439,13 @@ export async function consumerPurchaseMembership(
           membershipId,
           ...(membershipTierId ? { membershipTierId } : {}),
           ...(lines ? { lines } : {}),
+          addOns,
         },
         userId,
         couponCode,
       )
     : null;
-  return purchaseMembership({ membershipId, userId, membershipTierId, checkoutGateways, lines }, pricing);
+  return purchaseMembership({ membershipId, userId, membershipTierId, checkoutGateways, lines, addOns }, pricing);
 }
 
 // ── My bookings ──────────────────────────────────────────────────────────────
@@ -1504,6 +1551,11 @@ export interface MyBookingDetail {
   timeZone: string;
   /** Court bookings: the booked slots, oldest-first (empty for other types). */
   slots: MyBookingSlot[];
+  /**
+   * Add-ons bought with the tickets or passes (shoe rental…), with the unit
+   * price paid. [] for none, and for a friend.
+   */
+  addOns: { name: string; quantity: number; unitPricePaise: number }[];
   /** Event bookings: the event details (null otherwise). */
   event: {
     id: string;
@@ -1829,6 +1881,11 @@ export async function getMyBookingDetail(
     slots: bookingSlots,
     event,
     membership,
+    addOns: ((await addOnsForBookings(db, [bookingId])).get(bookingId) ?? []).map((a) => ({
+      name: a.name,
+      quantity: a.quantity,
+      unitPricePaise: a.unitPricePaise,
+    })),
     qrTickets: qrTicketRows,
     sharedBy: null,
     canShare:
@@ -1874,6 +1931,8 @@ function friendView(d: MyBookingDetail, sharedBy: string | null): MyBookingDetai
     },
     // Memberships are never shared.
     membership: null,
+    // What the customer bought for themselves, and paid for.
+    addOns: [],
     qrTickets: d.qrTickets.map((t) => ({
       id: t.id,
       label: t.label,

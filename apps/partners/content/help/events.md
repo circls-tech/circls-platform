@@ -28,7 +28,7 @@ The event is created as a **draft** and you're returned to the Events list. A dr
 
 ## Duplicating an event
 
-Running the same event again? Open it and click **Duplicate** next to **Preview** — it works for any event, including ended, cancelled and archived ones. The create form opens with the original's details filled in: where it happens, name, description, sub-events, ticket tiers (per-tier QR rules and sub-events included), registration questions, the per-customer ticket limit, QR entry rules, the after-booking link, and the visibility (with its access code).
+Running the same event again? Open it and click **Duplicate** next to **Preview** — it works for any event, including ended, cancelled and archived ones. The create form opens with the original's details filled in: where it happens, name, description, sub-events, ticket tiers (per-tier QR rules and sub-events included), add-ons, registration questions, the per-customer ticket limit, QR entry rules, the after-booking link, and the visibility (with its access code).
 
 Three things are **not** copied, so set them on the form:
 
@@ -120,6 +120,29 @@ On a **weekly** event, set tier times against the **first date**: every later da
 
 If you move the event's dates so a tier no longer fits inside them, saving is refused with the tier's name: move the tier's times first.
 
+### Add-ons
+
+**Add-ons** are extras customers can buy with their tickets: shoe rental, racquet hire, a towel. Add them under **Add-ons** on the event form with **+ Add add-on**:
+
+| Field | Required? | Notes |
+| --- | --- | --- |
+| **Add-on name** | Yes | What customers see, e.g. "Shoe rental". |
+| **Price** | Yes | Enter `0` for a free extra. Same currency as the event. |
+| **Stock** | No | How many you have in all. Leave blank for unlimited. Once that many are sold the add-on shows **Sold out**; a cancelled or refunded booking gives its add-ons back. |
+| **Max per purchase** | No | The most one booking can add, e.g. `2` pairs of shoes. Leave blank for no cap. |
+| **Description** | No | A line under the name, e.g. "Sizes 6–11, collect at the desk". |
+| **Offered with** | No | Shown when the event has more than one tier. **Every tier** (the default), or **Only these tiers** with the ones it goes with ticked, e.g. racquet hire only with the Player tiers. |
+
+Customers see the add-ons under the tickets on the listing page and add them with a stepper. An add-on limited to some tiers appears once one of those tiers is picked, and leaves the order again if that tier is taken out. Add-ons are paid for in the same checkout, on the same booking, as the tickets:
+
+- their price is part of the order total, so a **coupon** discounts them too and commission applies to them like the rest of the order;
+- the customer's confirmation email, their booking page and your new-booking email list them, as do your payout details;
+- refunding or cancelling the booking refunds and cancels its add-ons with it. There is no refunding an add-on on its own.
+
+Who bought what shows on **Registrations** under each registration's tickets (e.g. "+ Shoe rental ×2") and in its own **Add-ons** column in the CSV, so the desk knows what to hand over.
+
+Add-ons follow the tiers' rules: change them freely while the event is a draft (or rejected); on a live event, adding, changing or removing one goes through a **change request** (see **Requesting changes to a live event**). Removing an add-on stops it selling; bookings that already have it keep it. Its stock can't go below what has already sold. A **duplicated** event copies its add-ons as new ones, with none sold.
+
 ### Limiting tickets per customer
 
 Tick **Limit tickets per customer** on the event form and set **Max tickets per customer** to cap how many tickets one person can hold for the event **in total, across all tiers** — and across all their bookings, not just one checkout. Set it to `1` on a free multi-slot event (where each tier is a time slot) so one person can claim a single seat, not a seat in every slot. Leave it off for no limit.
@@ -146,7 +169,7 @@ The remaining fields — **name, date & time, location, and ticket tiers** — c
 
 ### Requesting changes to a live event
 
-To change a live event's **name**, **date & time**, **location** (its venue, or a standalone event's address, timezone and map pin — moving the pin alone counts as a change), or **ticket tiers** (names, prices, their own times, which sub-event they sit under, adding or removing tiers), use the **Request changes** card on the event's detail page. Your proposal is sent to the circls team for review and applies only after they approve it — consumers keep seeing the current details until then.
+To change a live event's **name**, **date & time**, **location** (its venue, or a standalone event's address, timezone and map pin — moving the pin alone counts as a change), **ticket tiers** (names, prices, their own times, which sub-event they sit under, adding or removing tiers), or **add-ons**, use the **Request changes** card on the event's detail page. Your proposal is sent to the circls team for review and applies only after they approve it — consumers keep seeing the current details until then.
 
 How it works:
 

@@ -282,6 +282,8 @@ export interface BookEventInput {
   /** Answers to the event's registration questions: a string for free-text and
    *  single-choice questions, the ticked options for multi-select ones. */
   answers?: { questionId: string; answer: string | string[] }[];
+  /** Extras bought with the tickets. */
+  addOns?: { addOnId: string; quantity: number }[];
 }
 
 export function useBookEvent() {
@@ -300,7 +302,7 @@ export function useBookEvent() {
 export function usePurchaseMembership() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ membershipId, membershipTierId, lines, couponCode }: PurchaseMembershipInput) =>
+    mutationFn: ({ membershipId, membershipTierId, lines, couponCode, addOns }: PurchaseMembershipInput) =>
       apiFetch<MembershipPurchaseResult>(
         `/v1/consumer/memberships/${membershipId}/purchase`,
         {
@@ -310,6 +312,7 @@ export function usePurchaseMembership() {
             ...(membershipTierId ? { membershipTierId } : {}),
             ...(lines && lines.length > 0 ? { lines } : {}),
             ...(couponCode ? { couponCode } : {}),
+            ...(addOns && addOns.length > 0 ? { addOns } : {}),
           }),
         },
       ),

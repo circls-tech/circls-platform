@@ -1,5 +1,7 @@
 'use client';
 
+import { AddOnList } from '@/components/AddOnsEditor';
+import { addOnsError } from '@/lib/add_ons';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/firebase/auth_context';
@@ -146,6 +148,11 @@ export default function MembershipDetailPage() {
     // path, not a callback that could fire after a refetch emptied the list.
     if (!draft || !membership) return;
     setErr(null);
+    const addOnsErr = addOnsError(draft.addOns ?? []);
+    if (addOnsErr) {
+      setErr(addOnsErr);
+      return;
+    }
     try {
       await updateMembership.mutateAsync({
         id: membership.id,
@@ -329,6 +336,13 @@ export default function MembershipDetailPage() {
                 </div>
               )}
             </div>
+
+            {(membership.addOns ?? []).length > 0 && (
+              <div className="flex flex-col gap-1 text-sm text-slate-700">
+                <span className="text-[11px] font-medium uppercase tracking-wide text-[#475569]">Add-ons</span>
+                <AddOnList addOns={membership.addOns ?? []} tiers={membership.tiers} currency={currency} />
+              </div>
+            )}
 
             {membership.terms && (
               <div className="flex flex-col gap-1">

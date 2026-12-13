@@ -5,6 +5,7 @@ import type { EventTier, QrTicketConfig } from '@/lib/api/types';
 import type { TierInput } from '@/lib/api/events';
 import { type CurrencyCode, currencySymbol } from '@/lib/currency';
 import { isoToTzLocal, localToTzIso } from '@/lib/time';
+import { newTierKey } from '@/lib/add_ons';
 import type { TierGroupDraft } from '@/lib/tier_groups';
 import { EVENT_GROUP_COPY, TierGroupSelect } from './MembershipTierGroups';
 import {
@@ -21,6 +22,9 @@ export interface TierDraft {
    *  published event, so the API can update tiers in place (sold tickets stay
    *  attached). Draft-event editing ignores it (replace-all). */
   id?: string;
+  /** Stable while editing, so add-ons can name this tier (lib/add_ons.ts);
+   *  absent on a draft autosaved before add-ons. */
+  key?: string;
   name: string;
   description?: string;
   priceRupees: string; // form input in major units; converted to minor units on submit
@@ -40,6 +44,7 @@ export interface TierDraft {
 
 export function emptyTier(): TierDraft {
   return {
+    key: newTierKey(),
     name: '',
     description: '',
     priceRupees: '0',
@@ -125,6 +130,8 @@ export function tierDraftFromApi(
   const timed = Boolean(t.startsAt && t.endsAt && tz);
   return {
     ...(t.id ? { id: t.id } : {}),
+    // A saved tier's key is its id, which is what its add-ons point at.
+    key: t.id ?? newTierKey(),
     name: t.name,
     description: t.description ?? '',
     priceRupees: String(t.pricePaise / 100),

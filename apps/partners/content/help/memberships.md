@@ -75,6 +75,29 @@ Customers see a tab for each group with tiers in it, in your order, each showing
 
 Groups only change how tiers are laid out, so you can change them while a plan is **active** — no need to deactivate it. On the plan's page, the **Tier groups** card shows the current groups; click **Edit groups** (or **Group tiers** if it has none) to rename, add, reorder or remove groups, move a tier into another group, and change the order of the tiers with **↑** / **↓**. **Save groups** applies it straight away. Prices, durations and capacity still need the plan deactivated, as below. Renaming a group keeps its link working.
 
+## Add-ons
+
+**Add-ons** are extras customers can buy with their passes: a locker, a towel, shoe rental. Add them under **Add-ons** on the plan form with **+ Add add-on**:
+
+| Field | Required? | Notes |
+| --- | --- | --- |
+| **Add-on name** | Yes | What customers see, e.g. "Shoe rental". |
+| **Price** | Yes | Enter `0` for a free extra. Same currency as the plan. |
+| **Stock** | No | How many you have in all. Leave blank for unlimited. Once that many are sold the add-on shows **Sold out**; a cancelled or refunded booking gives its add-ons back. |
+| **Max per purchase** | No | The most one booking can add, e.g. `2` pairs of shoes. Leave blank for no cap. |
+| **Description** | No | A line under the name, e.g. "Sizes 6–11, collect at the desk". |
+| **Offered with** | No | Shown when the plan has more than one tier. **Every tier** (the default), or **Only these tiers** with the ones it goes with ticked, e.g. racquet hire only with the Player tiers. |
+
+Customers see the add-ons under the passes on the listing page and add them with a stepper. An add-on limited to some tiers appears once one of those tiers is picked, and leaves the order again if that tier is taken out. Add-ons are paid for in the same checkout, on the same booking, as the passes:
+
+- their price is part of the order total, so a **coupon** discounts them too and commission applies to them like the rest of the order;
+- the customer's confirmation email, their booking page and your new-booking email list them, as do your payout details;
+- refunding or cancelling the booking refunds and cancels its add-ons with it. There is no refunding an add-on on its own.
+
+A purchase of several passes buys its add-ons once, for the whole purchase: the **Members** list shows them under each pass's tier (e.g. "+ Locker ×1"), on every pass of that purchase. Members you add by hand have no add-ons.
+
+Add-ons are edited with the tiers: while the plan is a **draft**, **pending review**, **rejected** or **inactive**. To change a live plan's add-ons, deactivate it, edit, then reactivate. Removing an add-on stops it selling; purchases that already have it keep it. Its stock can't go below what has already sold.
+
 ## The plans list
 
 **Memberships** in the sidebar lists your plans with their scope, a one-line tier summary (*3 tiers · ₹500–₹2,000*) and status. Click a plan's name to open it: everything a plan can do — editing, artwork, activating, and its members — lives on its own page, where there is room for it.
@@ -97,7 +120,7 @@ Preview is available to every member of your organisation, including Staff and R
 
 ## Editing a plan
 
-Open a plan from the **Memberships** list — click its name — and click **Edit** there to change its name, description, venue scope, **terms**, its **tiers** (add, remove, reprice, or change duration/capacity/benefits per tier) and **tier groups**, and to manage its **artwork**. Editing is available while a plan is a **draft**, **pending review**, **rejected** or **inactive**. To change an **active** plan, deactivate it first, edit, then reactivate — except its tier groups, which you can change while it is live (see [Regrouping a live plan](#regrouping-a-live-plan)).
+Open a plan from the **Memberships** list — click its name — and click **Edit** there to change its name, description, venue scope, **terms**, its **tiers** (add, remove, reprice, or change duration/capacity/benefits per tier) **tier groups** and **add-ons**, and to manage its **artwork**. Editing is available while a plan is a **draft**, **pending review**, **rejected** or **inactive**. To change an **active** plan, deactivate it first, edit, then reactivate — except its tier groups, which you can change while it is live (see [Regrouping a live plan](#regrouping-a-live-plan)).
 
 ### Fixing a rejected plan
 

@@ -1,3 +1,4 @@
+import type { AddOnInput } from '@/lib/add_ons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/lib/firebase/auth_context';
 import { apiFetch } from './client';
@@ -191,6 +192,8 @@ export interface CreateMembershipInput {
   tiers: MembershipTierInput[];
   /** Ordered tier groups the tiers' `groupKey`s refer to. */
   tierGroups?: MembershipTierGroup[];
+  /** Extras sold with the passes; editable with the tiers. */
+  addOns?: AddOnInput[];
   /** QR ticket rules; null/omitted = disabled. */
   qrTicketConfig?: QrTicketConfig | null;
 }
@@ -234,6 +237,8 @@ export interface UpdateMembershipInput {
   tiers?: MembershipTierInput[];
   /** Replace the tier groups; tiers in a removed group become ungrouped. */
   tierGroups?: MembershipTierGroup[];
+  /** Extras sold with the passes; editable with the tiers. */
+  addOns?: AddOnInput[];
   /** QR ticket rules; null = disable. Omit to leave unchanged. */
   qrTicketConfig?: QrTicketConfig | null;
 }

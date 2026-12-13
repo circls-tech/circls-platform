@@ -39,6 +39,7 @@ const base: BookingNotifyContext = {
   eventCancelled: false,
   eventWhere: null,
   tickets: null,
+  addOns: null,
   membershipName: null,
   membershipTier: null,
   membershipStartsAt: null,

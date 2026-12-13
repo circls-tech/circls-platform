@@ -1,4 +1,5 @@
 import { emptyTier, tierDraftFromApi, type TierDraft } from '@/components/TiersEditor';
+import { addOnDraftFromApi, type AddOnDraft } from '@/lib/add_ons';
 import { maxPerUserFromApi } from '@/components/MaxPerUserField';
 import { visibilityFromApi, type VisibilityDraft } from '@/components/EventVisibilityField';
 import type { PostBookingRedirect, QrTicketConfig, VenueEvent } from '@/lib/api/types';
@@ -61,6 +62,7 @@ export interface DuplicateDraft {
   description: string;
   tiers: TierDraft[];
   tierGroups: TierGroupDraft[];
+  addOns: AddOnDraft[];
   questions: QuestionDraft[];
   maxPerUser: string | null;
   qrConfig: QrTicketConfig | null;
@@ -83,11 +85,18 @@ export function duplicateDraftFromEvent(source: VenueEvent): DuplicateDraft {
     description: source.description ?? '',
     // Live tier ids are dropped: a copy gets tiers of its own. Their own
     // times go too, with the dates they sat inside; sub-events stay.
+    // The copy's tier drafts keep the source tier's id as their key, so the
+    // copied add-ons still point at the right ones.
     tiers:
       source.tiers.length > 0
-        ? source.tiers.map(({ id: _id, ...t }) => tierDraftFromApi(t))
+        ? source.tiers.map(({ id, ...t }) => ({ ...tierDraftFromApi(t), key: id }))
         : [emptyTier()],
     tierGroups: tierGroupDraftsFrom(source.tierGroups),
+    // Add-ons are copied as new ones: their sales stay with the original.
+    addOns: (source.addOns ?? []).map(({ id: _id, ...a }) => {
+      const { id: _draftId, ...draft } = addOnDraftFromApi({ ...a, id: '' }, (tierId) => tierId);
+      return draft;
+    }),
     questions: (source.questions ?? []).map(questionDraftFromApi),
     maxPerUser: maxPerUserFromApi(source.maxPerUser),
     qrConfig: source.qrTicketConfig,

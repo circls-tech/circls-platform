@@ -101,6 +101,7 @@ function bookingsToCsv(
       'Email',
       'Phone',
       'Tickets',
+      'Add-ons',
       'Checked in',
       'Status',
       `Amount (${currencySymbol(currency)})`,
@@ -113,6 +114,7 @@ function bookingsToCsv(
       b.customerEmail ?? '',
       b.customerPhone ?? '',
       ticketsLabel(b, '; ', label),
+      (b.addOns ?? []).map((a) => `${a.name} ×${a.quantity}`).join('; '),
       checkInCount(b),
       b.status,
       b.paymentMethod === 'external' ? 'External' : (b.totalPaise / 100).toFixed(2),
@@ -312,6 +314,11 @@ function RegistrationsTable({
                         {b.tickets.map((t) => (
                           <span key={t.tierId ?? t.tierName} className="whitespace-nowrap">
                             {labelTicket(t)}
+                          </span>
+                        ))}
+                        {(b.addOns ?? []).map((a) => (
+                          <span key={`addon-${a.name}`} className="whitespace-nowrap text-xs text-slate-500">
+                            + {a.name} ×{a.quantity}
                           </span>
                         ))}
                       </span>
