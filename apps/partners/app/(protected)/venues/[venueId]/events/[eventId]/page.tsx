@@ -18,9 +18,12 @@ import {
   TiersEditor,
   emptyTier,
   tierDraftFromApi,
+  tierTimesError,
   tiersToPayload,
   type TierDraft,
 } from '@/components/TiersEditor';
+import { EventTierList } from '@/components/EventTierList';
+import { resolveTierGroups, tierGroupDraftsFrom } from '@/lib/tier_groups';
 import { EventQuestionsEditor } from '@/components/EventQuestionsEditor';
 import {
   hasChoiceQuestionWithoutOptions,
@@ -172,7 +175,7 @@ export default function EventDetailPage() {
     setDescription(ev.description ?? '');
     setStartsAtLocal(ev.startsAt ? isoToVenueTzLocal(ev.startsAt, tz) : '');
     setEndsAtLocal(ev.endsAt ? isoToVenueTzLocal(ev.endsAt, tz) : '');
-    setTiers(ev.tiers.length > 0 ? ev.tiers.map(tierDraftFromApi) : [emptyTier()]);
+    setTiers(ev.tiers.length > 0 ? ev.tiers.map((t) => tierDraftFromApi(t, tz)) : [emptyTier()]);
     setQuestions((ev.questions ?? []).map(questionDraftFromApi));
     setMaxPerUser(maxPerUserFromApi(ev.maxPerUser));
     setRedirect(ev.postBookingRedirect ?? null);
@@ -228,6 +231,14 @@ export default function EventDetailPage() {
       setErrorMsg('Enter a full http:// or https:// link for the after-booking step.');
       return;
     }
+    const timesErr = tierTimesError(tiers);
+    if (timesErr) {
+      setErrorMsg(timesErr);
+      return;
+    }
+    // This older page edits the tiers but not the sub-events: each tier keeps
+    // (or picks) one of the event's current sub-events.
+    const { keyOf } = resolveTierGroups(tierGroupDraftsFrom(ev?.tierGroups));
     try {
       await update.mutateAsync({
         eventId,
@@ -237,7 +248,7 @@ export default function EventDetailPage() {
           ...(startsAtLocal && endsAtLocal
             ? { startsAt: localToVenueTzIso(startsAtLocal, tz), endsAt: localToVenueTzIso(endsAtLocal, tz) }
             : {}),
-          tiers: tiersToPayload(tiers),
+          tiers: tiersToPayload(tiers, { tz, keyOf }),
           questions: questionsToPayload(questions),
           maxPerUser: maxPerUserToPayload(maxPerUser),
           postBookingRedirect: redirectToPayload(redirect),
@@ -369,25 +380,8 @@ export default function EventDetailPage() {
                   <dt className="text-xs font-medium uppercase tracking-wide text-[#475569]">
                     Ticket tiers
                   </dt>
-                  <dd className="mt-1 flex flex-col gap-1 text-sm text-slate-700">
-                    {ev.tiers.length === 0 && <span className="text-slate-400">—</span>}
-                    {ev.tiers.map((t) => (
-                      <div key={t.id} className="flex justify-between gap-4">
-                        <span>
-                          {t.name}
-                          {t.capacity != null && (
-                            <span className="text-slate-400"> · cap {t.capacity}</span>
-                          )}
-                        </span>
-                        <span>
-                          {t.pricePaise === 0 ? (
-                            <span className="text-emerald-600">Free</span>
-                          ) : (
-                            formatMoney(t.pricePaise, currency, { decimals: 2 })
-                          )}
-                        </span>
-                      </div>
-                    ))}
+                  <dd className="mt-1 text-sm text-slate-700">
+                    <EventTierList ev={ev} currency={currency} tz={displayTz} />
                   </dd>
                 </div>
               </dl>
@@ -532,7 +526,13 @@ export default function EventDetailPage() {
                   />
                 </div>
 
-                <TiersEditor value={tiers} onChange={setTiers} currency={currency} />
+                <TiersEditor
+                  value={tiers}
+                  onChange={setTiers}
+                  currency={currency}
+                  groups={tierGroupDraftsFrom(ev.tierGroups)}
+                  tz={tz}
+                />
 
                 <EventQuestionsEditor value={questions} onChange={setQuestions} />
 

@@ -29,6 +29,7 @@ import {
 } from '../db/schema/index.js';
 import { getStorage } from '../lib/storage.js';
 import { listTiers as listEventTiers } from './event_tiers_service.js';
+import type { TierGroup } from '../db/schema/memberships.js';
 import { listTiers as listMembershipTiers } from './membership_tiers_service.js';
 import { Conflict, NotFound } from '../lib/errors.js';
 import { passRulesSummary } from '../lib/pass_rules.js';
@@ -318,6 +319,11 @@ export interface ListingTier {
   rulesSummary?: string | null;
   /** Memberships only: the note door staff are shown. */
   doorNote?: string | null;
+  /** Events only: the sub-event the tier sits under (null = ungrouped). */
+  groupName?: string | null;
+  /** Events only: the tier's own times (null = the whole event). */
+  startsAt?: Date | null;
+  endsAt?: Date | null;
 }
 
 /** A photo on the listing, as the customer would see it. */
@@ -427,14 +433,18 @@ function summariseTiers(tiers: ListingTier[]): {
  * wholesale on every edit and the old rows are soft-deleted, so a raw read
  * would show every tier the partner ever had, not the ones on sale.
  */
-async function eventTiers(eventId: string): Promise<ListingTier[]> {
+async function eventTiers(eventId: string, groups: readonly TierGroup[]): Promise<ListingTier[]> {
   const rows = await listEventTiers(db, eventId);
+  const groupName = new Map(groups.map((g) => [g.key, g.name]));
   return rows.map((t) => ({
     id: t.id,
     name: t.name,
     description: t.description,
     pricePaise: t.pricePaise,
     capacity: t.capacity,
+    groupName: t.groupKey ? (groupName.get(t.groupKey) ?? null) : null,
+    startsAt: t.startsAt,
+    endsAt: t.endsAt,
   }));
 }
 
@@ -570,6 +580,7 @@ async function loadListingDetail(type: ListingType, id: string): Promise<Listing
           lng: events.lng,
           tzName: events.tzName,
           seriesId: events.seriesId,
+          tierGroups: events.tierGroups,
           status: events.status,
           createdAt: events.createdAt,
         })
@@ -599,7 +610,7 @@ async function loadListingDetail(type: ListingType, id: string): Promise<Listing
       // and capacity moved to the tiers (see events_service). Reading the
       // column showed an empty capacity on every event in the review panel, so
       // it is derived here and the dead column is dropped from the response.
-      const tiers = await eventTiers(r.id);
+      const tiers = await eventTiers(r.id, r.tierGroups);
       const { capacity, priceMinPaise, priceMaxPaise } = summariseTiers(tiers);
       const { capacity: _deadCapacity, ...rest } = r;
       return {

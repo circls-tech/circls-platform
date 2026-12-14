@@ -47,6 +47,8 @@ import type {
 import { priceItem, resolveCouponForCheckout } from './coupon_service.js';
 import { normalizeActivityEventType } from './engagement_signals.js';
 import { listTiersWithRemaining, type TierWithRemaining } from './event_tiers_service.js';
+import { tierSaleEnded } from '../lib/event_tier_times.js';
+import type { TierGroup } from '../db/schema/memberships.js';
 import { listQuestions, type RegistrationAnswerInput } from './event_registration_questions_service.js';
 import type {
   EventRegistrationQuestion,
@@ -504,6 +506,12 @@ export interface PublicEventWithVenue extends PublicEventColumns {
   images: PublicImageRef[];
   /** Purchasable ticket tiers (public projection); [] on list rows (single-event read only). */
   tiers: PublicTier[];
+  /**
+   * The event's sub-events, in the partner's order, each holding at least one
+   * of `tiers` (a tier's `groupKey` names its sub-event). [] = no sub-events:
+   * show the tiers as one list. [] on list rows (single-event read only).
+   */
+  tierGroups: TierGroup[];
   /** Registration questions answered at booking; [] on list rows (single-event read only). */
   questions: PublicRegistrationQuestion[];
   /** Upcoming published dates in this event's series (1 for one-off events). */
@@ -533,9 +541,16 @@ export interface PublicTier {
   pricePaise: number;
   capacity: number | null;
   remaining: number | null;
+  /** The sub-event (`tierGroups` key) this tier is under; null = ungrouped. */
+  groupKey: string | null;
+  /** When this tier runs, when it has its own times; null = the whole event. */
+  startsAt: Date | null;
+  endsAt: Date | null;
+  /** True once the tier has ended: shown, but no longer on sale. */
+  ended: boolean;
 }
 
-function toPublicTier(t: TierWithRemaining): PublicTier {
+function toPublicTier(t: TierWithRemaining, event: Pick<Event, 'startsAt' | 'endsAt'>): PublicTier {
   return {
     id: t.id,
     name: t.name,
@@ -543,6 +558,10 @@ function toPublicTier(t: TierWithRemaining): PublicTier {
     pricePaise: t.pricePaise,
     capacity: t.capacity,
     remaining: t.remaining,
+    groupKey: t.groupKey,
+    startsAt: t.startsAt,
+    endsAt: t.endsAt,
+    ended: tierSaleEnded(t, event),
   };
 }
 
@@ -601,6 +620,7 @@ function toPublicEvent(
     brand: toBrandSummary(r.brand),
     images,
     tiers: [],
+    tierGroups: [],
     questions: [],
   };
 }
@@ -712,9 +732,11 @@ export async function getPublicEventById(
   // A locked event (access_code, no or wrong code) keeps its tiers and
   // registration questions back: the visitor sees the teaser — name, when,
   // where, photos — but no prices, and cannot book.
-  const tiers = unlocked
-    ? (await listTiersWithRemaining(db, joinRow.e.id)).map(toPublicTier)
-    : [];
+  const shown = customerTierGroups(
+    joinRow.e.tierGroups,
+    unlocked ? (await listTiersWithRemaining(db, joinRow.e.id)).map((t) => toPublicTier(t, joinRow.e)) : [],
+  );
+  const tiers = shown.tiers;
   const questions = unlocked
     ? (await listQuestions(db, joinRow.e.id)).map(toPublicQuestion)
     : [];
@@ -769,6 +791,7 @@ export async function getPublicEventById(
   return {
     ...toPublicEvent(joinRow, images, { unlocked }),
     tiers,
+    tierGroups: shown.groups,
     questions,
     ...(seriesOccurrences
       ? { seriesOccurrences, seriesCount: seriesOccurrences.length }
@@ -1491,6 +1514,11 @@ export interface MyBookingDetail {
     /** The user's registration-question answers, in the order asked. */
     answers: { label: string; answer: string }[];
     /**
+     * What was booked, in the tiers' order: each tier with its sub-event and
+     * its own times when it has them (null = the event's). [] for a friend.
+     */
+    tickets: MyBookingEventTicket[];
+    /**
      * The partner's "what to do next" link, or null when they set none — and
      * always null until the booking is confirmed, so an abandoned checkout
      * can't be used to read it.
@@ -1568,6 +1596,17 @@ export interface MyBookingQrTicket {
   pass: MyPass | null;
   /** Its share, on the customer's own view; always null on a friend's. */
   share: MyBookingTicketShare | null;
+}
+
+/** One line of an event booking: a tier and how many of it. */
+export interface MyBookingEventTicket {
+  tierName: string;
+  quantity: number;
+  /** The tier's sub-event name; null = ungrouped. */
+  groupName: string | null;
+  /** The tier's own times (ISO); null = the whole event. */
+  startsAt: string | null;
+  endsAt: string | null;
 }
 
 /**
@@ -1670,6 +1709,18 @@ export async function getMyBookingDetail(
           order by q.sort_order, era.created_at
         `)
       : [];
+    const ticketRows = own
+      ? await db.execute<Record<string, unknown>>(sql`
+          select tt.name as tier_name, ebt.quantity, tt.starts_at, tt.ends_at,
+                 (select g->>'name' from jsonb_array_elements(e.tier_groups) g
+                   where g->>'key' = tt.group_key limit 1) as group_name
+          from event_booking_tickets ebt
+          join event_ticket_tiers tt on tt.id = ebt.tier_id
+          join events e on e.id = tt.event_id
+          where ebt.booking_id = ${bookingId}
+          order by tt.sort_order, tt.name
+        `)
+      : [];
     event = {
       id: r['event_id'] as string,
       name: r['event_name'] as string,
@@ -1679,6 +1730,13 @@ export async function getMyBookingDetail(
       answers: (answerRows as unknown as Record<string, unknown>[]).map((a) => ({
         label: a['question_label'] as string,
         answer: a['answer'] as string,
+      })),
+      tickets: (ticketRows as unknown as Record<string, unknown>[]).map((t) => ({
+        tierName: t['tier_name'] as string,
+        quantity: Number(t['quantity']),
+        groupName: (t['group_name'] as string | null) ?? null,
+        startsAt: t['starts_at'] ? new Date(t['starts_at'] as string).toISOString() : null,
+        endsAt: t['ends_at'] ? new Date(t['ends_at'] as string).toISOString() : null,
       })),
       postBookingRedirect:
         (r['status'] as string) === 'confirmed'
@@ -1811,6 +1869,7 @@ function friendView(d: MyBookingDetail, sharedBy: string | null): MyBookingDetai
       endsAt: d.event.endsAt,
       description: d.event.description,
       answers: [],
+      tickets: [],
       postBookingRedirect: d.event.postBookingRedirect,
     },
     // Memberships are never shared.

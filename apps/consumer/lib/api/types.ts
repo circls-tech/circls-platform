@@ -137,6 +137,13 @@ export interface PublicTier {
   pricePaise: number;
   capacity: number | null;
   remaining: number | null;
+  /** The sub-event (a `tierGroups` key) this tier is under; null/absent = none. */
+  groupKey?: string | null;
+  /** When this tier runs (ISO), when it has its own times; null = the whole event. */
+  startsAt?: string | null;
+  endsAt?: string | null;
+  /** True once the tier has ended: shown, but no longer on sale. */
+  ended?: boolean;
 }
 
 /**
@@ -190,6 +197,12 @@ export interface PublicEvent {
   brand: Brand;
   /** Ticket tiers; [] on list/upcoming responses, populated on the detail view. */
   tiers: PublicTier[];
+  /**
+   * The event's sub-events, in the organiser's order, each holding at least
+   * one tier. [] / absent = no sub-events: one list. Same shape as a
+   * membership's tier groups.
+   */
+  tierGroups?: MembershipTierGroup[];
   /** Registration questions answered at booking; [] on list responses. */
   questions: PublicEventQuestion[];
   /** Recurring events: groups the series' dates; null/absent for one-offs. */
@@ -498,6 +511,17 @@ export interface MyBookingDetail {
     description: string | null;
     /** Your registration-question answers, in the order asked. */
     answers: { label: string; answer: string }[];
+    /**
+     * What you booked: each tier with its sub-event and its own times when it
+     * has them. Absent from an API that predates them; [] for a friend.
+     */
+    tickets?: {
+      tierName: string;
+      quantity: number;
+      groupName: string | null;
+      startsAt: string | null;
+      endsAt: string | null;
+    }[];
     /** The organiser's next step; null when they set none or the booking
      *  isn't confirmed yet. */
     postBookingRedirect: PostBookingRedirect | null;

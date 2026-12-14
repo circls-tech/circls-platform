@@ -11,6 +11,7 @@ import {
 import { bigintPaise, createdAt, updatedAt, uuidPk } from './_columns.js';
 import type { PostBookingRedirect } from './post_booking_redirect.js';
 import type { QrTicketConfig } from './qr_ticket_config.js';
+import type { TierGroup } from './memberships.js';
 import { tenants } from './tenants.js';
 import { venues } from './venues.js';
 
@@ -87,6 +88,13 @@ export const events = pgTable('events', {
    * series_id only ties them together. Null = one-off event.
    */
   seriesId: uuid('series_id'),
+  /**
+   * Ordered sub-events ([{key, name, tagline}]); a tier joins one through
+   * `event_ticket_tiers.group_key`. Same shape and rules as a membership's
+   * plan groups (lib/membership_tier_groups.ts). Presentation only, so it can
+   * change while the event is live. Empty = the tiers show as one list.
+   */
+  tierGroups: jsonb('tier_groups').$type<TierGroup[]>().notNull().default([]),
   // ── Per-event billing overrides (admin-only). NULL = inherit the tenant's
   // rate; 0 = explicitly disabled for this event. See tenants billing knobs.
   partnerCommissionBps: integer('partner_commission_bps'),

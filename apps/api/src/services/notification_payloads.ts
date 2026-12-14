@@ -218,16 +218,31 @@ export async function loadBookingContext(bookingId: string): Promise<BookingNoti
   const itemType = str(r['item_type']) ?? '';
   let tickets: string | null = null;
   let ticketCount = 0;
+  // When the booking's tickets are for: a tier with its own times (a
+  // sub-event at 9am) counts from those, else the event's. The earliest
+  // start drives the reminders and the "when" line; the latest end, its span.
+  let ticketsStartAt: Date | null = null;
+  let ticketsEndAt: Date | null = null;
   if (itemType === 'event') {
     const [t = {}] = (await db.execute<Row>(sql`
-      select string_agg(ebt.quantity || ' × ' || tt.name, ', ' order by tt.name) as tickets,
-             coalesce(sum(ebt.quantity), 0)::int                               as qty
+      select string_agg(
+               ebt.quantity || ' × ' || tt.name || coalesce(' (' || (
+                 select g->>'name' from events e2, jsonb_array_elements(e2.tier_groups) g
+                  where e2.id = tt.event_id and g->>'key' = tt.group_key limit 1
+               ) || ')', ''),
+               ', ' order by tt.sort_order, tt.name) as tickets,
+             coalesce(sum(ebt.quantity), 0)::int     as qty,
+             min(coalesce(tt.starts_at, e.starts_at)) as starts_at,
+             max(coalesce(tt.ends_at, e.ends_at))     as ends_at
         from event_booking_tickets ebt
         join event_ticket_tiers tt on tt.id = ebt.tier_id
+        join events e on e.id = tt.event_id
        where ebt.booking_id = ${bookingId}
     `)) as unknown as Row[];
     tickets = str(t['tickets']);
     ticketCount = num(t['qty']);
+    ticketsStartAt = date(t['starts_at']);
+    ticketsEndAt = date(t['ends_at']);
   }
 
   // The charge behind the booking. Called from inside the capture transaction
@@ -275,11 +290,11 @@ export async function loadBookingContext(bookingId: string): Promise<BookingNoti
 
   const startAt =
     itemType === 'event'
-      ? date(r['event_starts_at'])
+      ? (ticketsStartAt ?? date(r['event_starts_at']))
       : (date(slotAgg['slot_start_at']) ?? date(r['booking_start_at']) ?? date(r['membership_starts_at']));
   const endAt =
     itemType === 'event'
-      ? date(r['event_ends_at'])
+      ? (ticketsEndAt ?? date(r['event_ends_at']))
       : (date(slotAgg['slot_end_at']) ?? date(r['booking_end_at']));
   const tz = str(r['venue_tz']) ?? str(r['event_tz']) ?? DEFAULT_TZ;
   // A membership's time is its validity window, not a start time.

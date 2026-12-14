@@ -56,6 +56,11 @@ function fmtDatetime(iso: string | null | undefined): string {
   return IST_DATETIME.format(new Date(iso));
 }
 
+/** When an event tier runs: its own times, or the whole event. */
+function tierWhen(t: { startsAt?: string | null; endsAt?: string | null }): string {
+  return t.startsAt && t.endsAt ? `${fmtDatetime(t.startsAt)} – ${fmtDatetime(t.endsAt)}` : 'Whole event';
+}
+
 function fmtAddress(addressJson: Record<string, unknown> | null | undefined): string {
   if (!addressJson) return '—';
   const parts = ['line1', 'line2', 'city', 'state', 'pincode']
@@ -230,7 +235,11 @@ function DetailContent({ detail }: { detail: AdminListingDetail }) {
               {tiers.map((t) => (
                 <tr key={t.id} className="border-b border-slate-100 align-top">
                   <td className="py-1.5 pr-3 text-slate-800">
+                    {t.groupName && <span className="text-slate-500">{t.groupName} · </span>}
                     {t.name}
+                    {t.startsAt && t.endsAt && (
+                      <span className="block text-xs text-slate-600">{tierWhen(t)}</span>
+                    )}
                     {t.description && (
                       <span className="block text-xs text-slate-500">{t.description}</span>
                     )}
@@ -639,8 +648,8 @@ function ChangeDetailContent({ detail }: { detail: AdminChangeRequestDetail }) {
     (snapshot.endsAt !== undefined && snapshot.endsAt !== event.endsAt) ||
     (snapshot.venueId !== undefined && snapshot.venueId !== event.venueId) ||
     (snapshot.tiers !== undefined &&
-      JSON.stringify(snapshot.tiers.map((t) => ({ id: t.id, name: t.name, pricePaise: t.pricePaise, capacity: t.capacity ?? null }))) !==
-        JSON.stringify(event.tiers.map((t) => ({ id: t.id, name: t.name, pricePaise: t.pricePaise, capacity: t.capacity }))));
+      JSON.stringify(snapshot.tiers.map((t) => ({ id: t.id, name: t.name, pricePaise: t.pricePaise, capacity: t.capacity ?? null, groupKey: t.groupKey ?? null, when: tierWhen(t) }))) !==
+        JSON.stringify(event.tiers.map((t) => ({ id: t.id, name: t.name, pricePaise: t.pricePaise, capacity: t.capacity, groupKey: t.groupKey ?? null, when: tierWhen(t) }))));
 
   const locationChanged =
     patch.venueId !== undefined ||
@@ -702,6 +711,7 @@ function ChangeDetailContent({ detail }: { detail: AdminChangeRequestDetail }) {
                   <th className="py-1 pr-3 font-medium">Tier</th>
                   <th className="py-1 pr-3 font-medium">Price</th>
                   <th className="py-1 pr-3 font-medium">Capacity</th>
+                  <th className="py-1 pr-3 font-medium">When</th>
                   <th className="py-1 font-medium">Change</th>
                 </tr>
               </thead>
@@ -715,14 +725,19 @@ function ChangeDetailContent({ detail }: { detail: AdminChangeRequestDetail }) {
                         <td className="py-1.5 pr-3 line-through">{t.name}</td>
                         <td className="py-1.5 pr-3 line-through">{formatPrice(t.pricePaise)}</td>
                         <td className="py-1.5 pr-3 line-through">{t.capacity ?? '∞'}</td>
+                        <td className="py-1.5 pr-3 line-through">{tierWhen(t)}</td>
                         <td className="py-1.5">Removed {t.sold > 0 ? `— blocked, ${t.sold} sold` : ''}</td>
                       </tr>
                     );
                   }
+                  // A tier sent without times keeps its current ones.
+                  const proposedWhen = p.startsAt !== undefined ? tierWhen(p) : tierWhen(t);
+                  const whenChanged = proposedWhen !== tierWhen(t);
                   const edited =
                     p.name !== t.name ||
                     p.pricePaise !== t.pricePaise ||
-                    (p.capacity ?? null) !== t.capacity;
+                    (p.capacity ?? null) !== t.capacity ||
+                    whenChanged;
                   return (
                     <tr key={t.id}>
                       <td className="py-1.5 pr-3">
@@ -756,6 +771,16 @@ function ChangeDetailContent({ detail }: { detail: AdminChangeRequestDetail }) {
                         )}
                         <span className="ml-1 text-xs text-slate-400">({t.sold} sold)</span>
                       </td>
+                      <td className="py-1.5 pr-3">
+                        {whenChanged ? (
+                          <>
+                            <span className="text-slate-400 line-through">{tierWhen(t)}</span>{' '}
+                            <span className="font-medium">{proposedWhen}</span>
+                          </>
+                        ) : (
+                          tierWhen(t)
+                        )}
+                      </td>
                       <td className="py-1.5 text-slate-500">{edited ? 'Edited' : 'Unchanged'}</td>
                     </tr>
                   );
@@ -768,6 +793,7 @@ function ChangeDetailContent({ detail }: { detail: AdminChangeRequestDetail }) {
                       <td className="py-1.5 pr-3 font-medium">{t.name}</td>
                       <td className="py-1.5 pr-3">{formatPrice(t.pricePaise)}</td>
                       <td className="py-1.5 pr-3">{t.capacity ?? '∞'}</td>
+                      <td className="py-1.5 pr-3">{tierWhen(t)}</td>
                       <td className="py-1.5">Added</td>
                     </tr>
                   ))}

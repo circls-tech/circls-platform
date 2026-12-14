@@ -4,6 +4,7 @@ import { apiFetch } from './client';
 import type {
   EventBooking,
   EventQuestion,
+  MembershipTierGroup,
   EventVisibility,
   PostBookingRedirect,
   QrTicketConfig,
@@ -47,6 +48,11 @@ export interface TierInput {
   /** Per-tier QR override: null = inherit the event's config;
    *  `enabled: false` = off for this tier; enabled = custom rules. */
   qrTicketConfig?: QrTicketConfig | null;
+  /** The sub-event (a `tierGroups` key) the tier sits under; null = none. */
+  groupKey?: string | null;
+  /** When the tier runs (ISO, with tz), inside the event; null = the whole event. */
+  startsAt?: string | null;
+  endsAt?: string | null;
 }
 
 /** A registration-question payload for event create/update. */
@@ -101,6 +107,8 @@ export interface CreateTenantEventInput {
   endsAt?: string;
   /** Ticket tiers (min 1). */
   tiers: TierInput[];
+  /** Ordered sub-events the tiers' `groupKey`s point at; omit for none. */
+  tierGroups?: MembershipTierGroup[];
   /** Registration questions consumers answer at booking; omit for none. */
   questions?: EventQuestionInput[];
   /** Per-customer ticket cap for the whole event (all tiers); null/omitted = no limit. */
@@ -242,6 +250,8 @@ export interface UpdateEventInput {
   endsAt?: string;
   /** Replace-all ticket tiers (draft only). */
   tiers?: TierInput[];
+  /** Replace the sub-events (draft only; a live event uses `useRegroupEvent`). */
+  tierGroups?: MembershipTierGroup[];
   /** Replace-all registration questions (draft only; [] clears). */
   questions?: EventQuestionInput[];
   /** Re-scope the event: a venue id → venue-scoped; null → standalone. */
@@ -453,6 +463,34 @@ export function useArchiveTenantEvent(tenantId: string) {
       void qc.invalidateQueries({ queryKey: ['tenant-events', tenantId] });
       if (ev.venueId) void qc.invalidateQueries({ queryKey: ['venue-events', ev.venueId] });
       void qc.invalidateQueries({ queryKey: ['event', tenantId, ev.id] });
+    },
+  });
+}
+
+/**
+ * Set an event's sub-events, and each tier's sub-event and order. Works on a
+ * live event too: it changes no price, time, capacity or tier id. `tiers`
+ * lists every live tier once, in display order.
+ */
+export function useRegroupEvent(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      tierGroups,
+      tiers,
+    }: {
+      id: string;
+      tierGroups: MembershipTierGroup[];
+      tiers: { id: string; groupKey: string | null }[];
+    }) =>
+      apiFetch<VenueEvent>(`/v1/tenants/${tenantId}/events/${id}/tier-groups`, {
+        method: 'PUT',
+        body: JSON.stringify({ tierGroups, tiers }),
+      }),
+    onSuccess: (_e, { id }) => {
+      void qc.invalidateQueries({ queryKey: ['event', tenantId, id] });
+      void qc.invalidateQueries({ queryKey: ['tenant-events', tenantId] });
     },
   });
 }

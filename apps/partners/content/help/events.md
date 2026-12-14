@@ -28,11 +28,11 @@ The event is created as a **draft** and you're returned to the Events list. A dr
 
 ## Duplicating an event
 
-Running the same event again? Open it and click **Duplicate** next to **Preview** — it works for any event, including ended, cancelled and archived ones. The create form opens with the original's details filled in: where it happens, name, description, ticket tiers (per-tier QR rules included), registration questions, the per-customer ticket limit, QR entry rules, the after-booking link, and the visibility (with its access code).
+Running the same event again? Open it and click **Duplicate** next to **Preview** — it works for any event, including ended, cancelled and archived ones. The create form opens with the original's details filled in: where it happens, name, description, sub-events, ticket tiers (per-tier QR rules and sub-events included), registration questions, the per-customer ticket limit, QR entry rules, the after-booking link, and the visibility (with its access code).
 
 Three things are **not** copied, so set them on the form:
 
-- **Dates** — enter a new start and end; the copy never inherits the original's.
+- **Dates** — enter a new start and end; the copy never inherits the original's. A tier's own times go with them: tick **Runs at its own time** again on the tiers that need one.
 - **Repeats** — the copy starts as a one-time event; switch on **Repeats weekly** if you want a new series.
 - **Photos** — add them on the form or from the copy's **Photos** section once it exists.
 
@@ -92,8 +92,33 @@ On the event detail page (while the event is a **draft**), use the **Ticket tier
 | **Price** | Yes | Enter `0` for a free tier. The label shows the event's currency (₹ or $): venue events use the venue's currency; standalone events follow the country in their address (or your organisation's country until one is set). |
 | **Capacity** | No | Leave blank for unlimited. When set, the tier stops selling once that many tickets are sold. |
 | **QR passes for this tier** | No | **Event default** follows the event-level QR ticket settings; **Custom** gives this tier its own pass rules; **Off** issues no passes for this tier. See **Per-tier QR rules** below. |
+| **Sub-event** | No | Shown once the event has sub-events (see **Sub-events** below). Pick the one this tier belongs to, or **None (main event)**. |
+| **Runs at its own time** | No | Tick it when this tier happens at a different time from the rest of the event (e.g. a 9am singles session on a full-day event), then set its **Starts** and **Ends** in the event's timezone. See **Tier times** below. |
 
 You can add as many tiers as you need. At least one tier is required before you can submit the event for review.
+
+### Sub-events
+
+One event can hold several **sub-events**, each with its own tiers and prices: a tournament day with **Singles**, **Doubles** and a **Kids' clinic**, say, each selling an Adult and a Student ticket. Customers open the event, pick a sub-event from a row of tabs (each tab shows its lowest price, or how many tickets they have picked in it), then pick tickets. One checkout can hold tickets from several sub-events.
+
+On the event form, under **Sub-events**, click **+ Add sub-event** and give it a **Sub-event name** and, optionally, a line on **who it's for** (shown under the tab). Use ↑ ↓ to order them. Then choose each tier's **Sub-event** in **Ticket tiers**. Tiers left as **None (main event)** show under a last **More options** tab. An event without sub-events shows its tiers in one list, as before. Removing a sub-event moves its tiers back to **None**.
+
+Sub-events only arrange tiers, so you can change them at any time, even on a live event or one in review: the event page has a **Sub-events** card with **Add sub-events** / **Edit sub-events**, where you can rename, reorder, add or remove sub-events, move tiers between them and reorder the tiers. Changes there go live straight away, without review, and never touch prices, times, capacity or tickets already sold. A link to the event with `?tab=<sub-event>` opens that sub-event's tab.
+
+Wherever a tier is listed on its own (registrations and their CSV, the **Add registration** form, **Live settings**, QR passes, checkout, emails) it carries its sub-event's name, e.g. "Doubles · Adult", so two sub-events can each have an "Adult" tier.
+
+### Tier times
+
+A tier with **Runs at its own time** ticked happens at its own **Starts** and **Ends**, which must fall inside the event's own start and end. A tier without them runs for the whole event. A timed tier:
+
+- **stops selling when it ends** — customers see it marked **Ended**, while the rest of the event keeps selling. (A tier without its own time stops selling when the event ends.) You can still record someone in it with **Add registration**, for people who paid at the door;
+- shows its time to customers on the event page and on their booking page, and is the time their confirmation and reminder emails give;
+- issues QR passes valid for **its** times, not the whole event's (the pass rules' "valid from / until" offsets count from the tier's start and end);
+- sets when reminders go out and how much a customer gets back if they cancel: both count from the earliest start among the tiers they booked.
+
+On a **weekly** event, set tier times against the **first date**: every later date gets the same times. A date with its own custom tickets (**Advanced settings**) carries its own tier times.
+
+If you move the event's dates so a tier no longer fits inside them, saving is refused with the tier's name: move the tier's times too. On a live event this applies to a change request: one that moves the dates must move any timed tier that would fall outside them, in the same request.
 
 ### Limiting tickets per customer
 
@@ -121,13 +146,15 @@ The remaining fields — **name, date & time, location, and ticket tiers** — c
 
 ### Requesting changes to a live event
 
-To change a live event's **name**, **date & time**, **location** (its venue, or a standalone event's address, timezone and map pin — moving the pin alone counts as a change), or **ticket tiers** (names, prices, adding or removing tiers), use the **Request changes** card on the event's detail page. Your proposal is sent to the circls team for review and applies only after they approve it — consumers keep seeing the current details until then.
+To change a live event's **name**, **date & time**, **location** (its venue, or a standalone event's address, timezone and map pin — moving the pin alone counts as a change), or **ticket tiers** (names, prices, their own times, which sub-event they sit under, adding or removing tiers), use the **Request changes** card on the event's detail page. Your proposal is sent to the circls team for review and applies only after they approve it — consumers keep seeing the current details until then.
 
 How it works:
 
 - **One request at a time.** While a request is pending you can't submit another; **withdraw** it from the banner on the event page if you want to change your proposal.
 - **Approved** — the changes are applied to the live event immediately and the page notes your request was approved.
 - **Declined** — the event stays as it was; the reviewer's reason (if given) is shown on the event page, and you can submit a corrected request.
+- **Tier times** — a tier's own start and end are part of the tier and change through a request too. Once approved, QR passes already issued for it (and for the whole event, when its dates move) are re-timed to match, so the door admits people at the new time. Everyone whose booking now starts at a different time is sent the new time by SMS and email, and their reminders are re-queued for it.
+- **Sub-events** don't go through a request: change them in the **Sub-events** card, which applies at once. A request you filed earlier won't undo those changes when it is approved — a tier only moves to another sub-event if you picked that in the request. If a sub-event the request names has been removed by then, the tier ends up under none.
 - **Tier safety rules** — a tier that already has registrations can't be removed, and a tier's capacity can't be set below the number of tickets already sold. Editing a tier keeps sold tickets attached to it (renames and price changes never affect tickets people already hold — new buyers pay the new price).
 - If the event is **cancelled** while a request is pending, the request can no longer be approved.
 - **Moving the date moves the payout.** Money taken online for an event is held until shortly after the event ends, so refunds are always possible while it is still ahead. Rescheduling a live event re-times that hold for every ticket already sold: push the event later and its revenue is paid out later, bring it forward and the payout follows. Moving it to a date that has already passed doesn't release the money on the spot — it still waits out the usual short hold, counted from when the change is approved. Revenue already paid out in an earlier payout stays where it is.
@@ -293,7 +320,7 @@ Two things worth knowing:
 
 The event detail page shows registrations in two separate tables:
 
-- **Registered** — everyone with an active registration (pending, confirmed, completed or no-show), with their name, email, phone number, the tickets they hold (tier and quantity, e.g. "General ×2, VIP ×1"), their answers to your **registration questions** (when the event asks any), status, amount paid (in the event's currency) and when they registered. Sold counts are shown **per tier** (e.g. "VIP — 12 sold / 50"), so you can track take-up across ticket categories at a glance.
+- **Registered** — everyone with an active registration (pending, confirmed, completed or no-show), with their name, email, phone number, the tickets they hold (tier and quantity, e.g. "General ×2, VIP ×1", with each tier's sub-event and own time when it has them, e.g. "Adult (Doubles, 14:00–16:00, 1 Jun) ×2"), their answers to your **registration questions** (when the event asks any), status, amount paid (in the event's currency) and when they registered. Sold counts are shown **per tier** (e.g. "VIP — 12 sold / 50"), so you can track take-up across ticket categories at a glance.
 
   **The amount column is what the attendee paid, not your payout** — it carries the gateway's processing charge and any circls fee. For what you actually earn from an event, see [Earnings](/help/earnings), which reports it net and per event.
 - **Cancelled** — everyone whose registration was cancelled, with the same name, email and phone details.

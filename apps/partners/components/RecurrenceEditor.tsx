@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { OccurrenceInput } from '@/lib/api/events';
 import { TiersEditor, tiersToPayload, type TierDraft } from '@/components/TiersEditor';
+import type { TierGroupDraft } from '@/lib/tier_groups';
 import { type CurrencyCode } from '@/lib/currency';
 import { Button, Input } from '@/lib/ui';
 
@@ -101,6 +102,8 @@ export function occurrencePayloads(
   value: RecurrenceValue,
   tzFor: (venueId: string | undefined) => string,
   toIso: (local: string, tz: string) => string,
+  /** The saved key of each sub-event draft, so a date's own tiers keep theirs. */
+  keyOf?: (localId: string | null | undefined) => string | null,
 ): OccurrenceInput[] {
   return value.drafts
     .filter((d) => !d.removed)
@@ -111,9 +114,20 @@ export function occurrencePayloads(
         startsAt: toIso(`${d.date}T${d.startTime}`, tz),
         endsAt: toIso(`${endDate}T${d.endTime}`, tz),
         ...(d.venueId ? { venueId: d.venueId } : {}),
-        ...(d.tiers ? { tiers: tiersToPayload(d.tiers) } : {}),
+        ...(d.tiers ? { tiers: tiersToPayload(d.tiers, { tz, ...(keyOf ? { keyOf } : {}) }) } : {}),
       };
     });
+}
+
+/**
+ * The event's tiers copied onto another date: a tier's own times move by the
+ * days between the first date and this one.
+ */
+export function tiersForDate(base: TierDraft[], firstDate: string, date: string): TierDraft[] {
+  const days = firstDate ? Math.round((Date.parse(date) - Date.parse(firstDate)) / 86_400_000) : 0;
+  const move = (local: string | undefined) =>
+    local && days ? `${addDays(local.slice(0, 10), days)}${local.slice(10)}` : (local ?? '');
+  return base.map((t) => ({ ...t, startsLocal: move(t.startsLocal), endsLocal: move(t.endsLocal) }));
 }
 
 /**
@@ -130,6 +144,8 @@ export function RecurrenceEditor({
   baseLocationLabel,
   baseTiers,
   currency,
+  groups,
+  tzFor,
 }: {
   value: RecurrenceValue;
   onChange: (v: RecurrenceValue) => void;
@@ -144,6 +160,10 @@ export function RecurrenceEditor({
   baseTiers: TierDraft[];
   /** Currency for per-date ticket prices — follows the event's venue currency. */
   currency: CurrencyCode;
+  /** The event's sub-events, offered to a date's own tiers. */
+  groups?: readonly TierGroupDraft[];
+  /** The timezone a date's tier times are read in (its venue's, else the event's). */
+  tzFor?: (venueId: string | undefined) => string;
 }) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [tiersOpenFor, setTiersOpenFor] = useState<string | null>(null);
@@ -349,6 +369,8 @@ export function RecurrenceEditor({
                                 value={d.tiers}
                                 onChange={(tiers) => patchDraft(d.date, { tiers })}
                                 currency={currency}
+                                {...(groups ? { groups } : {})}
+                                {...(tzFor ? { tz: tzFor(d.venueId) } : {})}
                               />
                               <button
                                 type="button"
@@ -365,7 +387,7 @@ export function RecurrenceEditor({
                                 type="button"
                                 onClick={() =>
                                   patchDraft(d.date, {
-                                    tiers: baseTiers.map((t) => ({ ...t })),
+                                    tiers: tiersForDate(baseTiers, baseStartLocal.slice(0, 10), d.date),
                                   })
                                 }
                                 className="font-medium text-slate-700 underline-offset-2 hover:underline"

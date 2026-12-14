@@ -474,6 +474,11 @@ export interface AdminListingTier {
   rulesSummary?: string | null;
   /** The note door staff are shown at check-in. */
   doorNote?: string | null;
+  /** Events: the sub-event the tier sits under (null = none). */
+  groupName?: string | null;
+  /** Events: the tier's own times (null = the whole event). */
+  startsAt?: string | null;
+  endsAt?: string | null;
 }
 
 export interface AdminListingDetail {
@@ -555,6 +560,11 @@ export interface AdminChangeRequestTier {
   description?: string | null;
   pricePaise: number;
   capacity?: number | null;
+  /** The sub-event key; absent = unchanged (null = none). */
+  groupKey?: string | null;
+  /** The tier's own times; absent = unchanged, null = the whole event. */
+  startsAt?: string | null;
+  endsAt?: string | null;
 }
 
 export interface AdminChangeRequestPatch {
@@ -604,6 +614,9 @@ export interface AdminChangeRequestDetail {
       capacity: number | null;
       sold: number;
       remaining: number | null;
+      groupKey?: string | null;
+      startsAt?: string | null;
+      endsAt?: string | null;
     }[];
   };
 }

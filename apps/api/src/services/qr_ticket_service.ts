@@ -37,6 +37,7 @@ import { qrTickets, type NewQrTicket, type QrTicket } from '../db/schema/qr_tick
 import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
 import { type AuditCtx, writeAudit } from '../lib/audit.js';
 import { logger } from '../lib/logger.js';
+import { tierWindow } from '../lib/event_tier_times.js';
 import { DEFAULT_TZ } from '../lib/notifications/email_format.js';
 import {
   awaitingStart,
@@ -240,7 +241,11 @@ async function issueForEventBooking(booking: Booking, dbx: Database): Promise<Qr
   const eventCfg = ev.qrTicketConfig;
 
   const raw = await dbx.execute<Record<string, unknown>>(sql`
-    select ebt.quantity as quantity, t.name as tier_name, t.qr_ticket_config as tier_cfg
+    select ebt.quantity as quantity, t.id as tier_id, t.qr_ticket_config as tier_cfg,
+           t.starts_at as tier_starts_at, t.ends_at as tier_ends_at,
+           -- Door staff see the sub-event first: two sub-events may each sell "Adult".
+           coalesce((select g->>'name' || ' · ' from events e, jsonb_array_elements(e.tier_groups) g
+                      where e.id = t.event_id and g->>'key' = t.group_key limit 1), '') || t.name as tier_name
     from event_booking_tickets ebt
     join event_ticket_tiers t on t.id = ebt.tier_id
     where ebt.booking_id = ${booking.id}
@@ -254,9 +259,15 @@ async function issueForEventBooking(booking: Booking, dbx: Database): Promise<Qr
     if (!cfg?.enabled) continue;
     const quantity = Number(line['quantity']);
     const tierName = line['tier_name'] as string;
+    // A tier with its own times (a sub-event at 9am) admits for those, not
+    // the whole event.
+    const window = tierWindow(
+      { startsAt: asDate(line['tier_starts_at']), endsAt: asDate(line['tier_ends_at']) },
+      ev,
+    );
     for (let i = 1; i <= quantity; i++) {
-      values.push(
-        ticketValues(
+      values.push({
+        ...ticketValues(
           cfg,
           {
             tenantId: booking.tenantId,
@@ -265,14 +276,55 @@ async function issueForEventBooking(booking: Booking, dbx: Database): Promise<Qr
             itemType: 'event',
             label: quantity > 1 ? `${tierName} · ${i} of ${quantity}` : tierName,
           },
-          ev.startsAt,
-          ev.endsAt,
+          window.startsAt,
+          window.endsAt,
         ),
-      );
+        eventTierId: line['tier_id'] as string,
+      });
     }
   }
   if (values.length === 0) return [];
   return dbx.insert(qrTickets).values(values).returning();
+}
+
+/** A timestamp column read through raw SQL: a Date, an ISO string, or null. */
+function asDate(v: unknown): Date | null {
+  if (v == null) return null;
+  return v instanceof Date ? v : new Date(String(v));
+}
+
+/**
+ * Move the validity window of an event's standing passes to match the
+ * event's and its tiers' current times, after an approved change moved them.
+ * Each pass is re-timed by the rules it was issued under: its tier's QR
+ * config, else the event's. Passes that predate the tier link (no
+ * `event_tier_id`) follow the event's window. Spent and revoked passes keep
+ * theirs.
+ */
+export async function rewindowEventPasses(tx: Database, eventId: string): Promise<void> {
+  const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).limit(1);
+  if (!ev) return;
+  const raw = await tx.execute<Record<string, unknown>>(sql`
+    select q.id as id, t.qr_ticket_config as tier_cfg, t.starts_at as tier_starts_at, t.ends_at as tier_ends_at
+    from qr_tickets q
+    join bookings b on b.id = q.booking_id
+    left join event_ticket_tiers t on t.id = q.event_tier_id
+    where q.item_type = 'event'
+      and q.status = 'active'
+      and b.item_data->>'eventId' = ${eventId}
+  `);
+  for (const row of raw as unknown as Record<string, unknown>[]) {
+    const cfg = (row['tier_cfg'] as QrTicketConfig | null) ?? ev.qrTicketConfig;
+    if (!cfg?.enabled) continue;
+    const window = tierWindow(
+      { startsAt: asDate(row['tier_starts_at']), endsAt: asDate(row['tier_ends_at']) },
+      ev,
+    );
+    await tx
+      .update(qrTickets)
+      .set(computeWindow(cfg, window.startsAt, window.endsAt))
+      .where(eq(qrTickets.id, row['id'] as string));
+  }
 }
 
 /**

@@ -351,7 +351,9 @@ describe.skipIf(!runIntegration)('event bookings (multi-tier)', () => {
     const listRows = (list.json() as {
       rows: Array<{ id: string; tickets: Array<{ tierName: string; quantity: number }> }>;
     }).rows;
-    expect(listRows.find((x) => x.id === bookingId)?.tickets).toEqual([
+    expect(
+      listRows.find((x) => x.id === bookingId)?.tickets.map(({ tierName, quantity }) => ({ tierName, quantity })),
+    ).toEqual([
       { tierName: 'General', quantity: 2 },
       { tierName: 'VIP', quantity: 1 },
     ]);

@@ -1,5 +1,7 @@
 'use client';
-import { Suspense, use, useState } from 'react';
+import { Suspense, use, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { tierTabs } from '@/lib/tier_groups';
 import Link from 'next/link';
 import { Header } from '@/components/Header';
 import { BackBar } from '@/components/BackBar';
@@ -16,7 +18,14 @@ import { useEvent, usePublicOrg } from '@/lib/api/consumer';
 import { ApiError } from '@/lib/api/client';
 import { usePublicCoupons } from '@/lib/api/checkout';
 import { useAuth } from '@/lib/firebase/auth_context';
-import { countryOfAddress, currencyForCountry, formatDateTime, formatPaiseExact } from '@/lib/format';
+import {
+  countryOfAddress,
+  currencyForCountry,
+  formatDateTime,
+  formatPaise,
+  formatPaiseExact,
+  formatTierWindow,
+} from '@/lib/format';
 import { useCheckoutModal, useResumeCheckout } from '@/lib/checkout/CheckoutProvider';
 import { inviteForEvent } from '@/lib/booking_invite';
 import { SCRATCH_ID, usePreviewToken, useScratchListing } from '@/lib/preview';
@@ -96,14 +105,44 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
   const currency = currencyForCountry(countryOfAddress(ev?.locAddressJson));
 
   const tiers = ev?.tiers ?? [];
+  // Sub-events show as tabs; `?tab=<key>` links to one. Tickets picked under
+  // one tab stay picked when another opens: one booking can span sub-events.
+  const groups = ev?.tierGroups ?? [];
+  const groupName = (key: string | null | undefined) => groups.find((g) => g.key === key)?.name ?? null;
+  const tabs = tierTabs(groups, tiers);
+  const searchParams = useSearchParams();
+  const [tabKey, setTabKey] = useState<string | null>(null);
+  const activeTab =
+    tabs.find((t) => t.key === tabKey) ?? tabs.find((t) => t.key === searchParams.get('tab')) ?? tabs[0];
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const activeTabKey = activeTab?.key;
+  useEffect(() => {
+    const list = tabListRef.current;
+    const tab = activeTabKey ? document.getElementById(`tier-tab-${activeTabKey}`) : null;
+    if (!list || !tab) return;
+    const left = tab.offsetLeft - list.offsetLeft;
+    if (left < list.scrollLeft || left + tab.offsetWidth > list.scrollLeft + list.clientWidth) {
+      list.scrollLeft = Math.max(0, left - 16);
+    }
+  }, [activeTabKey]);
+  function openTab(key: string) {
+    setTabKey(key);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', key);
+    window.history.replaceState(window.history.state, '', url);
+  }
   const lines = tiers
     .filter((t) => (qty[t.id] ?? 0) > 0)
-    .map((t) => ({
-      tierId: t.id,
-      tierName: t.name,
-      quantity: qty[t.id] ?? 0,
-      unitPricePaise: t.pricePaise,
-    }));
+    .map((t) => {
+      const sub = groupName(t.groupKey);
+      return {
+        tierId: t.id,
+        // The sub-event first in checkout: two may each sell "Adult".
+        tierName: sub ? `${sub} · ${t.name}` : t.name,
+        quantity: qty[t.id] ?? 0,
+        unitPricePaise: t.pricePaise,
+      };
+    });
   const subtotalPaise = lines.reduce((sum, l) => sum + l.unitPricePaise * l.quantity, 0);
   const totalSelected = lines.reduce((sum, l) => sum + l.quantity, 0);
 
@@ -153,6 +192,65 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
         ...(submittedCode ? { accessCode: submittedCode } : {}),
       },
       prefill,
+    );
+  }
+
+  function renderTier(t: (typeof tiers)[number]) {
+    const soldOut = t.remaining != null && t.remaining <= 0;
+    const current = qty[t.id] ?? 0;
+    const atMax = (t.remaining != null && current >= t.remaining) || atEventMax;
+    return (
+      <div
+        key={t.id}
+        className={[
+          'flex items-center justify-between gap-3 rounded-xl border-[1.5px] border-ink px-3.5 py-2.5 transition-colors',
+          current > 0 ? 'bg-pastel-butter/60' : 'bg-surface',
+        ].join(' ')}
+      >
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-x-2.5">
+            <p className="text-sm font-bold text-ink">{t.name}</p>
+            <p className="font-display text-sm font-extrabold text-coral-deep">
+              {t.pricePaise === 0 ? 'Free' : formatPaiseExact(t.pricePaise, currency)}
+            </p>
+          </div>
+          {t.startsAt && t.endsAt && (
+            <p className="mt-0.5 text-xs font-medium text-ink-soft">{formatTierWindow(t.startsAt, t.endsAt)}</p>
+          )}
+          {t.description && (
+            <p className="mt-0.5 text-xs text-text-secondary">{t.description}</p>
+          )}
+        </div>
+        {t.ended ? (
+          <span className="shrink-0 text-xs font-medium text-text-secondary">Ended</span>
+        ) : soldOut ? (
+          <span className="shrink-0 text-xs font-medium text-text-secondary">Sold out</span>
+        ) : (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              aria-label={`Decrease ${t.name}`}
+              onClick={() => setTierQty(t.id, current - 1, t.remaining)}
+              disabled={current <= 0}
+              className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-ink bg-white text-sm font-bold leading-none text-ink transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              −
+            </button>
+            <span className="w-7 text-center font-display text-sm font-extrabold text-ink">
+              {current}
+            </span>
+            <button
+              type="button"
+              aria-label={`Increase ${t.name}`}
+              onClick={() => setTierQty(t.id, current + 1, t.remaining)}
+              disabled={atMax}
+              className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-ink bg-white text-sm font-bold leading-none text-ink transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              +
+            </button>
+          </div>
+        )}
+      </div>
     );
   }
 
@@ -325,59 +423,47 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
                       Limited to {maxPerUser} ticket{maxPerUser > 1 ? 's' : ''} per person for this event.
                     </p>
                   )}
-                  {tiers.map((t) => {
-                    const soldOut = t.remaining != null && t.remaining <= 0;
-                    const current = qty[t.id] ?? 0;
-                    const atMax = (t.remaining != null && current >= t.remaining) || atEventMax;
-                    return (
-                      <div
-                        key={t.id}
-                        className={[
-                          'flex items-center justify-between gap-3 rounded-xl border-[1.5px] border-ink px-3.5 py-2.5 transition-colors',
-                          current > 0 ? 'bg-pastel-butter/60' : 'bg-surface',
-                        ].join(' ')}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-baseline gap-x-2.5">
-                            <p className="text-sm font-bold text-ink">{t.name}</p>
-                            <p className="font-display text-sm font-extrabold text-coral-deep">
-                              {t.pricePaise === 0 ? 'Free' : formatPaiseExact(t.pricePaise, currency)}
-                            </p>
-                          </div>
-                          {t.description && (
-                            <p className="mt-0.5 text-xs text-text-secondary">{t.description}</p>
-                          )}
-                        </div>
-                        {soldOut ? (
-                          <span className="shrink-0 text-xs font-medium text-text-secondary">Sold out</span>
-                        ) : (
-                          <div className="flex shrink-0 items-center gap-1.5">
+                  {activeTab ? (
+                    <>
+                      <div ref={tabListRef} role="tablist" aria-label="Sub-events" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+                        {tabs.map((tab) => {
+                          const on = tab.key === activeTab.key;
+                          const picked = tab.tiers.reduce((n, t) => n + (qty[t.id] ?? 0), 0);
+                          return (
                             <button
+                              key={tab.key}
                               type="button"
-                              aria-label={`Decrease ${t.name}`}
-                              onClick={() => setTierQty(t.id, current - 1, t.remaining)}
-                              disabled={current <= 0}
-                              className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-ink bg-white text-sm font-bold leading-none text-ink transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-30"
+                              role="tab"
+                              id={`tier-tab-${tab.key}`}
+                              aria-selected={on}
+                              aria-controls="tier-panel"
+                              onClick={() => openTab(tab.key)}
+                              className={[
+                                'flex shrink-0 flex-col items-start rounded-card border-[2px] border-ink px-3 py-2 text-left transition-[background-color,box-shadow] duration-150',
+                                on ? `${tab.tint} shadow-offset-sm` : 'bg-white hover:bg-sky-soft',
+                              ].join(' ')}
                             >
-                              −
+                              <span className="font-display text-sm font-extrabold text-ink">{tab.name}</span>
+                              <span className="text-xs text-ink-soft">
+                                {picked > 0 ? `${picked} picked` : `from ${formatPaise(tab.fromPaise, currency)}`}
+                              </span>
                             </button>
-                            <span className="w-7 text-center font-display text-sm font-extrabold text-ink">
-                              {current}
-                            </span>
-                            <button
-                              type="button"
-                              aria-label={`Increase ${t.name}`}
-                              onClick={() => setTierQty(t.id, current + 1, t.remaining)}
-                              disabled={atMax}
-                              className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-ink bg-white text-sm font-bold leading-none text-ink transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-30"
-                            >
-                              +
-                            </button>
-                          </div>
-                        )}
+                          );
+                        })}
                       </div>
-                    );
-                  })}
+                      <div
+                        role="tabpanel"
+                        id="tier-panel"
+                        aria-labelledby={`tier-tab-${activeTab.key}`}
+                        className="flex flex-col gap-2.5"
+                      >
+                        {activeTab.tagline && <p className="text-sm text-text-secondary">{activeTab.tagline}</p>}
+                        {activeTab.tiers.map(renderTier)}
+                      </div>
+                    </>
+                  ) : (
+                    tiers.map(renderTier)
+                  )}
 
                   <div className="mt-1 flex items-center justify-between border-t-[1.5px] border-dashed border-ink/25 pt-3 text-sm">
                     <span className="font-medium text-ink">Subtotal</span>

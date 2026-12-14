@@ -6,7 +6,7 @@ import { Header } from '@/components/Header';
 import { BackBar } from '@/components/BackBar';
 import { useMyBooking } from '@/lib/api/consumer';
 import { useAuth } from '@/lib/firebase/auth_context';
-import { formatDate, formatDateTime, formatPaise, formatTime, planLength } from '@/lib/format';
+import { formatDate, formatDateTime, formatPaise, formatTierWindow, formatTime, planLength } from '@/lib/format';
 import { PostBookingRedirectPanel } from '@/components/PostBookingRedirect';
 import { InviteButton } from '@/components/InviteButton';
 import { ShareBookingButton, ticketHolder } from '@/components/ShareBooking';
@@ -132,6 +132,22 @@ export default function BookingDetailPage({ params }: { params: Promise<{ id: st
                 <p className="mt-0.5 text-sm text-text-secondary">
                   {formatDateTime(b.event.startsAt)} – {formatTime(b.event.endsAt)}
                 </p>
+                {/* What was booked, with each sub-event and its own time. */}
+                {(b.event.tickets ?? []).length > 0 && (
+                  <ul className="mt-3 flex flex-col gap-1.5">
+                    {b.event.tickets!.map((t, i) => (
+                      <li key={i} className="text-sm">
+                        <span className="font-semibold text-ink">
+                          {t.groupName ? `${t.groupName} · ` : ''}
+                          {t.tierName} ×{t.quantity}
+                        </span>
+                        {t.startsAt && t.endsAt && (
+                          <span className="block text-xs text-text-secondary">{formatTierWindow(t.startsAt, t.endsAt)}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {b.event.description && (
                   <p className="mt-3 whitespace-pre-line text-sm text-text-secondary">{b.event.description}</p>
                 )}

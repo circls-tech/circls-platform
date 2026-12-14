@@ -22,6 +22,7 @@ import {
   MAX_SERIES_OCCURRENCES,
   publishEvent,
   publishEventSeries,
+  regroupEventTiers,
   reopenEvent,
   setEventArchived,
   updateEvent,
@@ -36,6 +37,8 @@ import {
 } from '../services/event_change_requests_service.js';
 import type { EventChangeRequestPatch } from '../db/schema/event_change_requests.js';
 import type { TierInput } from '../services/event_tiers_service.js';
+import { tierGroupKeySchema, tierGroupsField } from '../lib/membership_tier_groups.js';
+import { shiftTierTimes } from '../lib/event_tier_times.js';
 import {
   MAX_EVENT_QUESTIONS,
   MAX_OPTION_LENGTH,
@@ -79,6 +82,13 @@ const tierSchema = z.object({
   // Per-tier QR override: omitted/null = inherit the event's config;
   // enabled:false = explicitly off for this tier; enabled:true = custom rules.
   qrTicketConfig: qrTicketConfigSchema.optional(),
+  // The sub-event (a key of the event's `tierGroups`) this tier sits under;
+  // null = ungrouped. Omitted = ungrouped on a draft, unchanged on a live edit.
+  groupKey: tierGroupKeySchema.nullable().optional(),
+  // When this tier runs, inside the event's window; both null = the whole
+  // event. Omitted = the whole event on a draft, unchanged on a live edit.
+  startsAt: z.string().datetime({ offset: true }).nullable().optional(),
+  endsAt: z.string().datetime({ offset: true }).nullable().optional(),
 });
 const tiersField = z.array(tierSchema).min(1).max(20);
 /** On create a draft may have no tiers yet; submission for review asks for one. */
@@ -92,8 +102,27 @@ function tierToInput(t: z.infer<typeof tierSchema>): TierInput {
     pricePaise: t.pricePaise,
     capacity: t.capacity,
     qrTicketConfig: t.qrTicketConfig !== undefined ? toTierQrTicketConfig(t.qrTicketConfig) : null,
+    ...(t.groupKey !== undefined ? { groupKey: t.groupKey } : {}),
+    ...tierTimesInput(t),
   };
 }
+
+/** A tier's times as the service takes them: both, or neither (whole event). */
+function tierTimesInput(t: Pick<z.infer<typeof tierSchema>, 'startsAt' | 'endsAt'>): Pick<TierInput, 'startsAt' | 'endsAt'> {
+  if (t.startsAt === undefined && t.endsAt === undefined) return {};
+  return {
+    startsAt: t.startsAt ? new Date(t.startsAt) : null,
+    endsAt: t.endsAt ? new Date(t.endsAt) : null,
+  };
+}
+
+const regroupSchema = z.object({
+  tierGroups: tierGroupsField,
+  tiers: z
+    .array(z.object({ id: z.string().uuid(), groupKey: tierGroupKeySchema.nullable() }))
+    .min(1)
+    .max(20),
+});
 
 // Custom registration questions the consumer answers when booking. Free-text
 // by default; 'select' (pick one) and 'multiselect' (pick any) questions carry
@@ -161,6 +190,7 @@ const createEventSchema = z
     startsAt: z.string().datetime().optional(),
     endsAt: z.string().datetime().optional(),
     tiers: createTiersField,
+    tierGroups: tierGroupsField.optional(),
     questions: questionsField.optional(),
     maxPerUser: maxPerUserField,
     qrTicketConfig: qrTicketConfigSchema.optional(),
@@ -193,6 +223,7 @@ const createTenantEventSchema = z
     startsAt: z.string().datetime().optional(),
     endsAt: z.string().datetime().optional(),
     tiers: createTiersField,
+    tierGroups: tierGroupsField.optional(),
     questions: questionsField.optional(),
     maxPerUser: maxPerUserField,
     qrTicketConfig: qrTicketConfigSchema.optional(),
@@ -234,6 +265,9 @@ const updateEventSchema = z.object({
   coordsPlaceId: placeIdSchema.nullable().optional(),
   tzName: z.string().min(1).optional(),
   tiers: tiersField.optional(),
+  // Draft-only, like `tiers`: replaces the sub-events. A live event regroups
+  // through PUT …/tier-groups.
+  tierGroups: tierGroupsField.optional(),
   questions: questionsField.optional(),
   maxPerUser: maxPerUserField,
   qrTicketConfig: qrTicketConfigSchema.optional(),
@@ -313,6 +347,8 @@ async function resolveOccurrences(
   tenantId: string,
   base: Omit<CreateEventInput, 'startsAt' | 'endsAt'>,
   occurrences: OccurrenceInput[],
+  /** The base payload's start, when it sent one (ms). */
+  baseStartsAt?: number,
 ): Promise<CreateEventInput[]> {
   const overrideVenueIds = new Set<string>();
   for (const occ of occurrences) if (occ.venueId) overrideVenueIds.add(occ.venueId);
@@ -321,7 +357,13 @@ async function resolveOccurrences(
     if (!venue || venue.tenantId !== tenantId)
       throw new NotFound('Venue not found', 'venue_not_found');
   }
+  // Tier times on the base payload are set against the first date (the base
+  // window when one is sent, else the earliest occurrence); every other date
+  // gets the same times moved by its distance from that one. A date with its
+  // own tiers carries its own times.
+  const anchor = baseStartsAt ?? Math.min(...occurrences.map((o) => new Date(o.startsAt).getTime()));
   return occurrences.map((occ) => {
+    const delta = new Date(occ.startsAt).getTime() - anchor;
     // undefined = inherit the base scope; uuid = that venue; null = standalone.
     const venueId = occ.venueId === undefined ? base.venueId : (occ.venueId ?? undefined);
     const standalone = !venueId;
@@ -334,7 +376,7 @@ async function resolveOccurrences(
       tzName: standalone ? (occ.tzName ?? base.tzName) : undefined,
       startsAt: new Date(occ.startsAt),
       endsAt: new Date(occ.endsAt),
-      tiers: occ.tiers ? occ.tiers.map(tierToInput) : base.tiers,
+      tiers: occ.tiers ? occ.tiers.map(tierToInput) : base.tiers.map((t) => shiftTierTimes(t, delta)),
     };
   });
 }
@@ -395,6 +437,7 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
       name: parsed.data.name,
       description: parsed.data.description,
       tiers: parsed.data.tiers.map(tierToInput),
+      tierGroups: parsed.data.tierGroups ?? [],
       questions: parsed.data.questions ?? [],
       maxPerUser: parsed.data.maxPerUser ?? null,
       visibility: parsed.data.visibility,
@@ -407,7 +450,12 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
         : {}),
     };
     if (parsed.data.occurrences) {
-      const occs = await resolveOccurrences(venue.tenantId, base, parsed.data.occurrences);
+      const occs = await resolveOccurrences(
+        venue.tenantId,
+        base,
+        parsed.data.occurrences,
+        parsed.data.startsAt ? new Date(parsed.data.startsAt).getTime() : undefined,
+      );
       const rows = await createEventSeries(ctx, occs);
       return { seriesId: rows[0]!.seriesId, count: rows.length, events: rows };
     }
@@ -476,6 +524,7 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
       name: parsed.data.name,
       description: parsed.data.description,
       tiers: parsed.data.tiers.map(tierToInput),
+      tierGroups: parsed.data.tierGroups ?? [],
       questions: parsed.data.questions ?? [],
       maxPerUser: parsed.data.maxPerUser ?? null,
       visibility: parsed.data.visibility,
@@ -488,7 +537,12 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
         : {}),
     };
     if (parsed.data.occurrences) {
-      const occs = await resolveOccurrences(tenantId, base, parsed.data.occurrences);
+      const occs = await resolveOccurrences(
+        tenantId,
+        base,
+        parsed.data.occurrences,
+        parsed.data.startsAt ? new Date(parsed.data.startsAt).getTime() : undefined,
+      );
       const rows = await createEventSeries(ctx, occs);
       return { seriesId: rows[0]!.seriesId, count: rows.length, events: rows };
     }
@@ -515,6 +569,7 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
     if (parsed.data.startsAt !== undefined) patch.startsAt = new Date(parsed.data.startsAt);
     if (parsed.data.endsAt !== undefined) patch.endsAt = new Date(parsed.data.endsAt);
     if (parsed.data.tiers !== undefined) patch.tiers = parsed.data.tiers.map(tierToInput);
+    if (parsed.data.tierGroups !== undefined) patch.tierGroups = parsed.data.tierGroups;
     if (parsed.data.questions !== undefined) patch.questions = parsed.data.questions;
     if (parsed.data.maxPerUser !== undefined) patch.maxPerUser = parsed.data.maxPerUser;
     if (parsed.data.visibility !== undefined) patch.visibility = parsed.data.visibility;
@@ -650,6 +705,20 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
+  // Sub-events, each tier's sub-event and the tiers' order. Unlike PATCH this
+  // works on a live event: it never changes a price, time, capacity or tier id.
+  app.put('/v1/tenants/:tenantId/events/:id/tier-groups', { preHandler: requireAuth }, async (req) => {
+    const { tenantId, id } = req.params as { tenantId: string; id: string };
+    const user = await currentUser(req);
+    const ctx = await requireTenantMembership(user.id, tenantId);
+    assertCap(ctx, 'events.write');
+    const parsed = regroupSchema.safeParse(req.body);
+    if (!parsed.success)
+      throw new BadRequest('Invalid sub-events', 'bad_request', { issues: parsed.error.issues });
+    await regroupEventTiers({ tenantId, actorUserId: user.id }, id, parsed.data);
+    return getEvent(id, tenantId);
+  });
+
   // Change requests: approval-gated edits (name/window/location/tiers) to a
   // PUBLISHED event. Free live edits go through PATCH above; these wait for
   // circls review. One pending request per event.
@@ -687,10 +756,17 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
       if (d.coordsPlaceId !== undefined) patch.coordsPlaceId = d.coordsPlaceId;
       if (d.tzName !== undefined) patch.tzName = d.tzName;
       if (d.tiers !== undefined) {
-        patch.tiers = d.tiers.map((t) => ({
-          ...tierToInput(t),
-          ...(t.id ? { id: t.id } : {}),
-        }));
+        // Stored as jsonb, so times travel as ISO strings (both, or neither).
+        patch.tiers = d.tiers.map((t) => {
+          const { startsAt, endsAt, ...rest } = tierToInput(t);
+          return {
+            ...rest,
+            ...(startsAt !== undefined
+              ? { startsAt: startsAt?.toISOString() ?? null, endsAt: endsAt?.toISOString() ?? null }
+              : {}),
+            ...(t.id ? { id: t.id } : {}),
+          };
+        });
       }
 
       return createChangeRequest({ tenantId, actorUserId: user.id }, id, patch);
