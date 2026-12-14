@@ -1072,10 +1072,21 @@ async function applyEventPatchTx(
       await replaceTiers(tx, eventId, ctx.tenantId, patch.tiers);
     }
   }
-  // Add-ons pick tiers by position in the tier list as it now stands; tiers
-  // replaced without the add-ons re-sent drop out of their tier lists.
+  // Add-ons pick tiers by position in the tier list sent with them (or, with
+  // no tiers sent, the list as it stands); tiers replaced without the add-ons
+  // re-sent drop out of their tier lists. A live event keeps its tiers' own
+  // order, so the sent list is mapped by id: kept tiers by theirs, new ones
+  // in the order they were added.
   if (patch.addOns !== undefined || patch.tiers !== undefined) {
-    const tierIds = (await listTiers(tx, eventId)).map((t) => t.id);
+    const live = await listTiers(tx, eventId);
+    let tierIds = live.map((t) => t.id);
+    if (patch.tiers) {
+      const sentId = (t: (typeof patch.tiers)[number]) => ('id' in t && typeof t.id === 'string' ? t.id : null);
+      const kept = new Set(patch.tiers.map(sentId).filter((id): id is string => id !== null));
+      const added = live.filter((t) => !kept.has(t.id));
+      let next = 0;
+      tierIds = patch.tiers.map((t) => sentId(t) ?? added[next++]!.id);
+    }
     if (patch.addOns !== undefined) {
       await writeAddOns(tx, { eventId }, ctx.tenantId, patch.addOns, tierIds);
     } else {

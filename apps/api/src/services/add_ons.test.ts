@@ -5,7 +5,8 @@ import { bookings, events, tenants, users, venues } from '../db/schema/index.js'
 import { bookEvent } from './booking_service.js';
 import { getMyBookingDetail, getPublicEventById } from './consumer_service.js';
 import { priceItem } from './coupon_service.js';
-import { createEvent, getEvent, listEventBookings, updateEvent } from './events_service.js';
+import { createEvent, getEvent, listEventBookings, regroupEventTiers, updateEvent } from './events_service.js';
+import { approveChangeRequest, createChangeRequest } from './event_change_requests_service.js';
 import { listTiers } from './event_tiers_service.js';
 import { createMembership, getMembership, purchaseMembership } from './memberships_service.js';
 
@@ -178,5 +179,28 @@ describe.skipIf(!runIntegration)('add-ons', () => {
       select ba.quantity from booking_add_ons ba join add_ons a on a.id = ba.add_on_id where a.id = ${locker.id}
     `)) as unknown as { quantity: number }[];
     expect(rows.map((r) => r.quantity)).toEqual([1]);
+  });
+
+  it('keeps a change request’s add-on on the tier it named after the tiers are reordered', async () => {
+    const { ev, spectator, player } = await liveEvent([]);
+    const row = await createChangeRequest(ctx(), ev.id, {
+      tiers: [
+        { id: spectator.id, name: 'Spectator', pricePaise: 0 },
+        { id: player.id, name: 'Player', pricePaise: 0 },
+      ],
+      addOns: [addOn({ name: 'Cushion', pricePaise: 100, tierIndexes: [0] })],
+    });
+    // Before approval the partner puts Player first in the Sub-events panel.
+    await regroupEventTiers(ctx(), ev.id, {
+      tierGroups: [],
+      tiers: [
+        { id: player.id, groupKey: null },
+        { id: spectator.id, groupKey: null },
+      ],
+    });
+    await approveChangeRequest({ id: row.id, actorUserId: userId });
+    const full = await getEvent(ev.id, tenantId);
+    expect(full!.tiers.map((t) => t.name)).toEqual(['Player', 'Spectator']);
+    expect(full!.addOns[0]!.tierIds).toEqual([spectator.id]);
   });
 });
