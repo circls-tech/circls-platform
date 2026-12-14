@@ -725,9 +725,6 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  // Change requests: approval-gated edits (name/window/location/tiers) to a
-  // PUBLISHED event. Free live edits go through PATCH above; these wait for
-  // circls review. One pending request per event.
   // Sub-events, each tier's sub-event and the tiers' order. Unlike PATCH this
   // works on a live event: it never changes a price, time, capacity or tier id.
   app.put('/v1/tenants/:tenantId/events/:id/tier-groups', { preHandler: requireAuth }, async (req) => {
@@ -742,6 +739,9 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
     return getEvent(id, tenantId);
   });
 
+  // Change requests: approval-gated edits (name/window/location/tiers) to a
+  // PUBLISHED event. Free live edits go through PATCH above; these wait for
+  // circls review. One pending request per event.
   app.post(
     '/v1/tenants/:tenantId/events/:id/change-requests',
     { preHandler: requireAuth },

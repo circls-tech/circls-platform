@@ -215,8 +215,12 @@ export default function OrgEventDetailPage() {
   const selectedEditVenue = venueChoice ? venues?.find((v) => v.id === venueChoice) : undefined;
   const editTz = venueChoice === '' ? tzForm : (selectedEditVenue?.tzName ?? 'Asia/Kolkata');
 
+  // A venue event's times are read on its venue's clock, known once the
+  // venues have loaded; editing before would read them as IST.
+  const tzKnown = !ev?.venueId || Boolean(currentVenue);
+
   function startEdit() {
-    if (!ev) return;
+    if (!ev || !tzKnown) return;
     // Populate the datetime-local inputs in the event's OWN zone (not the
     // viewing override) so they round-trip correctly through localToTzIso on save.
     const tz = eventTz;
@@ -616,7 +620,7 @@ export default function OrgEventDetailPage() {
               >
                 {canWrite && fixable && (
                   <>
-                    <Button variant="secondary" size="sm" disabled={!authed} onClick={startEdit}>
+                    <Button variant="secondary" size="sm" disabled={!authed || !tzKnown} onClick={startEdit}>
                       Edit
                     </Button>
                     {/* Opens the customer-site preview first; the submission

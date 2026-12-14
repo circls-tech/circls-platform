@@ -35,11 +35,13 @@ import {
 } from './event_tiers_service.js';
 import {
   applyApprovedChangePatch,
+  eventBookingStarts,
   prepareEventPatch,
   type UpdateEventPatch,
 } from './events_service.js';
 import { getVenueById } from './venue_service.js';
 import { autoApproves } from './listing_review.js';
+import { onBookingRescheduled } from './notification_hooks.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -214,6 +216,18 @@ async function validatePatchAgainstEvent(
         );
       }
     }
+  } else if (patch.startsAt !== undefined || patch.endsAt !== undefined) {
+    // New dates, tiers as they are: a tier with its own times must still fit,
+    // or the request could never be approved. Refused now, so the partner can
+    // move those tiers in the same request.
+    const problem = tierTimesProblem({ startsAt, endsAt }, await listTiers(database, event.id));
+    if (problem) {
+      throw new BadRequest(
+        `${problem.message}. Move its times in this request too.`,
+        problem.code,
+        problem.details,
+      );
+    }
   }
 }
 
@@ -306,8 +320,10 @@ export async function createChangeRequest(
     }
   }
 
+  // Bookings whose time the auto-approved change moved: told after commit.
+  let moved: string[] = [];
   try {
-    return await db.transaction(async (tx) => {
+    const created = await db.transaction(async (tx) => {
       let current = event;
       if (prepared) {
         const [locked] = await tx.select().from(events)
@@ -330,13 +346,15 @@ export async function createChangeRequest(
           ...(autoApprove ? { status: 'approved' as const, reviewedAt: sql`now()` } : {}),
         })
         .returning();
-      if (prepared) await applyApprovedChangePatch(tx, ctx, current, prepared);
+      if (prepared) moved = await applyAndFindMoved(tx, ctx, current, prepared);
       await writeAudit(tx, ctx, autoApprove ? 'event.change_auto_approved' : 'event.change_requested', 'event_change_request', row!.id, null, {
         eventId,
         fields: patchedFields(patch),
       });
       return row!;
     });
+    await notifyMoved(moved);
+    return created;
   } catch (err) {
     if (isUniqueViolation(err)) {
       throw new Conflict(
@@ -584,7 +602,8 @@ export async function approveChangeRequest(input: {
   }
 
   const ctx: AuditCtx = { tenantId: request.tenantId, actorUserId: input.actorUserId };
-  return db.transaction(async (tx) => {
+  let moved: string[] = [];
+  const result = await db.transaction(async (tx) => {
     // Conditional flip closes the concurrent approve/reject/withdraw race.
     const [flipped] = await tx
       .update(eventChangeRequests)
@@ -609,7 +628,7 @@ export async function approveChangeRequest(input: {
       );
     }
 
-    await applyApprovedChangePatch(tx, ctx, event, patch);
+    moved = await applyAndFindMoved(tx, ctx, event, patch);
 
     await writeAudit(
       tx,
@@ -623,6 +642,31 @@ export async function approveChangeRequest(input: {
 
     return { id: request.id, status: 'approved' };
   });
+  await notifyMoved(moved);
+  return result;
+}
+
+/**
+ * Apply an approved change and return the confirmed bookings whose start it
+ * moved (new dates, or a tier's own times).
+ */
+async function applyAndFindMoved(
+  tx: Tx,
+  ctx: AuditCtx,
+  event: Event,
+  patch: UpdateEventPatch,
+): Promise<string[]> {
+  const timesMay = patch.startsAt !== undefined || patch.endsAt !== undefined || patch.tiers !== undefined;
+  const before = timesMay ? await eventBookingStarts(tx, event.id) : null;
+  await applyApprovedChangePatch(tx, ctx, event, patch);
+  if (!before) return [];
+  const after = await eventBookingStarts(tx, event.id);
+  return [...after].filter(([id, at]) => before.has(id) && before.get(id) !== at).map(([id]) => id);
+}
+
+/** Tell each moved booking's customer the new time and re-queue their reminders. */
+async function notifyMoved(bookingIds: readonly string[]): Promise<void> {
+  for (const id of bookingIds) await onBookingRescheduled(id);
 }
 
 /** Admin: reject with an optional reason the partner sees in their banner. */

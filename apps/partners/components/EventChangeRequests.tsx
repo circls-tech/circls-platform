@@ -119,6 +119,9 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
 
   const currentVenue = ev.venueId ? venues?.find((v) => v.id === ev.venueId) : undefined;
   const eventTz = ev.venueId ? (currentVenue?.tzName ?? 'Asia/Kolkata') : (ev.tzName ?? 'Asia/Kolkata');
+  // A venue event's times are read on its venue's clock, known once the
+  // venues have loaded; opening the form before would read them as IST.
+  const tzKnown = !ev.venueId || Boolean(currentVenue);
   const selectedVenue = venueChoice ? venues?.find((v) => v.id === venueChoice) : undefined;
   const editTz = venueChoice === '' ? tzForm : (selectedVenue?.tzName ?? 'Asia/Kolkata');
 
@@ -129,6 +132,7 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
   });
 
   function openForm() {
+    if (!tzKnown) return;
     setName(ev.name);
     // Change requests are for published events, which always have dates.
     setStartsAtLocal(ev.startsAt ? isoToTzLocal(ev.startsAt, eventTz) : '');
@@ -254,8 +258,16 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
     const originalTiers = tiersToChangeRequestPayload(
       ev.tiers.map((t) => tierDraftFromApi(t, eventTz)),
       { tz: eventTz, keyOf },
-    );
-    const proposedTiers = tiersToChangeRequestPayload(tiers, { tz: editTz, keyOf });
+    ).map(({ groupKey: _g, ...rest }) => rest);
+    // A kept tier's sub-event is sent only when it changes here: sub-events
+    // move at once in the Sub-events panel, and approving this later must
+    // not put the tier back where it was when the request was filed.
+    const originalGroup = new Map(ev.tiers.map((t) => [t.id, t.groupKey ?? null]));
+    const proposedTiers = tiersToChangeRequestPayload(tiers, { tz: editTz, keyOf }).map((t) => {
+      if (!t.id || t.groupKey !== originalGroup.get(t.id)) return t;
+      const { groupKey: _same, ...rest } = t;
+      return rest;
+    });
     if (JSON.stringify(proposedTiers) !== JSON.stringify(originalTiers)) {
       input.tiers = proposedTiers;
     }
@@ -340,7 +352,7 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
       )}
 
       {canWrite && !pending && !open && (
-        <Button variant="secondary" size="sm" onClick={openForm}>
+        <Button variant="secondary" size="sm" disabled={!tzKnown} onClick={openForm}>
           Request changes
         </Button>
       )}

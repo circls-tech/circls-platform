@@ -185,8 +185,12 @@ export async function applyLiveTiers(
   const liveById = new Map(live.map((t) => [t.id, t]));
   const sold = await soldByTier(tx, live.map((t) => t.id));
 
+  // Kept tiers keep their place: the order is set in the Sub-events panel,
+  // which applies at once, so a change request filed before a reorder must
+  // not undo it on approval. New tiers go after the existing ones.
+  let nextSort = live.reduce((max, t) => Math.max(max, t.sortOrder), -1) + 1;
   const keptIds = new Set<string>();
-  for (const [i, t] of tiers.entries()) {
+  for (const t of tiers) {
     if (t.id) {
       const current = liveById.get(t.id);
       if (!current) throw new BadRequest('Unknown ticket tier for this event', 'bad_request', { tierId: t.id });
@@ -210,7 +214,6 @@ export async function applyLiveTiers(
           qrTicketConfig: t.qrTicketConfig ?? null,
           ...(t.groupKey !== undefined ? { groupKey: t.groupKey } : {}),
           ...(t.startsAt !== undefined ? { startsAt: t.startsAt, endsAt: t.endsAt ?? null } : {}),
-          sortOrder: i,
         })
         .where(eq(eventTicketTiers.id, t.id));
     } else {
@@ -225,7 +228,7 @@ export async function applyLiveTiers(
         groupKey: t.groupKey ?? null,
         startsAt: t.startsAt ?? null,
         endsAt: t.endsAt ?? null,
-        sortOrder: i,
+        sortOrder: nextSort++,
       });
     }
   }

@@ -118,7 +118,7 @@ A tier with **Runs at its own time** ticked happens at its own **Starts** and **
 
 On a **weekly** event, set tier times against the **first date**: every later date gets the same times. A date with its own custom tickets (**Advanced settings**) carries its own tier times.
 
-If you move the event's dates so a tier no longer fits inside them, saving is refused with the tier's name: move the tier's times first.
+If you move the event's dates so a tier no longer fits inside them, saving is refused with the tier's name: move the tier's times too. On a live event this applies to a change request: one that moves the dates must move any timed tier that would fall outside them, in the same request.
 
 ### Add-ons
 
@@ -176,7 +176,8 @@ How it works:
 - **One request at a time.** While a request is pending you can't submit another; **withdraw** it from the banner on the event page if you want to change your proposal.
 - **Approved** — the changes are applied to the live event immediately and the page notes your request was approved.
 - **Declined** — the event stays as it was; the reviewer's reason (if given) is shown on the event page, and you can submit a corrected request.
-- **Tier times** — a tier's own start and end are part of the tier and change through a request too. Once approved, QR passes already issued for it (and for the whole event, when its dates move) are re-timed to match, so the door admits people at the new time.
+- **Tier times** — a tier's own start and end are part of the tier and change through a request too. Once approved, QR passes already issued for it (and for the whole event, when its dates move) are re-timed to match, so the door admits people at the new time. Everyone whose booking now starts at a different time is sent the new time by SMS and email, and their reminders are re-queued for it.
+- **Sub-events** don't go through a request: change them in the **Sub-events** card, which applies at once. A request you filed earlier won't undo those changes when it is approved — a tier only moves to another sub-event if you picked that in the request. If a sub-event the request names has been removed by then, the tier ends up under none.
 - **Tier safety rules** — a tier that already has registrations can't be removed, and a tier's capacity can't be set below the number of tickets already sold. Editing a tier keeps sold tickets attached to it (renames and price changes never affect tickets people already hold — new buyers pay the new price).
 - If the event is **cancelled** while a request is pending, the request can no longer be approved.
 - **Moving the date moves the payout.** Money taken online for an event is held until shortly after the event ends, so refunds are always possible while it is still ahead. Rescheduling a live event re-times that hold for every ticket already sold: push the event later and its revenue is paid out later, bring it forward and the payout follows. Moving it to a date that has already passed doesn't release the money on the spot — it still waits out the usual short hold, counted from when the change is approved. Revenue already paid out in an earlier payout stays where it is.
