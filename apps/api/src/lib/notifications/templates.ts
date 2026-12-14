@@ -68,8 +68,8 @@ interface TemplateDef {
  *   question.replied   → subjectName, excerpt, authorName, link
  *   admin.daily_digest → dateLabel, summary (pre-rendered text)
  *
- * Emails with a design (booking confirmed/cancelled/refunded, the partner and
- * admin emails) render from ./email_designs instead; their variables are
+ * Emails with a design (booking confirmed/cancelled/refunded, pass ended, the
+ * partner and admin emails) render from ./email_designs instead; their variables are
  * documented next to each design.
  */
 const TEMPLATES: Record<string, TemplateDef> = {
@@ -151,33 +151,9 @@ const TEMPLATES: Record<string, TemplateDef> = {
     sms: {
       body: 'Circls: {{smsLine}}',
     },
-    email: {
-      subject: 'Your pass has ended: {{planName}}',
-      body:
-        'Hi {{customerName}},\n\n' +
-        '{{customerLine}}\n\n' +
-        'Plan: {{planName}}\n' +
-        '{{visitsLine}}' +
-        '{{startLabel}}: {{startedAt}}\n' +
-        '{{endLabel}}: {{endedAt}}\n\n' +
-        'Want to carry on? See the plan again here:\n{{link}}\n\n— Circls',
-    },
-  },
-
-  // The organiser's copy of the above. Settings → Notifications switches it off.
-  'partner.membership_ended': {
-    email: {
-      subject: 'Pass ended: {{customerName}} · {{planName}}',
-      body:
-        'Hi {{greetingName}},\n\n' +
-        '{{partnerLine}}\n\n' +
-        'Plan: {{planName}}\n' +
-        '{{visitsLine}}' +
-        '{{startLabel}}: {{startedAt}}\n' +
-        '{{endLabel}}: {{endedAt}}\n\n' +
-        'See this plan’s members:\n{{portalUrl}}\n\n' +
-        'You can switch these emails off in Settings → Notifications.\n— Circls',
-    },
+    // email: the designed template in ./email_designs/consumer.ts. The
+    // organiser's copy, partner.membership_ended, is email only and lives in
+    // ./email_designs/partner.ts.
   },
 
   'otp.login': {

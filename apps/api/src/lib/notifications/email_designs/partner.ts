@@ -1,18 +1,21 @@
 /**
  * Partner (organisation) emails: new booking, listing approved, listing needs
- * changes, payout sent. Sent by MSG91 from its stored copy of each template,
- * to the org's contact email (else its owners).
+ * changes, payout sent, a member's pass ended. Sent by MSG91 from its stored
+ * copy of each template, to the org's contact email (else its owners).
  */
 import { noAutoLink } from '../email_format.js';
+import { passEndedCase, passEndedRows } from './consumer.js';
 import {
   bulletList,
   cardHero,
   cardProgress,
   cardRankedList,
+  cardRow,
   cardRows,
   cardSubhead,
   cardTotal,
   emailDocument,
+  inlineLink,
   noteBox,
   strong,
 } from './layout.js';
@@ -243,5 +246,62 @@ export const partnerPayoutSent: EmailDesign = {
       { name: 'Monthly Turf Pass', sub: 'Membership plan', amount: '₹1,600' },
     ],
     remainingText: '',
+  },
+};
+
+// ── Pass ended (the organiser's copy) ────────────────────────────────────────
+// Sent with the customer's `membership.ended`, from the same variables (see
+// ./consumer.ts), plus greetingName and portalUrl (the plan's members in the
+// partner portal). Settings → Notifications → Passes ending switches it off.
+
+export const partnerMembershipEnded: EmailDesign = {
+  key: 'partner.membership_ended',
+  name: 'Circls · Partner: pass ended',
+  msg91Slug: 'circls_partner_pass_ended',
+  msg91ListedOnly: true,
+  subject: 'Pass ended: {{customerName}} · {{planName}}',
+  html: emailDocument({
+    preheader: '{{customerName}} &middot; {{planName}} &middot; {{endLabel}} {{endedAt}}',
+    pill: { tone: 'lilac', text: 'Pass ended' },
+    headline: passEndedCase('A pass is all used up.', 'A pass ran out unused.', 'A member&rsquo;s pass has ended.'),
+    intro:
+      'Hi {{greetingName}} &mdash; ' +
+      passEndedCase(
+        `${strong('{{customerName}}')} has used all {{visitsText}} on their pass, so it has ended.`,
+        `${strong('{{customerName}}')}&rsquo;s pass ran out before it was used.`,
+        `${strong('{{customerName}}')}&rsquo;s pass has ended.`,
+      ),
+    card: cardHero('Member', '{{customerName}}') + cardRow('Pass', '{{planName}}') + passEndedRows,
+    cta: { href: '{{portalUrl}}', label: 'See this plan&rsquo;s members', color: 'coral' },
+    footnote: `You can switch these emails off in ${inlineLink('{{partnersUrl}}/settings/notifications', 'Settings &rarr; Notifications')}.`,
+    signoff: 'time to win them back',
+    footerReason: PARTNER_FOOTER_REASON('a member&rsquo;s pass ended on one of your plans'),
+    footerLinks: PARTNER_FOOTER_LINKS,
+  }),
+  text:
+    'Hi {{greetingName}},\n\n' +
+    '{{partnerLine}}\n\n' +
+    'Plan: {{planName}}\n' +
+    '{{visitsLine}}' +
+    '{{startLabel}}: {{startedAt}}\n' +
+    '{{endLabel}}: {{endedAt}}\n\n' +
+    'See this plan’s members:\n{{portalUrl}}\n\n' +
+    'You can switch these emails off in Settings → Notifications.\n— Circls\n',
+  sample: {
+    usedUp: true,
+    unused: false,
+    greetingName: 'Kabir',
+    customerName: 'Ananya Rao',
+    tenantName: 'Bandra Sports Club',
+    planName: 'Day Passes · 5-visit pass',
+    partnerLine: 'Ananya Rao has used all 5 visits on their pass, so it has ended.',
+    visitsText: '5 visits',
+    visitsUsedText: '5 of 5',
+    visitsLine: 'Visits used: 5 of 5\n',
+    startLabel: 'Started',
+    startedAt: noAutoLink('Mon 6 Oct, 5:30 PM'),
+    endLabel: 'Ended',
+    endedAt: noAutoLink('Sun 2 Nov, 11:59 PM'),
+    portalUrl: 'https://partners.circls.app/memberships/0193a2b4-0000-7000-8000-000000071440',
   },
 };

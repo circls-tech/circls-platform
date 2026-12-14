@@ -1,10 +1,11 @@
 /**
- * Customer emails: booking confirmed, booking cancelled, refund issued.
- * Sent by MSG91 from its stored copy of each template (`msg91Slug`).
+ * Customer emails: booking confirmed, booking cancelled, refund issued, pass
+ * ended. Sent by MSG91 from its stored copy of each template (`msg91Slug`).
  */
 import { noAutoLink } from '../email_format.js';
 import {
   cardHero,
+  cardRow,
   cardRows,
   cardTotal,
   emailDocument,
@@ -204,5 +205,75 @@ export const bookingRefunded: EmailDesign = {
     partialNote: 'You’ve been refunded ₹600 of the ₹1,200 you paid, per the venue’s cancellation policy.',
     expectedBy: 'Fri 10 Oct',
     refundUrl: 'https://circls.app/me/bookings/0193a2b4-0000-7000-8000-00008f2k9qd4',
+  },
+};
+
+// ── Pass ended ───────────────────────────────────────────────────────────────
+// A membership pass has run out (services/membership_end_notice_service.ts,
+// which also builds these variables). It ends one of three ways, and at most
+// one flag is set: usedUp (a punch pass spent its last visit), unused (it was
+// never started before its use-by date), neither (its time ran out).
+// Variables: customerName, tenantName, planName, customerLine (the plain-text
+// sentence), visitsText ("5 visits") and visitsUsedText ("5 of 5") for a punch
+// pass, visitsLine (the same as a text line, or empty), startLabel, startedAt,
+// endLabel, endedAt, link (the plan's page).
+
+/** The same three-way wording, shared by the customer and partner designs. */
+export const passEndedCase = (usedUp: string, unused: string, ended: string): string =>
+  `{{#if usedUp}}${usedUp}{{else}}{{#if unused}}${unused}{{else}}${ended}{{/if}}{{/if}}`;
+
+/** The rows of the pass card that both designs share. */
+export const passEndedRows =
+  `{{#if visitsUsedText}}${cardRow('Visits used', '{{visitsUsedText}}')}{{/if}}` +
+  cardRow('{{startLabel}}', '{{startedAt}}') +
+  cardRow('{{endLabel}}', '{{endedAt}}');
+
+export const membershipEnded: EmailDesign = {
+  key: 'membership.ended',
+  name: 'Circls · Pass ended',
+  msg91Slug: 'circls_pass_ended',
+  msg91ListedOnly: true,
+  subject: 'Your pass has ended: {{planName}}',
+  html: emailDocument({
+    preheader: '{{planName}} &middot; {{endLabel}} {{endedAt}}',
+    pill: { tone: 'lilac', text: 'Pass ended' },
+    headline: passEndedCase('That&rsquo;s all your visits.', 'Your pass ran out.', 'Your pass has ended.'),
+    intro:
+      'Hi {{customerName}} &mdash; ' +
+      passEndedCase(
+        `you&rsquo;ve used all {{visitsText}} on your pass with ${strong('{{tenantName}}')}, so it has ended.`,
+        `your pass with ${strong('{{tenantName}}')} ran out before it was used.`,
+        `your pass with ${strong('{{tenantName}}')} has ended.`,
+      ),
+    card: cardHero('Pass', '{{planName}}') + cardRow('With', '{{tenantName}}') + passEndedRows,
+    cta: { href: '{{link}}', label: 'See the plan again', color: 'blue' },
+    footnote: 'Want to carry on? The plan&rsquo;s page shows what&rsquo;s on offer now.',
+    signoff: 'hope to see you back',
+    footerReason: 'You&rsquo;re getting this because you held a pass with {{tenantName}} on Circls.',
+    footerLinks: [FOOTER_HELP, { href: '{{link}}', label: 'The plan' }],
+  }),
+  text:
+    'Hi {{customerName}},\n\n' +
+    '{{customerLine}}\n\n' +
+    'Plan: {{planName}}\n' +
+    '{{visitsLine}}' +
+    '{{startLabel}}: {{startedAt}}\n' +
+    '{{endLabel}}: {{endedAt}}\n\n' +
+    'Want to carry on? See the plan again here:\n{{link}}\n\n— Circls\n',
+  sample: {
+    usedUp: true,
+    unused: false,
+    customerName: 'Ananya',
+    tenantName: 'Bandra Sports Club',
+    planName: 'Day Passes · 5-visit pass',
+    customerLine: 'You’ve used all 5 visits on your pass with Bandra Sports Club, so it has ended.',
+    visitsText: '5 visits',
+    visitsUsedText: '5 of 5',
+    visitsLine: 'Visits used: 5 of 5\n',
+    startLabel: 'Started',
+    startedAt: noAutoLink('Mon 6 Oct, 5:30 PM'),
+    endLabel: 'Ended',
+    endedAt: noAutoLink('Sun 2 Nov, 11:59 PM'),
+    link: 'https://circls.app/memberships/0193a2b4-0000-7000-8000-000000071440',
   },
 };

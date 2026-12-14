@@ -3,7 +3,7 @@ import { db } from '../db/client.js';
 import { platformSettings } from '../db/schema/index.js';
 import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
-import { DEFAULT_TZ, formatWhen } from '../lib/notifications/email_format.js';
+import { DEFAULT_TZ, formatWhen, noAutoLink } from '../lib/notifications/email_format.js';
 import { partnerPortalUrl } from '../lib/notifications/partner_links.js';
 import { awaitingStart, type MemberPassRules } from '../lib/pass_rules.js';
 import { isEmail, isPhone } from './notification_payloads.js';
@@ -131,7 +131,14 @@ export function membershipEndedPayload(m: EndedMembership): Record<string, unkno
   return {
     ...said,
     reason: m.reason,
-    // A line of its own in the emails, blank for a pass that counts no visits.
+    // The same, as the switches the designed emails branch on (their templates
+    // can only test a value for being set, not compare it).
+    usedUp: m.reason === 'used_up',
+    unused: m.reason === 'unused',
+    // A punch pass: "5 visits" for the sentence, "3 of 5" for the card, and a
+    // line of its own in the plain text. All blank for a pass that counts none.
+    visitsText: m.visitsTotal != null ? visits : '',
+    visitsUsedText: m.visitsTotal != null ? `${m.visitsUsed} of ${m.visitsTotal}` : '',
     visitsLine: m.visitsTotal != null ? `Visits used: ${m.visitsUsed} of ${m.visitsTotal}\n` : '',
     // A pass that never started has no start: it was bought, then lapsed.
     startLabel: m.reason === 'unused' ? 'Bought' : 'Started',
@@ -141,8 +148,10 @@ export function membershipEndedPayload(m: EndedMembership): Record<string, unkno
     planName: m.planName,
     tenantName: m.tenantName,
     customerName: m.customerName,
-    startedAt: formatWhen(m.startsAt, null, m.tz),
-    endedAt,
+    // Shown in the email's card, where a mail app would otherwise turn a date
+    // into a calendar link. (The SMS line above is built from the plain one.)
+    startedAt: noAutoLink(formatWhen(m.startsAt, null, m.tz)),
+    endedAt: noAutoLink(endedAt),
     endsAtIso: m.endsAt.toISOString(),
     link: `${trimSlash(env.CONSUMER_BASE_URL)}/memberships/${m.membershipId}`,
     portalUrl: partnerPortalUrl(m.tenantId, `/memberships/${m.membershipId}`),
