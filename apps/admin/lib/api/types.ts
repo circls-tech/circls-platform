@@ -474,7 +474,8 @@ export interface AdminListingTier {
   rulesSummary?: string | null;
   /** The note door staff are shown at check-in. */
   doorNote?: string | null;
-  /** Events: the sub-event the tier sits under (null = none). */
+  /** Events: the sub-event the tier sits under, by key and name (null = none). */
+  groupKey?: string | null;
   groupName?: string | null;
   /** Events: the tier's own times (null = the whole event). */
   startsAt?: string | null;
@@ -558,6 +559,8 @@ export interface AdminListingDetail {
   venueName?: string | null;
   /** Events and memberships: extras sold with them. Absent from an older API. */
   addOns?: AdminListingAddOn[];
+  /** Events: sub-events in the partner's order (tagline shown to customers). */
+  tierGroups?: { key: string; name: string; tagline: string | null }[];
 }
 
 // ── Event change requests (GET /v1/admin/change-requests) ───────────────────

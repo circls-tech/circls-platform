@@ -321,6 +321,7 @@ export interface ListingTier {
   /** Memberships only: the note door staff are shown. */
   doorNote?: string | null;
   /** Events only: the sub-event the tier sits under (null = ungrouped). */
+  groupKey?: string | null;
   groupName?: string | null;
   /** Events only: the tier's own times (null = the whole event). */
   startsAt?: Date | null;
@@ -340,7 +341,8 @@ export interface ListingAddOn {
 }
 
 async function listingAddOns(owner: AddOnOwner, tiers: ListingTier[]): Promise<ListingAddOn[]> {
-  const names = new Map(tiers.map((t) => [t.id, t.name]));
+  // "Doubles · Adult": two sub-events can each have an "Adult" tier.
+  const names = new Map(tiers.map((t) => [t.id, t.groupName ? `${t.groupName} · ${t.name}` : t.name]));
   return (await listAddOns(db, owner)).map((a) => ({
     id: a.id,
     name: a.name,
@@ -470,6 +472,7 @@ async function eventTiers(eventId: string, groups: readonly TierGroup[]): Promis
     description: t.description,
     pricePaise: t.pricePaise,
     capacity: t.capacity,
+    groupKey: t.groupKey ?? null,
     groupName: t.groupKey ? (groupName.get(t.groupKey) ?? null) : null,
     startsAt: t.startsAt,
     endsAt: t.endsAt,

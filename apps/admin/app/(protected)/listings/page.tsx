@@ -122,6 +122,24 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
+/**
+ * Tiers under their sub-events, in the partner's order, then the ones in none.
+ * Without sub-events: one section with no heading.
+ */
+function tierSections(
+  tiers: AdminListingTier[],
+  groups: NonNullable<AdminListingDetail['tierGroups']>,
+): { key: string; heading: string | null; tagline: string | null; tiers: AdminListingTier[] }[] {
+  if (groups.length === 0) return [{ key: 'all', heading: null, tagline: null, tiers }];
+  const known = new Set(groups.map((g) => g.key));
+  const sections = groups
+    .map((g) => ({ key: g.key, heading: g.name, tagline: g.tagline, tiers: tiers.filter((t) => t.groupKey === g.key) }))
+    .filter((s) => s.tiers.length > 0);
+  const rest = tiers.filter((t) => !t.groupKey || !known.has(t.groupKey));
+  if (rest.length > 0) sections.push({ key: 'none', heading: 'No sub-event', tagline: null, tiers: rest });
+  return sections;
+}
+
 function DetailContent({ detail }: { detail: AdminListingDetail }) {
   const commonFields = (
     <>
@@ -207,7 +225,11 @@ function DetailContent({ detail }: { detail: AdminListingDetail }) {
    * price column is just the cheapest tier, and the flat capacity column is
    * never written at all.
    */
-  function tierTable(tiers: AdminListingTier[], showDuration = false) {
+  function tierTable(
+    tiers: AdminListingTier[],
+    showDuration = false,
+    groups: NonNullable<AdminListingDetail['tierGroups']> = [],
+  ) {
     if (tiers.length === 0) {
       return (
         <div className="sm:col-span-2">
@@ -234,10 +256,18 @@ function DetailContent({ detail }: { detail: AdminListingDetail }) {
               </tr>
             </thead>
             <tbody>
-              {tiers.map((t) => (
+              {tierSections(tiers, groups).map((section) => [
+                section.heading != null && (
+                  <tr key={`h-${section.key}`} className="border-b border-slate-200 bg-slate-50">
+                    <td colSpan={showDuration ? 4 : 3} className="py-1 pr-3 text-xs font-semibold text-slate-600">
+                      {section.heading}
+                      {section.tagline && <span className="font-normal text-slate-500"> — {section.tagline}</span>}
+                    </td>
+                  </tr>
+                ),
+                ...section.tiers.map((t) => (
                 <tr key={t.id} className="border-b border-slate-100 align-top">
                   <td className="py-1.5 pr-3 text-slate-800">
-                    {t.groupName && <span className="text-slate-500">{t.groupName} · </span>}
                     {t.name}
                     {t.startsAt && t.endsAt && (
                       <span className="block text-xs text-slate-600">{tierWhen(t)}</span>
@@ -264,9 +294,41 @@ function DetailContent({ detail }: { detail: AdminListingDetail }) {
                     </td>
                   )}
                 </tr>
-              ))}
+                )),
+              ])}
             </tbody>
           </table>
+        </dd>
+      </div>
+    );
+  }
+
+  /**
+   * An event's sub-events, as customers get them: one tab each, named, with
+   * its line on who it's for. One with no tiers is hidden from customers.
+   */
+  function subEventList(groups: NonNullable<AdminListingDetail['tierGroups']>, tiers: AdminListingTier[]) {
+    if (groups.length === 0) return null;
+    return (
+      <div className="sm:col-span-2">
+        <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">
+          Sub-events ({groups.length})
+        </dt>
+        <dd className="mt-1 flex flex-col gap-1 text-sm text-slate-800">
+          {groups.map((g) => {
+            const count = tiers.filter((t) => t.groupKey === g.key).length;
+            return (
+              <div key={g.key} className="flex justify-between gap-4">
+                <span>
+                  <span className="font-medium">{g.name}</span>
+                  {g.tagline && <span className="block text-xs text-slate-500">{g.tagline}</span>}
+                </span>
+                <span className={count === 0 ? 'text-xs text-amber-700' : 'text-xs text-slate-500'}>
+                  {count === 0 ? 'No tiers — hidden from customers' : `${count} ${count === 1 ? 'tier' : 'tiers'}`}
+                </span>
+              </div>
+            );
+          })}
         </dd>
       </div>
     );
@@ -384,7 +446,8 @@ function DetailContent({ detail }: { detail: AdminListingDetail }) {
             <dd className="mt-0.5 whitespace-pre-wrap text-sm text-slate-800">{detail.description}</dd>
           </div>
         )}
-        {tierTable(detail.tiers ?? [])}
+        {subEventList(detail.tierGroups ?? [], detail.tiers ?? [])}
+        {tierTable(detail.tiers ?? [], false, detail.tierGroups ?? [])}
         {addOnTable(detail.addOns)}
         {photoStrip(detail.images)}
       </dl>
