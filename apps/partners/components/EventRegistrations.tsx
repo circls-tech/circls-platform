@@ -393,7 +393,9 @@ function RegistrationsTable({
                   </td>
                   <td className="py-2.5 text-slate-700">{fmt(b.createdAt, tz)}</td>
                   {onCancel && (
-                    <td className="py-2.5 pl-4 text-right">
+                    // pr-1: room for the button's 3px offset shadow, which the
+                    // table's scroll box would otherwise clip.
+                    <td className="py-2.5 pl-4 pr-1 text-right">
                       <Button
                         variant="danger"
                         size="sm"
