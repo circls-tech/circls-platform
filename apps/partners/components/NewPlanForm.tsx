@@ -224,6 +224,7 @@ export function NewPlanForm({
           terms: draft.terms,
           tiers: draft.tiers,
           tierGroups: draft.tierGroups,
+          addOns: draft.addOns,
           venue: draft.venueId ? venues?.find((v) => v.id === draft.venueId) : null,
           tenantCountry: profile?.country ?? null,
         })}

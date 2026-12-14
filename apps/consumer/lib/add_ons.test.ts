@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addOnMax, addOnsOnOffer, cartAddOns } from './add_ons';
+import { addOnAvailable, addOnMax, addOnsInView, addOnsOnOffer, cartAddOns } from './add_ons';
 
 const add = (id: string, o: Partial<{ tierIds: string[] | null; remaining: number | null; maxPerOrder: number | null }> = {}) => ({
   id,
@@ -13,11 +13,20 @@ const add = (id: string, o: Partial<{ tierIds: string[] | null; remaining: numbe
 });
 
 describe('add-ons on the listing page', () => {
-  it('shows every add-on until a tier is picked, then only those offered with it', () => {
+  it('lists only the open sub-event’s add-ons, plus those offered with every tier', () => {
+    const shoes = add('shoes', { tierIds: ['doubles-adult'] });
+    const towel = add('towel');
+    expect(addOnsInView([shoes, towel], ['singles-adult']).map((a) => a.id)).toEqual(['towel']);
+    expect(addOnsInView([shoes, towel], ['doubles-adult', 'doubles-kid']).map((a) => a.id)).toEqual(['shoes', 'towel']);
+    expect(addOnsInView([shoes, towel], null).map((a) => a.id)).toEqual(['shoes', 'towel']);
+  });
+
+  it('lets an add-on be added once a tier it comes with is picked', () => {
     const shoes = add('shoes', { tierIds: ['player'] });
     const towel = add('towel');
-    expect(addOnsOnOffer([shoes, towel], []).map((a) => a.id)).toEqual(['shoes', 'towel']);
-    expect(addOnsOnOffer([shoes, towel], ['spectator']).map((a) => a.id)).toEqual(['towel']);
+    expect(addOnAvailable(towel, [])).toBe(false);
+    expect(addOnAvailable(towel, ['spectator'])).toBe(true);
+    expect(addOnAvailable(shoes, ['spectator'])).toBe(false);
     expect(addOnsOnOffer([shoes, towel], ['player']).map((a) => a.id)).toEqual(['shoes', 'towel']);
   });
 

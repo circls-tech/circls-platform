@@ -1,7 +1,7 @@
 'use client';
 
 import type { PublicAddOn } from '@/lib/api/types';
-import { addOnMax, addOnsOnOffer } from '@/lib/add_ons';
+import { addOnAvailable, addOnMax, addOnsInView } from '@/lib/add_ons';
 import { formatPaiseExact } from '@/lib/format';
 
 const STEP =
@@ -9,10 +9,12 @@ const STEP =
 
 /**
  * Extras to add to tickets or passes (shoe rental, racquet hire): a stepper
- * each. Only the add-ons offered with the tiers picked so far can be added.
+ * each. With sub-event tabs, it lists the add-ons of the open tab; one can be
+ * added once a tier it comes with is picked.
  */
 export function AddOnPicker({
   addOns,
+  viewTierIds,
   pickedTierIds,
   qty,
   onChange,
@@ -20,6 +22,8 @@ export function AddOnPicker({
   noun,
 }: {
   addOns: readonly PublicAddOn[];
+  /** The tiers of the open sub-event tab; null when the page has no tabs. */
+  viewTierIds: readonly string[] | null;
   pickedTierIds: readonly string[];
   qty: Readonly<Record<string, number>>;
   onChange: (next: Record<string, number>) => void;
@@ -27,20 +31,22 @@ export function AddOnPicker({
   /** What they're added to: "tickets" or "passes". */
   noun: 'tickets' | 'passes';
 }) {
-  if (addOns.length === 0) return null;
-  const shown = addOnsOnOffer(addOns, pickedTierIds);
-  const canAdd = pickedTierIds.length > 0;
+  const shown = addOnsInView(addOns, viewTierIds);
+  if (shown.length === 0) return null;
+  const anyPicked = pickedTierIds.length > 0;
   return (
     <div className="flex flex-col gap-2.5">
       <div>
         <h3 className="font-display text-base font-extrabold text-ink">Add-ons</h3>
         <p className="text-xs text-text-secondary">
-          {canAdd ? `Optional extras with your ${noun}.` : `Pick your ${noun} first, then add extras.`}
+          {anyPicked ? `Optional extras with your ${noun}.` : `Pick your ${noun} first, then add extras.`}
         </p>
       </div>
       {shown.map((a) => {
         const max = addOnMax(a);
-        const current = Math.min(qty[a.id] ?? 0, max);
+        const available = addOnAvailable(a, pickedTierIds);
+        // Counted only while a tier it comes with is in the order.
+        const current = available ? Math.min(qty[a.id] ?? 0, max) : 0;
         const soldOut = a.remaining != null && a.remaining <= 0;
         return (
           <div
@@ -58,6 +64,9 @@ export function AddOnPicker({
                 </p>
               </div>
               {a.description && <p className="mt-0.5 text-xs text-text-secondary">{a.description}</p>}
+              {anyPicked && !available && (
+                <p className="mt-0.5 text-xs text-text-secondary">Pick a ticket it comes with to add it.</p>
+              )}
               {a.maxPerOrder != null && (
                 <p className="mt-0.5 text-xs text-text-secondary">Up to {a.maxPerOrder} per booking</p>
               )}
@@ -79,7 +88,7 @@ export function AddOnPicker({
                 <button
                   type="button"
                   aria-label={`Add one ${a.name}`}
-                  disabled={!canAdd || current >= max}
+                  disabled={!available || current >= max}
                   onClick={() => onChange({ ...qty, [a.id]: current + 1 })}
                   className={STEP}
                 >

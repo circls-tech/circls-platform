@@ -699,6 +699,7 @@ export function NewEventForm({
           endsAt: endsAtLocal ? localToTzIso(endsAtLocal, effectiveTz) : '',
           tiers,
           tierGroups,
+          addOns,
           maxPerUser: maxPerUserToPayload(maxPerUser),
           venue: scope === 'venue' ? selectedVenue : null,
           ...(scope === 'standalone'

@@ -381,6 +381,7 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
                   )}
                   <AddOnPicker
                     addOns={m.addOns ?? []}
+                    viewTierIds={activeTab ? activeTab.tiers.map((t) => t.id) : null}
                     pickedTierIds={pickedTierIds}
                     qty={addOnQty}
                     onChange={setAddOnQty}

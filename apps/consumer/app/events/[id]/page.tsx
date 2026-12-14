@@ -478,7 +478,8 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
                   <div className="mt-2">
                     <AddOnPicker
                       addOns={ev.addOns ?? []}
-                      pickedTierIds={pickedTierIds}
+                      viewTierIds={activeTab ? activeTab.tiers.map((t) => t.id) : null}
+                    pickedTierIds={pickedTierIds}
                       qty={addOnQty}
                       onChange={setAddOnQty}
                       currency={currency}
