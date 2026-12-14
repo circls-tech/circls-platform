@@ -948,6 +948,16 @@ async function applyEventPatchTx(
   // after this write: the patch's tiers (a live tier sent without times or a
   // sub-event keeps its current ones) or, when none are sent, the current ones.
   const groups = patch.tierGroups ?? existing.tierGroups;
+  // An approved change request was checked against the sub-events of when it
+  // was filed. Sub-events change at once, without review, so one it names
+  // may be gone by approval: its tier is left without one, not refused.
+  if (opts.tierMode === 'live' && patch.tiers && patch.tierGroups === undefined) {
+    const known = new Set(groups.map((g) => g.key));
+    patch = {
+      ...patch,
+      tiers: patch.tiers.map((t) => (t.groupKey && !known.has(t.groupKey) ? { ...t, groupKey: null } : t)),
+    };
+  }
   const currentTiers = await listTiers(tx, eventId);
   const currentById = new Map(currentTiers.map((t) => [t.id, t]));
   const nextTiers = patch.tiers
@@ -1135,6 +1145,27 @@ export async function updateEvent(
  * (window, scope/address, geocoded pin already prepared by the caller via
  * {@link prepareEventPatch}) with the id-preserving live tier strategy.
  */
+/**
+ * When each confirmed booking of an event starts (ms): the earliest of its
+ * tiers' own starts, else the event's. Compared before and after an
+ * approved change, it says whose booking moved, so they can be told and
+ * their reminders re-queued.
+ */
+export async function eventBookingStarts(database: Tx, eventId: string): Promise<Map<string, number>> {
+  const rows = (await database.execute(sql`
+    select b.id as id, min(coalesce(tt.starts_at, e.starts_at)) as starts_at
+    from bookings b
+    join event_booking_tickets ebt on ebt.booking_id = b.id
+    join event_ticket_tiers tt on tt.id = ebt.tier_id
+    join events e on e.id = tt.event_id
+    where tt.event_id = ${eventId} and b.status = 'confirmed'
+    group by b.id
+  `)) as unknown as { id: string; starts_at: string | Date | null }[];
+  const out = new Map<string, number>();
+  for (const r of rows) if (r.starts_at) out.set(r.id, new Date(r.starts_at).getTime());
+  return out;
+}
+
 export async function applyApprovedChangePatch(
   tx: Tx,
   ctx: AuditCtx,

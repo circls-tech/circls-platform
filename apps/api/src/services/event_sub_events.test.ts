@@ -13,6 +13,8 @@ import {
   updateEvent,
 } from './events_service.js';
 import { listTiers } from './event_tiers_service.js';
+import { approveChangeRequest, createChangeRequest } from './event_change_requests_service.js';
+import { onBookingConfirmed } from './notification_hooks.js';
 
 const runIntegration = Boolean(process.env.RUN_INTEGRATION);
 
@@ -236,5 +238,126 @@ describe.skipIf(!runIntegration)('event sub-events and tier times', () => {
     // The morning tier, sent without times, kept them.
     const [m] = await db.select().from(eventTicketTiers).where(eq(eventTicketTiers.id, morning!.id));
     expect(m!.endsAt?.getTime()).toBe(morning!.endsAt!.getTime());
+  });
+
+  async function liveTimedEvent(name: string) {
+    const ev = await createEvent(ctx(), {
+      tenantId,
+      venueId,
+      name,
+      startsAt: at(8),
+      endsAt: at(18),
+      tierGroups: GROUPS,
+      tiers: [
+        { name: 'Morning', pricePaise: 0, groupKey: 'a', startsAt: at(9), endsAt: at(11) },
+        { name: 'Day', pricePaise: 0, groupKey: 'b' },
+      ],
+    });
+    await db.update(events).set({ status: 'published' }).where(eq(events.id, ev.id));
+    const [morning, dayTier] = await listTiers(db, ev.id);
+    return { ev, morning: morning!, dayTier: dayTier! };
+  }
+
+  it('refuses a change request that moves the dates past a timed tier, and takes one that moves both', async () => {
+    const { ev, morning, dayTier } = await liveTimedEvent('Move dates');
+    const nextDay = (h: number) => new Date(day + (24 + h) * HOUR).toISOString();
+    await expect(
+      createChangeRequest(ctx(), ev.id, { startsAt: nextDay(8), endsAt: nextDay(18) }),
+    ).rejects.toMatchObject({ code: 'event_tier_outside_event' });
+    const row = await createChangeRequest(ctx(), ev.id, {
+      startsAt: nextDay(8),
+      endsAt: nextDay(18),
+      tiers: [
+        { id: morning.id, name: 'Morning', pricePaise: 0, startsAt: nextDay(9), endsAt: nextDay(11) },
+        { id: dayTier.id, name: 'Day', pricePaise: 0 },
+      ],
+    });
+    await approveChangeRequest({ id: row.id, actorUserId: userId });
+    const [m] = await listTiers(db, ev.id);
+    expect(m!.startsAt!.toISOString()).toBe(nextDay(9));
+  });
+
+  it('keeps sub-event changes made while a change request waits, and ungroups a removed one', async () => {
+    const { ev, morning, dayTier } = await liveTimedEvent('Regroup while pending');
+    // Filed without sub-events: a reprice only.
+    const row = await createChangeRequest(ctx(), ev.id, {
+      tiers: [
+        { id: morning.id, name: 'Morning', pricePaise: 500 },
+        { id: dayTier.id, name: 'Day', pricePaise: 0 },
+      ],
+    });
+    // Meanwhile the partner swaps the order and moves Morning to B.
+    await regroupEventTiers(ctx(), ev.id, {
+      tierGroups: GROUPS,
+      tiers: [
+        { id: dayTier.id, groupKey: 'b' },
+        { id: morning.id, groupKey: 'b' },
+      ],
+    });
+    await approveChangeRequest({ id: row.id, actorUserId: userId });
+    const tiers = await listTiers(db, ev.id);
+    expect(tiers.map((t) => [t.name, t.groupKey, t.pricePaise])).toEqual([
+      ['Day', 'b', 0],
+      ['Morning', 'b', 500],
+    ]);
+
+    // A request naming a sub-event removed before approval leaves the tier in none.
+    const row2 = await createChangeRequest(ctx(), ev.id, {
+      tiers: [
+        { id: morning.id, name: 'Morning', pricePaise: 500, groupKey: 'a' },
+        { id: dayTier.id, name: 'Day', pricePaise: 0 },
+      ],
+    });
+    await regroupEventTiers(ctx(), ev.id, {
+      tierGroups: [GROUPS[1]!],
+      tiers: [
+        { id: dayTier.id, groupKey: 'b' },
+        { id: morning.id, groupKey: 'b' },
+      ],
+    });
+    await approveChangeRequest({ id: row2.id, actorUserId: userId });
+    const after = await listTiers(db, ev.id);
+    expect(after.find((t) => t.id === morning.id)!.groupKey).toBeNull();
+  });
+
+  it('tells customers whose tier moved and re-queues their reminders', async () => {
+    const { ev, morning, dayTier } = await liveTimedEvent('Move a tier');
+    const res = await bookEvent(ev.id, { userId, name: 'Rem', contact: '+919999900001' }, null, [
+      { tierId: morning.id, quantity: 1 },
+    ]);
+    const other = await bookEvent(ev.id, { userId, name: 'Day', contact: '+919999900002' }, null, [
+      { tierId: dayTier.id, quantity: 1 },
+    ]);
+    const reminders = async (bookingId: string) =>
+      (await db.execute(sql`
+        select status, scheduled_for from notifications
+        where template_key like 'booking.reminder_%' and payload->>'bookingId' = ${bookingId}
+        order by created_at
+      `)) as unknown as { status: string; scheduled_for: string }[];
+    // Confirmation queues each one's reminders (the route calls this after commit).
+    await onBookingConfirmed(res.booking.id);
+    await onBookingConfirmed(other.booking.id);
+    expect((await reminders(res.booking.id)).length).toBeGreaterThan(0);
+    const row = await createChangeRequest(ctx(), ev.id, {
+      tiers: [
+        { id: morning.id, name: 'Morning', pricePaise: 0, startsAt: at(13).toISOString(), endsAt: at(15).toISOString() },
+        { id: dayTier.id, name: 'Day', pricePaise: 0 },
+      ],
+    });
+    await approveChangeRequest({ id: row.id, actorUserId: userId });
+    const moved = await reminders(res.booking.id);
+    expect(moved.filter((r) => r.status === 'skipped').length).toBeGreaterThan(0);
+    const queued = moved.filter((r) => r.status === 'pending');
+    expect(queued.length).toBeGreaterThan(0);
+    expect(Math.min(...queued.map((r) => new Date(r.scheduled_for).getTime()))).toBe(at(13).getTime() - 24 * HOUR);
+    const rescheduled = (await db.execute(sql`
+      select count(*)::int as n from notifications
+      where template_key = 'booking.rescheduled' and payload->>'bookingId' = ${res.booking.id}
+    `)) as unknown as { n: number }[];
+    expect(rescheduled[0]!.n).toBeGreaterThan(0);
+    // The day-pass booking didn't move: its reminders stay as they were.
+    const untouched = await reminders(other.booking.id);
+    expect(untouched.length).toBeGreaterThan(0);
+    expect(untouched.every((r) => r.status === 'pending')).toBe(true);
   });
 });
