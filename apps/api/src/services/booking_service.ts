@@ -33,6 +33,8 @@ import {
 } from './event_registration_questions_service.js';
 import { eventTicketTiers } from '../db/schema/event_ticket_tiers.js';
 import { tierSaleEnded } from '../lib/event_tier_times.js';
+import type { AddOnLine } from '../lib/add_ons.js';
+import { claimAddOns, insertBookingAddOns } from './add_ons_service.js';
 
 /** One ticket-tier line in an event booking: which tier and how many seats. */
 export interface EventLine {
@@ -843,6 +845,8 @@ export async function bookEvent(
   pricing: CouponPricing | null,
   lines: EventLine[],
   answers: RegistrationAnswerInput[] = [],
+  /** Extras bought with the tickets (shoe rental…); priced into the base. */
+  addOnLines: AddOnLine[] = [],
 ): Promise<BookEventResult> {
   // Phase 1 — atomic seat reservation. The booking row goes into the DB inside
   // a transaction so capacity check + insert are race-safe.
@@ -865,7 +869,13 @@ export async function bookEvent(
       throw new BadRequest('Duplicate ticket tier in request', 'bad_request');
     }
 
-    const { basePaise, lineValues } = await claimEventSeats(tx, ev, lines, customer.userId, { stopAtTierEnd: true });
+    const seats = await claimEventSeats(tx, ev, lines, customer.userId, { stopAtTierEnd: true });
+    const lineValues = seats.lineValues;
+    // Add-ons join the base: the coupon, commission and refunds treat them
+    // like the tickets they came with. Locked, so two buyers can't both take
+    // the last one.
+    const extras = await claimAddOns(tx, { eventId: ev.id }, addOnLines, tierIds, { lock: true });
+    const basePaise = seats.basePaise + extras.basePaise;
 
     // Gateway + currency follow the event's venue country (fallback: tenant).
     const payCtx = await resolvePaymentContext(
@@ -940,6 +950,8 @@ export async function bookEvent(
         unitPricePaise: l.unitPricePaise,
       })),
     );
+
+    await insertBookingAddOns(tx, b.id, extras.lines);
 
     // Registration-question answers are validated against the event's live
     // questions (required ones must be present) and stored with the booking.

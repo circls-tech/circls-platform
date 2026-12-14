@@ -96,7 +96,7 @@ export const HELP_ARTICLES: HelpArticleMeta[] = [
     title: 'Creating and publishing events',
     category: 'Events',
     summary:
-      'How to create one-off or weekly recurring events, duplicate a past one, add photos (choosing the cover and its listing crop), define ticket tiers (name, price, capacity, their own times), split an event into sub-events customers pick from as tabs, control visibility (public, private link, or access code), get them approved for the consumer portal, and fix and resubmit one Circls rejected.',
+      'How to create one-off or weekly recurring events, duplicate a past one, add photos (choosing the cover and its listing crop), define ticket tiers (name, price, capacity, their own times), split an event into sub-events customers pick from as tabs, sell add-ons like shoe or racquet rental, control visibility (public, private link, or access code), get them approved for the consumer portal, and fix and resubmit one Circls rejected.',
     order: 5,
   },
   {
@@ -104,7 +104,7 @@ export const HELP_ARTICLES: HelpArticleMeta[] = [
     title: 'Setting up membership plans',
     category: 'Memberships',
     summary:
-      'How to create membership plans with tiers (price, duration, benefits and capacity per tier), sort tiers into groups customers pick from as tabs (changeable while a plan is live), define artwork and terms, fix and resubmit a plan Circls rejected, and manage active member subscriptions.',
+      'How to create membership plans with tiers (price, duration, benefits and capacity per tier), sort tiers into groups customers pick from as tabs (changeable while a plan is live), sell add-ons like lockers or towels, define artwork and terms, fix and resubmit a plan Circls rejected, and manage active member subscriptions.',
     order: 6,
   },
   {

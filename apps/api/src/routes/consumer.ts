@@ -1,3 +1,4 @@
+import { addOnLinesSchema } from '../lib/add_ons.js';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { purchaseLinesSchema } from '../lib/membership_purchase.js';
@@ -329,6 +330,8 @@ export const consumerRoutes: FastifyPluginAsync = async (app) => {
     // against the live question set — required questions must be answered).
     answers: registrationAnswersField
       .optional(),
+    // Extras bought with the tickets (shoe rental…).
+    addOns: addOnLinesSchema.optional(),
   });
   app.post('/v1/consumer/events/:eventId/book', { preHandler: [requireAuth, perUserLimit], config: publicLimit }, async (req) => {
     const { eventId } = req.params as { eventId: string };
@@ -349,6 +352,7 @@ export const consumerRoutes: FastifyPluginAsync = async (app) => {
         data.couponCode,
         data.answers ?? [],
         data.accessCode,
+        data.addOns ?? [],
       ),
     );
   });
@@ -358,6 +362,8 @@ export const consumerRoutes: FastifyPluginAsync = async (app) => {
     membershipTierId: z.string().uuid().optional(),
     // Several passes in one purchase; when sent it replaces membershipTierId.
     lines: purchaseLinesSchema.optional(),
+    // Extras bought with the passes (towel, locker…).
+    addOns: addOnLinesSchema.optional(),
   });
   app.post('/v1/consumer/memberships/:membershipId/purchase', { preHandler: [requireAuth, perUserLimit], config: publicLimit }, async (req) => {
     const { membershipId } = req.params as { membershipId: string };
@@ -371,6 +377,7 @@ export const consumerRoutes: FastifyPluginAsync = async (app) => {
       parsed.data.membershipTierId,
       checkoutGatewaysOf(req.headers),
       parsed.data.lines,
+      parsed.data.addOns ?? [],
     );
   });
 

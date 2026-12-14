@@ -1,5 +1,7 @@
 'use client';
 
+import { AddOnsEditor } from '@/components/AddOnsEditor';
+import { addOnsError, addOnsToPayload, tierKeyOf, type AddOnDraft } from '@/lib/add_ons';
 import Link from 'next/link';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useMyRole, useTenantProfile, useVenues, uploadEventImageFile } from '@/lib/api/queries';
@@ -86,6 +88,8 @@ interface EventFields {
   tiers: TierDraft[];
   /** Sub-events. Absent from a form autosaved before they existed. */
   tierGroups?: TierGroupDraft[];
+  /** Add-ons. Absent from a form autosaved before they existed. */
+  addOns?: AddOnDraft[];
   questions: QuestionDraft[];
   qrConfig: QrTicketConfig | null;
   maxPerUser: string | null;
@@ -113,6 +117,7 @@ function eventFieldsFrom(seed: DuplicateDraft | null, startAt: EventStartAt | un
     endsAtLocal: '',
     tiers: seed?.tiers ?? [emptyTier()],
     tierGroups: seed?.tierGroups ?? [],
+    addOns: seed?.addOns ?? [],
     questions: seed?.questions ?? [],
     qrConfig: seed?.qrConfig ?? null,
     maxPerUser: seed?.maxPerUser ?? null,
@@ -193,6 +198,7 @@ export function NewEventForm({
   }, [canPreview]);
   const [tiers, setTiers] = useState<TierDraft[]>(initial.tiers);
   const [tierGroups, setTierGroups] = useState<TierGroupDraft[]>(initial.tierGroups ?? []);
+  const [addOns, setAddOns] = useState<AddOnDraft[]>(initial.addOns ?? []);
   const [questions, setQuestions] = useState<QuestionDraft[]>(initial.questions);
   const [qrConfig, setQrConfig] = useState<QrTicketConfig | null>(initial.qrConfig);
   // null = no per-customer ticket limit; else the count input's string value.
@@ -228,6 +234,7 @@ export function NewEventForm({
     endsAtLocal,
     tiers,
     tierGroups,
+    addOns,
     questions,
     qrConfig,
     maxPerUser,
@@ -324,6 +331,11 @@ export function NewEventForm({
       setErr(timesErr);
       return;
     }
+    const addOnsErr = addOnsError(addOns);
+    if (addOnsErr) {
+      setErr(addOnsErr);
+      return;
+    }
     if (hasChoiceQuestionWithoutOptions(questions)) {
       setErr('Give every choice question at least 2 options.');
       return;
@@ -385,6 +397,8 @@ export function NewEventForm({
       // the API moves them to each later date.
       tiers: tiersToPayload(namedTiers, { tz: effectiveTz, keyOf }),
       tierGroups: resolvedGroups,
+      // Positions in the named tiers sent above.
+      addOns: addOnsToPayload(addOns, namedTiers.map((t) => tierKeyOf(t, tiers.indexOf(t)))),
       questions: questionsToPayload(questions),
       maxPerUser: maxPerUserToPayload(maxPerUser),
       qrTicketConfig: qrConfig,
@@ -598,6 +612,14 @@ export function NewEventForm({
               : {})}
           />
 
+          <AddOnsEditor
+            value={addOns}
+            onChange={setAddOns}
+            currency={currency}
+            tiers={tiers.map((t, i) => ({ key: tierKeyOf(t, i), name: t.name }))}
+            noun="tickets"
+          />
+
           <EventQuestionsEditor value={questions} onChange={setQuestions} />
 
           <EventVisibilityField value={visibility} onChange={setVisibility} />
@@ -677,6 +699,7 @@ export function NewEventForm({
           endsAt: endsAtLocal ? localToTzIso(endsAtLocal, effectiveTz) : '',
           tiers,
           tierGroups,
+          addOns,
           maxPerUser: maxPerUserToPayload(maxPerUser),
           venue: scope === 'venue' ? selectedVenue : null,
           ...(scope === 'standalone'

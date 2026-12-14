@@ -1,5 +1,6 @@
 'use client';
 
+import { addOnsError } from '@/lib/add_ons';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/firebase/auth_context';
@@ -81,6 +82,11 @@ export function NewPlanForm({
       setErr('Give the plan a name.');
       return;
     }
+    const addOnsErr = addOnsError(draft.addOns ?? []);
+    if (addOnsErr) {
+      setErr(addOnsErr);
+      return;
+    }
     try {
       // Create takes an absent venueId for org-wide, where update takes an
       // explicit null, so the shared input is spread rather than passed whole.
@@ -97,6 +103,7 @@ export function NewPlanForm({
         ...(input.terms ? { terms: input.terms } : {}),
         tiers: input.tiers,
         tierGroups: input.tierGroups,
+        ...(input.addOns.length > 0 ? { addOns: input.addOns } : {}),
         qrTicketConfig: input.qrTicketConfig,
       });
       autosave.clear();
@@ -217,6 +224,7 @@ export function NewPlanForm({
           terms: draft.terms,
           tiers: draft.tiers,
           tierGroups: draft.tierGroups,
+          addOns: draft.addOns,
           venue: draft.venueId ? venues?.find((v) => v.id === draft.venueId) : null,
           tenantCountry: profile?.country ?? null,
         })}

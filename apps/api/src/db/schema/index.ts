@@ -19,6 +19,8 @@ export * from './notifications.js';
 export * from './events.js';
 export * from './event_ticket_tiers.js';
 export * from './event_booking_tickets.js';
+// Extras sold with tickets or passes (shoe rental, racquet hire).
+export * from './add_ons.js';
 export * from './event_images.js';
 export * from './memberships.js';
 export * from './membership_tiers.js';

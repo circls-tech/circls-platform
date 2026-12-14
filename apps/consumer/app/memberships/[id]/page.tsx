@@ -31,6 +31,8 @@ import {
 } from '@/lib/membership_cart';
 import { membershipScope } from '@/lib/trust';
 import { useCheckoutModal, useResumeCheckout } from '@/lib/checkout/CheckoutProvider';
+import { cartAddOns } from '@/lib/add_ons';
+import { AddOnPicker } from '@/components/AddOnPicker';
 import { inviteForMembership } from '@/lib/booking_invite';
 import { SCRATCH_ID, usePreviewToken, useScratchListing } from '@/lib/preview';
 import { ScratchStatusNote } from '@/components/ScratchStatusNote';
@@ -117,7 +119,15 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
   // `selectedTier` above is only the tier last tapped, whose benefits show.
   const [cart, setCart] = useState<Cart>({});
   const lines = cartLines(cart, tiers);
-  const totals = cartTotals(lines);
+  // Extras with the passes: only those offered with the tiers in the order.
+  const [addOnQty, setAddOnQty] = useState<Record<string, number>>({});
+  const pickedTierIds = lines.map((l) => l.tier.id);
+  const addOnLines = cartAddOns(m?.addOns ?? [], addOnQty, pickedTierIds);
+  const passTotals = cartTotals(lines);
+  const totals = {
+    ...passTotals,
+    totalPaise: passTotals.totalPaise + addOnLines.reduce((n, a) => n + a.unitPricePaise * a.quantity, 0),
+  };
   // When the plan reloads — after a purchase, or because stock moved — the
   // order follows it: what is no longer sold goes, what no longer fits is trimmed.
   useEffect(() => {
@@ -126,6 +136,7 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
   /** Bought: the order is done, so the next tap starts a new one. */
   function clearOrder() {
     setCart({});
+    setAddOnQty({});
     setSelectedTierId(null);
   }
 
@@ -169,6 +180,7 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
       const firstId = Object.keys(resumed)[0];
       if (firstId) {
         setCart(resumed);
+        setAddOnQty(Object.fromEntries((item.addOns ?? []).map((a) => [a.addOnId, a.quantity])));
         setSelectedTierId(firstId);
         const tab = tabs.find((t) => t.tiers.some((x) => x.id === firstId));
         if (tab) setTabKey(tab.key);
@@ -252,6 +264,7 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
         ...(lines.length === 1 && totals.passes === 1
           ? { membershipTierId: lines[0]!.tier.id }
           : { lines: cartPayload(lines) }),
+        ...(addOnLines.length > 0 ? { addOns: addOnLines } : {}),
         invite: inviteForMembership(m),
       },
       prefill,
@@ -366,6 +379,15 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
                   ) : (
                     tiers.map(renderTier)
                   )}
+                  <AddOnPicker
+                    addOns={m.addOns ?? []}
+                    viewTierIds={activeTab ? activeTab.tiers.map((t) => t.id) : null}
+                    pickedTierIds={pickedTierIds}
+                    qty={addOnQty}
+                    onChange={setAddOnQty}
+                    currency={currency}
+                    noun="passes"
+                  />
                   <p className="text-xs text-text-secondary">
                     {lines.length > 0
                       ? 'Set how many of each in the bar below, then confirm.'

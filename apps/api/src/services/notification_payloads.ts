@@ -7,6 +7,7 @@
  * notification_service.ts decides who gets what; this module only answers
  * "what does it say".
  */
+import { addOnsForBookings, addOnsSummary } from './add_ons_service.js';
 import { sql } from 'drizzle-orm';
 import { purchaseEndsAtSql, purchaseTiersSql } from './membership_passes_sql.js';
 import { db } from '../db/client.js';
@@ -127,6 +128,8 @@ export interface BookingNotifyContext {
   eventCapacity: number | null;
   /** "2 × General, 1 × VIP" for event bookings. */
   tickets: string | null;
+  /** "2 × Shoe rental" — add-ons bought with the tickets or passes; null = none. */
+  addOns: string | null;
   ticketCount: number;
   membershipId: string | null;
   membershipName: string | null;
@@ -245,6 +248,8 @@ export async function loadBookingContext(bookingId: string): Promise<BookingNoti
     ticketsEndAt = date(t['ends_at']);
   }
 
+  const addOns = addOnsSummary((await addOnsForBookings(db, [bookingId])).get(bookingId) ?? []) || null;
+
   // The charge behind the booking. Called from inside the capture transaction
   // too, where this row may still read `pending` — every snapshot needed here
   // was taken when the order was created, so any non-failed charge will do.
@@ -331,6 +336,7 @@ export async function loadBookingContext(bookingId: string): Promise<BookingNoti
     eventWhere: str(r['event_where']),
     eventCapacity: r['event_capacity'] == null ? null : num(r['event_capacity']),
     tickets,
+    addOns,
     ticketCount,
     membershipId: str(r['membership_id']),
     membershipName: str(r['membership_name']),
@@ -360,11 +366,16 @@ export function bookingSummary(ctx: BookingNotifyContext): { itemName: string; d
       ['Where', ctx.eventWhere],
       ['When', ctx.startAt ? ctx.whenText : 'Date to be announced'],
       ['Tickets', ctx.tickets],
+      ['Add-ons', ctx.addOns],
     );
   } else if (ctx.itemType === 'membership') {
     itemName = [ctx.membershipName, ctx.membershipTier].filter(Boolean).join(' · ') || 'your membership';
     // whenText is the validity window for a membership.
-    lines.push(['Plan', itemName], ['Valid', ctx.membershipStartsAt && ctx.membershipEndsAt ? ctx.whenText : null]);
+    lines.push(
+      ['Plan', itemName],
+      ['Valid', ctx.membershipStartsAt && ctx.membershipEndsAt ? ctx.whenText : null],
+      ['Add-ons', ctx.addOns],
+    );
   } else {
     itemName = [ctx.venueName, ctx.arenaName].filter(Boolean).join(' · ');
     lines.push(['Venue', ctx.venueName], ['Arena', ctx.arenaName || null], ['When', ctx.whenText]);
@@ -423,6 +434,7 @@ function bookingDisplay(ctx: BookingNotifyContext): BookingDisplay {
     const rows: DetailRow[] = [{ label: 'Event', value: name }];
     if (ctx.eventWhere) rows.push({ label: 'Where', value: ctx.eventWhere });
     if (ctx.tickets) rows.push({ label: 'Tickets', value: ctx.tickets });
+    if (ctx.addOns) rows.push({ label: 'Add-ons', value: ctx.addOns });
     return {
       placeName: name,
       itemNoun: 'spot',
@@ -437,6 +449,7 @@ function bookingDisplay(ctx: BookingNotifyContext): BookingDisplay {
     const plan = [ctx.membershipName, ctx.membershipTier].filter(Boolean).join(' · ') || 'Membership';
     const rows: DetailRow[] = [{ label: 'Plan', value: plan }];
     if (ctx.membershipStartsAt) rows.push({ label: 'Starts', value: noAutoLink(formatDayWithYear(ctx.membershipStartsAt, ctx.tz)) });
+    if (ctx.addOns) rows.push({ label: 'Add-ons', value: ctx.addOns });
     return {
       placeName: ctx.tenantName || 'the organizer',
       itemNoun: 'membership',
@@ -491,6 +504,8 @@ export async function partnerBookingPayload(ctx: BookingNotifyContext): Promise<
   ];
   if (ctx.itemType === 'event' && ctx.tickets) rows.push({ label: 'Quantity', value: ctx.tickets });
   if (ctx.itemType === 'membership' && ctx.membershipTier) rows.push({ label: 'Tier', value: ctx.membershipTier });
+  // What to hand over at the door: shoes, racquets…
+  if (ctx.addOns) rows.push({ label: 'Add-ons', value: ctx.addOns });
   rows.push(refRow(ctx), { label: 'Amount paid', value: ctx.totalPaise > 0 ? money(ctx, ctx.totalPaise) : 'Free' });
 
   let capacity: { filled: number; total: number; pct: number } | undefined;

@@ -17,6 +17,8 @@ import { couponRedemptions } from '../db/schema/coupon_redemptions.js';
 import { writeAudit, type AuditCtx } from '../lib/audit.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
 import { tierSaleEnded } from '../lib/event_tier_times.js';
+import type { AddOnLine } from '../lib/add_ons.js';
+import { claimAddOns } from './add_ons_service.js';
 import { isUniqueViolation } from '../db/errors.js';
 
 /** The item being purchased, used for scope matching. */
@@ -289,13 +291,21 @@ export interface PricedItem {
 
 /** Resolve base price + tenant + scope-item for a quote/booking request. */
 export async function priceItem(req:
-  | { itemType: 'event'; eventId: string; lines?: { tierId: string; quantity: number }[] }
+  | {
+      itemType: 'event';
+      eventId: string;
+      lines?: { tierId: string; quantity: number }[];
+      /** Extras bought with the tickets; their price joins the base. */
+      addOns?: AddOnLine[] | undefined;
+    }
   | {
       itemType: 'membership';
       membershipId: string;
       membershipTierId?: string | undefined;
       /** Several passes in one purchase; replaces membershipTierId. */
       lines?: { membershipTierId: string; quantity: number }[] | undefined;
+      /** Extras bought with the passes; their price joins the base. */
+      addOns?: AddOnLine[] | undefined;
     }
   | { itemType: 'slot'; slotIds: string[] },
 ): Promise<PricedItem> {
@@ -325,6 +335,12 @@ export async function priceItem(req:
           throw new Conflict(`${tier.name} has ended`, 'event_tier_ended', { tierId: tier.id });
         }
         basePaise += tier.pricePaise * line.quantity;
+      }
+      // Add-ons are part of the base, so a coupon and commission apply to
+      // them exactly as at booking (booking_service.bookEvent).
+      if (req.addOns && req.addOns.length > 0) {
+        const extra = await claimAddOns(db, { eventId: ev.id }, req.addOns, tierIds, { lock: false });
+        basePaise += extra.basePaise;
       }
       return {
         tenantId: ev.tenantId,
@@ -384,6 +400,17 @@ export async function priceItem(req:
       // No tier (coupon-listing, which only needs a base to test min-order): use
       // the cheapest tier as a safe lower bound.
       basePaise = live.length ? Math.min(...live.map((t) => t.p)) : (m.pricePaise ?? 0);
+    }
+    if (req.addOns && req.addOns.length > 0) {
+      // The tiers in the cart, as purchaseMembership resolves them: the lines',
+      // else the one tier asked for, else the cheapest.
+      const cheapest = [...live].sort((a, b) => a.p - b.p)[0]?.id ?? null;
+      const cartTierIds =
+        req.lines && req.lines.length > 0
+          ? req.lines.map((l) => l.membershipTierId)
+          : [req.membershipTierId ?? cheapest];
+      const extra = await claimAddOns(db, { membershipId: m.id }, req.addOns, cartTierIds, { lock: false });
+      basePaise += extra.basePaise;
     }
     return { tenantId: m.tenantId, basePaise, item: { type: 'membership', id: m.id, venueId: m.venueId ?? null } };
   }

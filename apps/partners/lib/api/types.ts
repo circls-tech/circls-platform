@@ -830,6 +830,8 @@ export interface VenueEvent {
    * deployed ahead of its API still renders.
    */
   tierGroups?: MembershipTierGroup[];
+  /** Detail read only: extras sold with the tickets. Optional for an older API. */
+  addOns?: AddOn[];
   /** Detail read only: what a draft or rejected event still lacks before review ('dates' | 'location' | 'tiers'); [] otherwise. */
   missing?: ('dates' | 'location' | 'tiers')[];
   /** Detail read of a rejected event: why Circls rejected it. */
@@ -845,6 +847,25 @@ export interface VenueEvent {
  * min tier price.
  */
 export type VenueEventSummary = Omit<VenueEvent, 'tiers' | 'questions'>;
+
+/**
+ * An extra sold with an event's tickets or a membership's passes (shoe
+ * rental, racquet hire), with what has sold and what is left.
+ */
+export interface AddOn {
+  id: string;
+  name: string;
+  description: string | null;
+  pricePaise: number;
+  /** Null = unlimited. */
+  stock: number | null;
+  /** Most one purchase may hold; null = no cap. */
+  maxPerOrder: number | null;
+  /** The tiers it is offered with; null = every tier. */
+  tierIds: string[] | null;
+  sold: number;
+  remaining: number | null;
+}
 
 /** A ticket tier on an event, with live sold/remaining counts. */
 export interface EventTier {
@@ -915,6 +936,8 @@ export interface EventBooking {
   tickets: EventBookingTicketLine[];
   /** Registration-question answers, in question sort order. */
   answers: EventBookingAnswerLine[];
+  /** Add-ons bought with the tickets (what to hand over). Absent from an older API. */
+  addOns?: { name: string; quantity: number }[];
   /** Door check-in progress across the booking's QR passes. Optional only so
    *  a portal deployed ahead of its API still renders the list. */
   checkIn?: EventBookingCheckIn;
@@ -1002,6 +1025,8 @@ export interface Membership {
   tiers: MembershipTier[];
   /** Ordered tier groups; empty = the tiers show as one list. */
   tierGroups: MembershipTierGroup[];
+  /** Detail read: extras sold with the passes. Optional for an older API. */
+  addOns?: AddOn[];
 }
 
 export interface UserMembership {
@@ -1036,6 +1061,8 @@ export type DeskPaymentMethod = 'cash' | 'upi' | 'card' | 'bank_transfer' | 'che
 /** A consumer purchase of a membership plan (partner-facing). */
 export interface MembershipPurchase {
   userMembershipId: string;
+  /** Add-ons bought in the same purchase (shared by its passes). Absent from an older API. */
+  addOns?: { name: string; quantity: number }[];
   buyerName: string;
   buyerContact: string;
   /** The tier the buyer purchased, or null for legacy purchases. */

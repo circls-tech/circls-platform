@@ -13,6 +13,7 @@ import {
 import type { MembershipTierGroup, TenantProfile, Venue } from './types';
 import { resolveTierGroups, type TierGroupDraft } from '@/lib/tier_groups';
 import { daysForHours } from '@/lib/plan_length';
+import { addOnsToPayload, tierKeyOf, type AddOnDraft } from '@/lib/add_ons';
 import type { PassRules } from '@/lib/pass_rules';
 
 /** The id every scratch listing carries; the consumer page keys on it. */
@@ -26,6 +27,34 @@ export interface ScratchBrand {
   slug: string;
   name: string;
   logoUrl: string | null;
+}
+
+/** Mirrors the consumer's PublicAddOn. */
+export interface ScratchAddOn {
+  id: string;
+  name: string;
+  description: string | null;
+  pricePaise: number;
+  remaining: number | null;
+  maxPerOrder: number | null;
+  tierIds: string[] | null;
+}
+
+/**
+ * The form's add-ons as customers would see them, pointing at the preview's
+ * tier ids: `${SCRATCH_ID}-<n>` for the n-th tier with a name.
+ */
+function scratchAddOns(drafts: readonly AddOnDraft[] | undefined, tiers: readonly { key?: string; name: string }[]): ScratchAddOn[] {
+  const namedKeys = tiers.flatMap((t, i) => (t.name.trim() ? [tierKeyOf(t, i)] : []));
+  return addOnsToPayload(drafts ?? [], namedKeys).map((a, i) => ({
+    id: `${SCRATCH_ID}-addon-${i}`,
+    name: a.name,
+    description: a.description,
+    pricePaise: Number.isFinite(a.pricePaise) ? a.pricePaise : 0,
+    remaining: a.stock,
+    maxPerOrder: a.maxPerOrder,
+    tierIds: a.tierIndexes ? a.tierIndexes.map((n) => `${SCRATCH_ID}-${n}`) : null,
+  }));
 }
 
 export interface ScratchEventTier {
@@ -62,6 +91,7 @@ export interface ScratchEvent {
   tiers: ScratchEventTier[];
   /** Sub-events that hold at least one tier, as customers would see them. */
   tierGroups: MembershipTierGroup[];
+  addOns: ScratchAddOn[];
   questions: never[];
   locationName: string;
   locLat: number | null;
@@ -128,6 +158,8 @@ export function scratchEvent(input: {
   tiers: TierDraft[];
   /** The form's sub-events; absent = none. */
   tierGroups?: TierGroupDraft[];
+  /** The form's add-ons; absent = none. */
+  addOns?: AddOnDraft[];
   maxPerUser: number | null;
   /** The venue the event is at, or null with `address` for a standalone one. */
   venue: Venue | null | undefined;
@@ -158,6 +190,7 @@ export function scratchEvent(input: {
     brand: input.brand,
     tiers,
     tierGroups: groups.filter((g) => used.has(g.key)),
+    addOns: scratchAddOns(input.addOns, input.tiers),
     questions: [],
     locationName: v?.name ?? (city ? city : input.brand.name),
     locLat: v?.lat ?? null,
@@ -206,6 +239,7 @@ export interface ScratchMembership {
   tiers: ScratchMembershipTier[];
   /** The form's named tier groups; the customer page hides empty ones. */
   tierGroups: MembershipTierGroup[];
+  addOns: ScratchAddOn[];
   scopeName: string;
   venueTags: string[];
   city: string | null;
@@ -223,6 +257,8 @@ export function scratchMembership(input: {
   tiers: MembershipTierDraft[];
   /** Absent for a form autosaved before tier groups existed. */
   tierGroups?: TierGroupDraft[] | undefined;
+  /** The form's add-ons; absent = none. */
+  addOns?: AddOnDraft[] | undefined;
   venue: Venue | null | undefined;
   tenantCountry: string | null;
 }): ScratchMembership {
@@ -263,6 +299,7 @@ export function scratchMembership(input: {
     status: 'active',
     tiers,
     tierGroups: groups,
+    addOns: scratchAddOns(input.addOns, input.tiers),
     scopeName: v?.name ?? input.brand.name,
     venueTags: v?.tags ?? [],
     city: v?.city ?? null,

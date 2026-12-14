@@ -1,5 +1,7 @@
 'use client';
 
+import { AddOnList, AddOnsEditor } from '@/components/AddOnsEditor';
+import { addOnDraftFromApi, addOnsError, addOnsToPayload, tierKeyOf, type AddOnDraft } from '@/lib/add_ons';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { type FormEvent, useRef, useState } from 'react';
@@ -161,6 +163,7 @@ export default function OrgEventDetailPage() {
   const [endsAtLocal, setEndsAtLocal] = useState('');
   const [tiers, setTiers] = useState<TierDraft[]>([emptyTier()]);
   const [tierGroups, setTierGroups] = useState<TierGroupDraft[]>([]);
+  const [addOns, setAddOns] = useState<AddOnDraft[]>([]);
   const [questions, setQuestions] = useState<QuestionDraft[]>([]);
   const [qrConfig, setQrConfig] = useState<QrTicketConfig | null>(null);
   const [visibilityDraft, setVisibilityDraft] = useState<VisibilityDraft>(emptyVisibility());
@@ -227,6 +230,8 @@ export default function OrgEventDetailPage() {
     setEndsAtLocal(ev.endsAt ? isoToTzLocal(ev.endsAt, tz) : '');
     setTiers(ev.tiers.length > 0 ? ev.tiers.map((t) => tierDraftFromApi(t, tz)) : [emptyTier()]);
     setTierGroups(tierGroupDraftsFrom(ev.tierGroups));
+    // A saved tier's draft key is its id (tierDraftFromApi).
+    setAddOns((ev.addOns ?? []).map((a) => addOnDraftFromApi(a, (id) => id)));
     setQuestions((ev.questions ?? []).map(questionDraftFromApi));
     setQrConfig(ev.qrTicketConfig ?? null);
     setVisibilityDraft(visibilityFromApi(ev));
@@ -334,6 +339,11 @@ export default function OrgEventDetailPage() {
       setErrorMsg(timesErr);
       return;
     }
+    const addOnsErr = addOnsError(addOns);
+    if (addOnsErr) {
+      setErrorMsg(addOnsErr);
+      return;
+    }
     if (hasChoiceQuestionWithoutOptions(questions)) {
       setErrorMsg('Give every choice question at least 2 options.');
       return;
@@ -399,6 +409,7 @@ export default function OrgEventDetailPage() {
             : {}),
           tiers: tiersToPayload(tiers, { tz: editTz, keyOf }),
           tierGroups: resolvedGroups,
+          addOns: addOnsToPayload(addOns, tiers.map(tierKeyOf)),
           questions: questionsToPayload(questions),
           maxPerUser: maxPerUserToPayload(maxPerUser),
           qrTicketConfig: qrConfig,
@@ -570,6 +581,14 @@ export default function OrgEventDetailPage() {
                     <EventTierList ev={ev} currency={currency} tz={effectiveTz} />
                   </dd>
                 </div>
+                {(ev.addOns ?? []).length > 0 && (
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs font-medium uppercase tracking-wide text-[#475569]">Add-ons</dt>
+                    <dd className="mt-1 text-sm text-slate-700">
+                      <AddOnList addOns={ev.addOns ?? []} tiers={ev.tiers} currency={currency} />
+                    </dd>
+                  </div>
+                )}
                 {ev.questions.length > 0 && (
                   <div className="sm:col-span-2">
                     <dt className="text-xs font-medium uppercase tracking-wide text-[#475569]">
@@ -904,6 +923,14 @@ export default function OrgEventDetailPage() {
                   currency={editCurrency}
                   groups={tierGroups}
                   tz={editTz}
+                />
+
+                <AddOnsEditor
+                  value={addOns}
+                  onChange={setAddOns}
+                  currency={editCurrency}
+                  tiers={tiers.map((t, i) => ({ key: tierKeyOf(t, i), name: t.name }))}
+                  noun="tickets"
                 />
 
                 <EventQuestionsEditor value={questions} onChange={setQuestions} />

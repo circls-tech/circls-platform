@@ -67,6 +67,16 @@ import {
   type MembershipTierWithRemaining,
 } from './membership_tiers_service.js';
 import { assertKnownGroupKeys, carryOverGroupKeys } from '../lib/membership_tier_groups.js';
+import type { AddOnInput, AddOnLine } from '../lib/add_ons.js';
+import {
+  claimAddOns,
+  insertBookingAddOns,
+  addOnsForBookings,
+  listAddOnsWithRemaining,
+  pruneAddOnTiers,
+  type AddOnWithRemaining,
+  writeAddOns,
+} from './add_ons_service.js';
 
 /** Partner-facing membership row enriched with the derived artwork URL (PR #110). */
 export interface PartnerMembership extends Membership {
@@ -82,6 +92,8 @@ export type PartnerMembershipWithTiers = PartnerMembership & {
   missing?: ('tiers')[];
   /** On the detail read of a rejected plan: why Circls rejected it. */
   rejection?: ListingRejection | null;
+  /** On the detail read: the plan's add-ons with what is left of each. */
+  addOns?: AddOnWithRemaining[];
 };
 
 function withCoverUrl(m: Membership): PartnerMembership {
@@ -111,11 +123,14 @@ export async function getMembership(
   // will judge it; and, once rejected, what Circls asked to change.
   const missing = isSubmittable(row.status) ? membershipMissing(tiers.length) : [];
   const rejection = row.status === 'rejected' ? await latestRejection('membership', row.id) : null;
-  return { ...withCoverUrl(row), tiers, missing, rejection };
+  const addOns = await listAddOnsWithRemaining(db, { membershipId });
+  return { ...withCoverUrl(row), tiers, addOns, missing, rejection };
 }
 
 export interface MembershipPurchaseRow {
   userMembershipId: string;
+  /** Add-ons bought in the same purchase as this pass (shared by its passes). */
+  addOns: { name: string; quantity: number }[];
   buyerName: string | null;
   buyerContact: string | null;
   /** The tier the buyer purchased, or null for legacy/no-tier purchases. */
@@ -195,7 +210,7 @@ export async function listMembershipPurchases(
                and x.payment_id = um.payment_id
                and x.status <> 'cancelled') as purchase_passes,
            (um.status = 'active' and b.status = 'pending') as awaiting_payment,
-           b.status as booking_status
+           b.status as booking_status, um.booking_id
     from user_memberships um
     join memberships m on m.id = um.membership_id
     left join bookings b on b.id = um.booking_id
@@ -207,8 +222,17 @@ export async function listMembershipPurchases(
     limit ${MEMBER_LIST_LIMIT}
   `);
   const rows = raw as unknown as Record<string, unknown>[];
+  const extras = await addOnsForBookings(
+    db,
+    [...new Set(rows.flatMap((r) => (r['booking_id'] ? [r['booking_id'] as string] : [])))],
+  );
   return rows.map((r) => ({
     userMembershipId: r['id'] as string,
+    // Bought with the whole purchase, so every pass of it shows the same list.
+    addOns: (r['booking_id'] ? (extras.get(r['booking_id'] as string) ?? []) : []).map((a) => ({
+      name: a.name,
+      quantity: a.quantity,
+    })),
     buyerName:
       (r['display_name'] as string | null) ?? (r['external_name'] as string | null) ?? null,
     buyerContact:
@@ -290,6 +314,9 @@ export interface CreateMembershipInput {
   qrTicketConfig?: QrTicketConfig | null | undefined;
   /** Ordered plan groups the tiers' `groupKey`s refer to (omitted = none). */
   tierGroups?: MembershipTierGroup[] | undefined;
+  /** Extras sold with the passes (towel, locker…); omitted = none. Their
+   *  `tierIndexes` point into `tiers`. */
+  addOns?: AddOnInput[] | undefined;
 }
 
 /** Resolve the create payload's tiers, falling back to a single legacy tier. */
@@ -347,6 +374,10 @@ export async function createMembership(
 
     // A tierless draft writes no tiers; replaceTiers insists on one.
     const liveTiers = tiers.length > 0 ? await replaceTiers(tx, row.id, input.tenantId, tiers) : [];
+    if (input.addOns && input.addOns.length > 0) {
+      const ordered = await listTiersWithRemaining(tx, row.id);
+      await writeAddOns(tx, { membershipId: row.id }, input.tenantId, input.addOns, ordered.map((t) => t.id));
+    }
 
     await writeAudit(
       tx,
@@ -392,6 +423,12 @@ export interface UpdateMembershipPatch {
   tiers?: MembershipTierInput[];
   /** When provided, replaces the plan groups; tiers in a removed group are ungrouped. */
   tierGroups?: MembershipTierGroup[];
+  /**
+   * When provided, sets the plan's add-ons (editable states only, like its
+   * tiers): with an id = updated in place, without = added, left out =
+   * removed. `tierIndexes` point into the tiers as this patch leaves them.
+   */
+  addOns?: AddOnInput[];
 }
 
 
@@ -493,6 +530,14 @@ export async function updateMembership(
       await replaceTiers(tx, membershipId, ctx.tenantId, nextTiers);
     } else if (patch.tierGroups !== undefined) {
       await ungroupMissingKeys(tx, membershipId, groups.map((g) => g.key));
+    }
+    if (patch.addOns !== undefined || nextTiers !== undefined) {
+      const tierIds = (await listTiersWithRemaining(tx, membershipId)).map((t) => t.id);
+      if (patch.addOns !== undefined) {
+        await writeAddOns(tx, { membershipId }, ctx.tenantId, patch.addOns, tierIds);
+      } else {
+        await pruneAddOnTiers(tx, { membershipId }, tierIds);
+      }
     }
 
     const [updated] = await tx
@@ -616,6 +661,8 @@ export interface PurchaseMembershipInput {
    * and each pass is its own membership with its own QR.
    */
   lines?: PurchaseLine[] | undefined;
+  /** Extras bought with the passes (towel, locker…); priced into the base. */
+  addOns?: AddOnLine[] | undefined;
 }
 
 export interface PurchaseMembershipResult {
@@ -1175,7 +1222,16 @@ export async function purchaseMembership(
     // base is the whole purchase — every pass at its tier's price — and a
     // coupon applies to that total. A 100%/over-base coupon makes a paid
     // purchase free; isFree derives from the grossed-up total, not the base.
-    const basePaise = passes.reduce((n, p) => n + p.unitPricePaise, 0);
+    // Add-ons join the base, so the coupon and commission treat them like the
+    // passes they came with. Locked against a race for the last one.
+    const extras = await claimAddOns(
+      tx,
+      { membershipId: m.id },
+      input.addOns ?? [],
+      lines.map((l) => l.tier?.id ?? null),
+      { lock: true },
+    );
+    const basePaise = passes.reduce((n, p) => n + p.unitPricePaise, 0) + extras.basePaise;
     const billingCfg = await resolveBillingConfig({ tenantId: m.tenantId }, tx);
     const breakdown = computeCheckout(
       basePaise,
@@ -1220,7 +1276,8 @@ export async function purchaseMembership(
     // original free path skipped the synthetic booking; we still skip it when
     // free AND no coupon, but mint one when a coupon makes the purchase free so
     // the redemption has something to anchor on.
-    if (isFree && !pricing) {
+    // (Add-ons, even free ones, need a booking to hang on.)
+    if (isFree && !pricing && extras.lines.length === 0) {
       const ums = await insertPasses(null);
       for (const um of ums) {
         await writeAudit(
@@ -1268,6 +1325,7 @@ export async function purchaseMembership(
 
     const ums = await insertPasses(b.id);
     const ids = ums.map((u) => u.id);
+    await insertBookingAddOns(tx, b.id, extras.lines);
 
     // Stamp the passes onto the booking too. `userMembershipId` (the first
     // pass) is what older readers and apps look for; `userMembershipIds` and

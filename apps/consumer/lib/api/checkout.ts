@@ -2,13 +2,19 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { apiFetch, CHECKOUT_GATEWAYS_HEADER } from './client';
 
 export type QuoteItem =
-  | { itemType: 'event'; eventId: string; lines: { tierId: string; quantity: number }[] }
+  | {
+      itemType: 'event';
+      eventId: string;
+      lines: { tierId: string; quantity: number }[];
+      addOns?: { addOnId: string; quantity: number }[];
+    }
   | {
       itemType: 'membership';
       membershipId: string;
       membershipTierId?: string;
       /** Several passes in one purchase; replaces membershipTierId. */
       lines?: { membershipTierId: string; quantity: number }[];
+      addOns?: { addOnId: string; quantity: number }[];
     }
   | { itemType: 'slot'; slotIds: string[] };
 

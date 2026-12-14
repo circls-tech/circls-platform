@@ -32,7 +32,7 @@ import { ContactDetailsForm } from './ContactDetailsForm';
 import { RegistrationQuestionsForm } from './RegistrationQuestionsForm';
 import { type RegistrationAnswers, toAnswerPayload } from './answers';
 import { pollCheckoutPayment } from './payment_status';
-import type { CheckoutItem, CheckoutPrefill } from './types';
+import type { CheckoutAddOn, CheckoutItem, CheckoutPrefill } from './types';
 
 type Phase =
   | { kind: 'quoting' } | { kind: 'ready' } | { kind: 'paying' }
@@ -68,15 +68,22 @@ const COUPON_ERRORS: Record<string, string> = {
   coupon_user_limit: 'You’ve already used that code.',
 };
 
+/** The cart's add-ons as the API takes them; nothing when there are none. */
+function addOnsBody(addOns: CheckoutAddOn[] | undefined): { addOns?: { addOnId: string; quantity: number }[] } {
+  return addOns && addOns.length > 0 ? { addOns: addOns.map((a) => ({ addOnId: a.addOnId, quantity: a.quantity })) } : {};
+}
+
 function quoteItem(item: CheckoutItem): QuoteRequest {
   switch (item.kind) {
     case 'slot': return { itemType: 'slot', slotIds: item.slotIds };
-    case 'event': return { itemType: 'event', eventId: item.eventId, lines: item.lines.map((l) => ({ tierId: l.tierId, quantity: l.quantity })) };
-    case 'membership': return { itemType: 'membership', membershipId: item.membershipId, ...(item.membershipTierId ? { membershipTierId: item.membershipTierId } : {}), ...(item.lines?.length ? { lines: item.lines } : {}) };
+    case 'event': return { itemType: 'event', eventId: item.eventId, lines: item.lines.map((l) => ({ tierId: l.tierId, quantity: l.quantity })), ...addOnsBody(item.addOns) };
+    case 'membership': return { itemType: 'membership', membershipId: item.membershipId, ...(item.membershipTierId ? { membershipTierId: item.membershipTierId } : {}), ...(item.lines?.length ? { lines: item.lines } : {}), ...addOnsBody(item.addOns) };
   }
 }
 
 export function CheckoutModal({ item, prefill, onSuccess, onClose }: { item: CheckoutItem; prefill: CheckoutPrefill; onSuccess?: () => void; onClose: () => void }) {
+  const itemAddOns = item.kind === 'slot' ? [] : (item.addOns ?? []);
+  const addOnsTotal = itemAddOns.reduce((n, a) => n + a.unitPricePaise * a.quantity, 0);
   const { user } = useAuth();
   const activity = useActivity();
   const profile = useMyProfile();
@@ -194,13 +201,14 @@ export function CheckoutModal({ item, prefill, onSuccess, onClose }: { item: Che
           ...(appliedCode ? { couponCode: appliedCode } : {}),
           ...(answerPayload.length > 0 ? { answers: answerPayload } : {}),
           ...(item.accessCode ? { accessCode: item.accessCode } : {}),
+          ...addOnsBody(item.addOns),
         });
         // Present only on the free path; paid bookings resolve it after payment.
         setRedirect(r.postBookingRedirect ?? null);
         eventBookingIdRef.current = r.booking?.id ?? null;
         order = { gateway: r.gateway ?? 'razorpay', orderId: r.providerOrderId ?? '', keyId: r.keyId ?? '', clientSecret: r.clientSecret ?? '', amountPaise: r.amountPaise ?? 0, currency: r.currency ?? 'INR' };
       } else {
-        const r = await purchaseMembership.mutateAsync({ membershipId: item.membershipId, ...(item.membershipTierId ? { membershipTierId: item.membershipTierId } : {}), ...(item.lines?.length ? { lines: item.lines } : {}), ...(appliedCode ? { couponCode: appliedCode } : {}) });
+        const r = await purchaseMembership.mutateAsync({ membershipId: item.membershipId, ...(item.membershipTierId ? { membershipTierId: item.membershipTierId } : {}), ...(item.lines?.length ? { lines: item.lines } : {}), ...(appliedCode ? { couponCode: appliedCode } : {}), ...addOnsBody(item.addOns) });
         order = { gateway: r.gateway ?? 'razorpay', orderId: r.orderId ?? '', keyId: r.keyId ?? '', clientSecret: r.clientSecret ?? '', amountPaise: r.amountPaise ?? 0, currency: r.currency ?? 'INR' };
       }
 
@@ -410,9 +418,12 @@ export function CheckoutModal({ item, prefill, onSuccess, onClose }: { item: Che
           ) : (
             <Row
               label={item.kind === 'slot' ? `${item.slotIds.length} ${item.slotIds.length === 1 ? 'slot' : 'slots'}` : 'Membership'}
-              value={breakdown ? formatPaiseExact(breakdown.basePaise, cur) : '—'}
+              value={breakdown ? formatPaiseExact(breakdown.basePaise - addOnsTotal, cur) : '—'}
             />
           )}
+          {itemAddOns.map((a) => (
+            <Row key={a.addOnId} label={`${a.name} × ${a.quantity}`} value={formatPaiseExact(a.unitPricePaise * a.quantity, cur)} />
+          ))}
           {breakdown && breakdown.discountPaise > 0 && (
             <Row label={`Discount${appliedCode ? ` (${appliedCode})` : ''}`} value={`−${formatPaiseExact(breakdown.discountPaise, cur)}`} accent />
           )}

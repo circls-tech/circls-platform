@@ -113,6 +113,11 @@ export interface MembershipMembersProps {
   onWalkInOpenChange?: (open: boolean) => void;
 }
 
+
+/** "Locker ×1, Towel ×2": what was bought with the pass's purchase. */
+function addOnsLine(p: MembershipPurchase): string {
+  return (p.addOns ?? []).map((a) => `${a.name} ×${a.quantity}`).join(', ');
+}
 export function MembershipMembers({
   tenantId,
   membershipId,
@@ -732,6 +737,12 @@ export function MembershipMembers({
                   <dt className="text-slate-400">Tier</dt>
                   <dd>{p.tierName ?? '—'}</dd>
                 </div>
+                {(p.addOns ?? []).length > 0 && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-400">Add-ons</dt>
+                    <dd>{addOnsLine(p)}</dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-400">Paid</dt>
                   <dd>{paidCell(p)}</dd>
@@ -776,7 +787,12 @@ export function MembershipMembers({
                     {noteLine(p)}
                   </td>
                   <td className="py-2.5 pr-4 text-slate-700">{p.buyerContact}</td>
-                  <td className="py-2.5 pr-4 text-slate-700">{p.tierName ?? '—'}</td>
+                  <td className="py-2.5 pr-4 text-slate-700">
+                    {p.tierName ?? '—'}
+                    {(p.addOns ?? []).length > 0 && (
+                      <span className="block text-xs text-slate-500">+ {addOnsLine(p)}</span>
+                    )}
+                  </td>
                   <td className="py-2.5 pr-4 text-slate-700">{paidCell(p)}</td>
                   <td className="py-2.5 pr-4">{statusPill(p)}</td>
                   <td className="py-2.5 pr-4 whitespace-nowrap text-slate-700">

@@ -49,6 +49,8 @@ import {
 import type { TierGroup } from '../db/schema/memberships.js';
 import { assertKnownGroupKeys } from '../lib/membership_tier_groups.js';
 import { tierTimesProblem, type Window } from '../lib/event_tier_times.js';
+import type { AddOnInput } from '../lib/add_ons.js';
+import { addOnsForBookings, listAddOnsWithRemaining, pruneAddOnTiers, writeAddOns } from './add_ons_service.js';
 import {
   listQuestions,
   replaceQuestions,
@@ -91,6 +93,8 @@ export interface EventBookingRow {
   tickets: EventBookingTicketLine[];
   /** Registration-question answers, in question sort order. */
   answers: EventBookingAnswerLine[];
+  /** Add-ons bought with the tickets (what to hand over at the door). */
+  addOns: { name: string; quantity: number }[];
   /** Door check-in progress across the booking's QR passes. */
   checkIn: EventBookingCheckIn;
 }
@@ -169,6 +173,7 @@ export async function listEventBookings(
     limit 500
   `);
   const rows = raw as unknown as Record<string, unknown>[];
+  const extras = await addOnsForBookings(db, rows.map((r) => r['id'] as string));
   return rows.map((r) => {
     const contact = (r['customer_contact'] as string | null) ?? null;
     const contactIsEmail = contact !== null && contact.includes('@');
@@ -185,6 +190,7 @@ export async function listEventBookings(
       paymentMethod: r['payment_method'] as string,
       tickets: JSON.parse(r['tickets'] as string) as EventBookingTicketLine[],
       answers: JSON.parse(r['answers'] as string) as EventBookingAnswerLine[],
+      addOns: (extras.get(r['id'] as string) ?? []).map((a) => ({ name: a.name, quantity: a.quantity })),
       checkIn: {
         issued: Number(r['qr_issued']),
         admitted: Number(r['qr_admitted']),
@@ -230,6 +236,7 @@ export async function getEvent(
   | (Event & {
       tiers: Awaited<ReturnType<typeof listTiersWithRemaining>>;
       questions: Awaited<ReturnType<typeof listQuestions>>;
+      addOns: Awaited<ReturnType<typeof listAddOnsWithRemaining>>;
       missing: EventMissing[];
       /** Why Circls rejected it; set only on a rejected event. */
       rejection: ListingRejection | null;
@@ -249,7 +256,8 @@ export async function getEvent(
   // refused with. [] otherwise.
   const missing = isSubmittable(row.status) ? eventMissingFrom(row, tiers.length) : [];
   const rejection = row.status === 'rejected' ? await latestRejection('event', row.id) : null;
-  return { ...row, tiers, questions, missing, rejection };
+  const addOns = await listAddOnsWithRemaining(db, { eventId });
+  return { ...row, tiers, questions, addOns, missing, rejection };
 }
 
 /** Unscoped lookup — callers must then assert tenant membership on event.tenantId. */
@@ -284,6 +292,8 @@ export interface CreateEventInput {
   tiers: TierInput[];
   /** Ordered sub-events the tiers are grouped under; [] / omitted = one list. */
   tierGroups?: TierGroup[] | undefined;
+  /** Extras sold with the tickets (shoe rental…); [] / omitted = none. */
+  addOns?: AddOnInput[] | undefined;
   /** Custom registration questions consumers answer at booking; [] / omitted = none. */
   questions?: RegistrationQuestionInput[] | undefined;
   /** QR entry-ticket rules (null/omitted = disabled). */
@@ -500,7 +510,10 @@ async function insertEventTx(
 
   // A draft may have no tiers yet; replaceTiers insists on one, so it is
   // only called once there is something to write.
-  if (input.tiers.length > 0) await replaceTiers(tx, row.id, input.tenantId, input.tiers);
+  const createdTiers = input.tiers.length > 0 ? await replaceTiers(tx, row.id, input.tenantId, input.tiers) : [];
+  if (input.addOns && input.addOns.length > 0) {
+    await writeAddOns(tx, { eventId: row.id }, input.tenantId, input.addOns, createdTiers.map((t) => t.id));
+  }
   await replaceQuestions(tx, row.id, input.tenantId, input.questions ?? []);
 
   await writeAudit(tx, ctx, 'event.created', 'event', row.id, null, {
@@ -716,6 +729,12 @@ export interface UpdateEventPatch {
    * event regroups through {@link regroupEventTiers} instead.
    */
   tierGroups?: TierGroup[];
+  /**
+   * When provided, sets the event's add-ons (draft, or an approved change
+   * request): sent with an id = updated in place, without = added, left out =
+   * removed. Their `tierIndexes` point into the tiers as saved by this patch.
+   */
+  addOns?: AddOnInput[];
   /** When provided, replaces all registration questions (draft-only; [] clears). */
   questions?: RegistrationQuestionInput[];
   /**
@@ -1051,6 +1070,27 @@ async function applyEventPatchTx(
       await applyLiveTiers(tx, eventId, ctx.tenantId, patch.tiers);
     } else {
       await replaceTiers(tx, eventId, ctx.tenantId, patch.tiers);
+    }
+  }
+  // Add-ons pick tiers by position in the tier list sent with them (or, with
+  // no tiers sent, the list as it stands); tiers replaced without the add-ons
+  // re-sent drop out of their tier lists. A live event keeps its tiers' own
+  // order, so the sent list is mapped by id: kept tiers by theirs, new ones
+  // in the order they were added.
+  if (patch.addOns !== undefined || patch.tiers !== undefined) {
+    const live = await listTiers(tx, eventId);
+    let tierIds = live.map((t) => t.id);
+    if (patch.tiers) {
+      const sentId = (t: (typeof patch.tiers)[number]) => ('id' in t && typeof t.id === 'string' ? t.id : null);
+      const kept = new Set(patch.tiers.map(sentId).filter((id): id is string => id !== null));
+      const added = live.filter((t) => !kept.has(t.id));
+      let next = 0;
+      tierIds = patch.tiers.map((t) => sentId(t) ?? added[next++]!.id);
+    }
+    if (patch.addOns !== undefined) {
+      await writeAddOns(tx, { eventId }, ctx.tenantId, patch.addOns, tierIds);
+    } else {
+      await pruneAddOnTiers(tx, { eventId }, tierIds);
     }
   }
   if (patch.tierGroups !== undefined) {

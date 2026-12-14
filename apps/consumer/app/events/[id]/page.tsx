@@ -2,6 +2,8 @@
 import { Suspense, use, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { tierTabs } from '@/lib/tier_groups';
+import { cartAddOns } from '@/lib/add_ons';
+import { AddOnPicker } from '@/components/AddOnPicker';
 import Link from 'next/link';
 import { Header } from '@/components/Header';
 import { BackBar } from '@/components/BackBar';
@@ -143,8 +145,14 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
         unitPricePaise: t.pricePaise,
       };
     });
-  const subtotalPaise = lines.reduce((sum, l) => sum + l.unitPricePaise * l.quantity, 0);
   const totalSelected = lines.reduce((sum, l) => sum + l.quantity, 0);
+  // Extras with the tickets: only those offered with the tiers picked.
+  const [addOnQty, setAddOnQty] = useState<Record<string, number>>({});
+  const pickedTierIds = lines.map((l) => l.tierId);
+  const addOnLines = cartAddOns(ev?.addOns ?? [], addOnQty, pickedTierIds);
+  const subtotalPaise =
+    lines.reduce((sum, l) => sum + l.unitPricePaise * l.quantity, 0) +
+    addOnLines.reduce((sum, a) => sum + a.unitPricePaise * a.quantity, 0);
 
   // The event's per-person cap (null = no limit) applies to the TOTAL across
   // all tiers; the server enforces the same cap across past bookings too.
@@ -170,6 +178,7 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
       // comes back unlocked too.
       if (item.accessCode) setSubmittedCode(item.accessCode);
       setQty(Object.fromEntries(item.lines.map((l) => [l.tierId, l.quantity])));
+      setAddOnQty(Object.fromEntries((item.addOns ?? []).map((a) => [a.addOnId, a.quantity])));
     }
     openCheckout(item, prefill);
   });
@@ -186,6 +195,7 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
         eventId: ev.id,
         title: ev.name,
         lines,
+        ...(addOnLines.length > 0 ? { addOns: addOnLines } : {}),
         currency,
         questions: ev.questions,
         invite: inviteForEvent(ev),
@@ -464,6 +474,18 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
                   ) : (
                     tiers.map(renderTier)
                   )}
+
+                  <div className="mt-2">
+                    <AddOnPicker
+                      addOns={ev.addOns ?? []}
+                      viewTierIds={activeTab ? activeTab.tiers.map((t) => t.id) : null}
+                    pickedTierIds={pickedTierIds}
+                      qty={addOnQty}
+                      onChange={setAddOnQty}
+                      currency={currency}
+                      noun="tickets"
+                    />
+                  </div>
 
                   <div className="mt-1 flex items-center justify-between border-t-[1.5px] border-dashed border-ink/25 pt-3 text-sm">
                     <span className="font-medium text-ink">Subtotal</span>

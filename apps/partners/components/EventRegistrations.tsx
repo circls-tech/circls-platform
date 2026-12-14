@@ -9,7 +9,7 @@ import type {
   MembershipTierGroup,
   QrScanResult,
 } from '@/lib/api/types';
-import { tierDisplayName, tierTimeLabel } from './EventTierList';
+import { tierDisplayName } from './EventTierList';
 import { useCancelBookingWithReason, useMyRole, useRefundPreview } from '@/lib/api/queries';
 import { useValidateQrTicket } from '@/lib/api/qr';
 import {
@@ -48,14 +48,15 @@ type TicketLabeler = (t: EventBookingTicketLine) => string;
 const plainTicket: TicketLabeler = (t) => `${t.tierName} ×${t.quantity}`;
 
 /**
- * "Singles (Sub-event A, 09:00–11:00, 1 Jun) ×2": a ticket line with the
- * sub-event it is under and its tier's own time, when it has them.
+ * "Sub-event A · Singles ×2": a ticket line with the sub-event it is under,
+ * so two sub-events' "Adult" tiers can be told apart. Its time is on the
+ * event page, not repeated on every registration.
  */
-export function ticketLabeler(groups: readonly MembershipTierGroup[], tz: string): TicketLabeler {
+export function ticketLabeler(groups: readonly MembershipTierGroup[]): TicketLabeler {
   const names = new Map(groups.map((g) => [g.key, g.name]));
   return (t) => {
-    const extra = [t.groupKey ? names.get(t.groupKey) : null, tierTimeLabel(t, tz)].filter(Boolean);
-    return `${t.tierName}${extra.length > 0 ? ` (${extra.join(', ')})` : ''} ×${t.quantity}`;
+    const sub = t.groupKey ? names.get(t.groupKey) : null;
+    return `${sub ? `${sub} · ` : ''}${t.tierName} ×${t.quantity}`;
   };
 }
 
@@ -101,6 +102,7 @@ function bookingsToCsv(
       'Email',
       'Phone',
       'Tickets',
+      'Add-ons',
       'Checked in',
       'Status',
       `Amount (${currencySymbol(currency)})`,
@@ -113,6 +115,7 @@ function bookingsToCsv(
       b.customerEmail ?? '',
       b.customerPhone ?? '',
       ticketsLabel(b, '; ', label),
+      (b.addOns ?? []).map((a) => `${a.name} ×${a.quantity}`).join('; '),
       checkInCount(b),
       b.status,
       b.paymentMethod === 'external' ? 'External' : (b.totalPaise / 100).toFixed(2),
@@ -314,6 +317,11 @@ function RegistrationsTable({
                             {labelTicket(t)}
                           </span>
                         ))}
+                        {(b.addOns ?? []).map((a) => (
+                          <span key={`addon-${a.name}`} className="whitespace-nowrap text-xs text-slate-500">
+                            + {a.name} ×{a.quantity}
+                          </span>
+                        ))}
                       </span>
                     ) : (
                       <span className="text-slate-400">—</span>
@@ -385,7 +393,9 @@ function RegistrationsTable({
                   </td>
                   <td className="py-2.5 text-slate-700">{fmt(b.createdAt, tz)}</td>
                   {onCancel && (
-                    <td className="py-2.5 pl-4 text-right">
+                    // pr-1: room for the button's 3px offset shadow, which the
+                    // table's scroll box would otherwise clip.
+                    <td className="py-2.5 pl-4 pr-1 text-right">
                       <Button
                         variant="danger"
                         size="sm"
@@ -501,7 +511,7 @@ export function EventRegistrations({
   walkInOpen,
   onWalkInOpenChange,
 }: EventRegistrationsProps) {
-  const labelTicket = ticketLabeler(tierGroups ?? [], tz);
+  const labelTicket = ticketLabeler(tierGroups ?? []);
   const cancel = useCancelBookingWithReason();
   // Controlled when a Reception button owns the state, uncontrolled otherwise,
   // so the venue-scoped copy of this page keeps working untouched.

@@ -1,5 +1,6 @@
 'use client';
 
+import { newTierKey } from '@/lib/add_ons';
 import { Button, Input } from '@/lib/ui';
 import type { MembershipBenefitItem, MembershipTier, QrTicketConfig } from '@/lib/api/types';
 import type { MembershipTierInput } from '@/lib/api/memberships';
@@ -26,6 +27,9 @@ export type { TierQrMode } from './QrTicketConfigEditor';
 
 /** Form-draft shape: price/number inputs stay strings and convert on submit. */
 export interface MembershipTierDraft {
+  /** Stable while editing, so add-ons can name this tier (lib/add_ons.ts);
+   *  absent on a draft autosaved before add-ons. */
+  key?: string;
   name: string;
   description?: string;
   priceRupees: string; // form input in major units; converted to minor units on submit
@@ -48,6 +52,7 @@ export interface MembershipTierDraft {
 
 export function emptyMembershipTier(): MembershipTierDraft {
   return {
+    key: newTierKey(),
     name: '',
     description: '',
     priceRupees: '0',
@@ -118,9 +123,11 @@ export function membershipTierDraftFromApi(
     MembershipTier,
     'name' | 'description' | 'pricePaise' | 'durationDays' | 'capacity' | 'benefits' | 'qrTicketConfig'
   > &
-    Partial<Pick<MembershipTier, 'groupKey' | 'durationHours' | 'passRules' | 'minQuantity'>>,
+    Partial<Pick<MembershipTier, 'id' | 'groupKey' | 'durationHours' | 'passRules' | 'minQuantity'>>,
 ): MembershipTierDraft {
   return {
+    // A saved tier's key is its id, which is what its add-ons point at.
+    key: t.id ?? newTierKey(),
     name: t.name,
     description: t.description ?? '',
     priceRupees: String(t.pricePaise / 100),

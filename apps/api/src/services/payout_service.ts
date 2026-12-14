@@ -1118,7 +1118,12 @@ async function loadBookingDetails(
                -- A cancelled booking's slots are released, so fall back to the
                -- arena recorded on the booking itself.
                (select a.name from arenas a where a.id = b.slot_arena_id))
-           end                                                    as detail,
+           end
+           -- Add-ons were paid for in the same charge: say so beside the tiers.
+           || coalesce(' + ' || (
+                select string_agg(ba.quantity || '× ' || ao.name, ', ' order by ao.sort_order, ao.name)
+                  from booking_add_ons ba join add_ons ao on ao.id = ba.add_on_id
+                 where ba.booking_id = b.id), '')                as detail,
            c.cash                                                 as charge_cash,
            c.base                                                 as charge_base,
            case when not coalesce(c.creditable, false) then 'never'

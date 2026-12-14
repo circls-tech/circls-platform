@@ -1,3 +1,4 @@
+import { addOnLinesSchema } from '../lib/add_ons.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { purchaseLinesSchema } from '../lib/membership_purchase.js';
@@ -32,12 +33,14 @@ const itemSchema = z.union([
       )
       .min(1)
       .max(MAX_LINES_PER_EVENT_BOOKING),
+    addOns: addOnLinesSchema.optional(),
   }),
   z.object({
     itemType: z.literal('membership'),
     membershipId: z.string().uuid(),
     membershipTierId: z.string().uuid().optional(),
     lines: purchaseLinesSchema.optional(),
+    addOns: addOnLinesSchema.optional(),
   }),
   z.object({
     itemType: z.literal('slot'),

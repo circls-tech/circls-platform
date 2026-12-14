@@ -474,11 +474,35 @@ export interface AdminListingTier {
   rulesSummary?: string | null;
   /** The note door staff are shown at check-in. */
   doorNote?: string | null;
-  /** Events: the sub-event the tier sits under (null = none). */
+  /** Events: the sub-event the tier sits under, by key and name (null = none). */
+  groupKey?: string | null;
   groupName?: string | null;
   /** Events: the tier's own times (null = the whole event). */
   startsAt?: string | null;
   endsAt?: string | null;
+}
+
+/** An extra sold with an event or membership (shoe rental…). */
+export interface AdminListingAddOn {
+  id: string;
+  name: string;
+  description: string | null;
+  pricePaise: number;
+  stock: number | null;
+  maxPerOrder: number | null;
+  /** Names of the tiers it comes with; null = every tier. */
+  tierNames: string[] | null;
+}
+
+/** An add-on in a change request (`id` = update, none = add). */
+export interface AdminChangeRequestAddOn {
+  id?: string;
+  name: string;
+  description?: string | null;
+  pricePaise: number;
+  stock?: number | null;
+  maxPerOrder?: number | null;
+  tierIndexes?: number[] | null;
 }
 
 export interface AdminListingDetail {
@@ -533,6 +557,10 @@ export interface AdminListingDetail {
   // Venue link (arena / membership / venue-scoped event)
   venueId?: string | null;
   venueName?: string | null;
+  /** Events and memberships: extras sold with them. Absent from an older API. */
+  addOns?: AdminListingAddOn[];
+  /** Events: sub-events in the partner's order (tagline shown to customers). */
+  tierGroups?: { key: string; name: string; tagline: string | null }[];
 }
 
 // ── Event change requests (GET /v1/admin/change-requests) ───────────────────
@@ -579,6 +607,7 @@ export interface AdminChangeRequestPatch {
   coordsPlaceId?: string | null;
   tzName?: string;
   tiers?: AdminChangeRequestTier[];
+  addOns?: AdminChangeRequestAddOn[];
 }
 
 export interface AdminChangeRequestDetail {
@@ -618,6 +647,8 @@ export interface AdminChangeRequestDetail {
       startsAt?: string | null;
       endsAt?: string | null;
     }[];
+    /** Current add-ons with sold counts. Absent from an older API. */
+    addOns?: { id: string; name: string; pricePaise: number; stock: number | null; maxPerOrder: number | null; sold: number }[];
   };
 }
 
