@@ -16,7 +16,7 @@ function BrandChip({ name, logoUrl }: { name: string; logoUrl: string | null }) 
         src={logoUrl}
         alt={`${name} logo`}
         loading="lazy"
-        className="h-5 w-5 shrink-0 rounded border-[1.5px] border-ink object-cover"
+        className="h-5 w-5 shrink-0 rounded border-[1.5px] border-ink bg-white object-contain"
       />
     );
   }
