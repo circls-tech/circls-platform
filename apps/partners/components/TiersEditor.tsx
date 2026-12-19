@@ -1,13 +1,16 @@
 'use client';
 
+import { useState } from 'react';
 import { Button, Input } from '@/lib/ui';
 import type { EventTier, QrTicketConfig } from '@/lib/api/types';
 import type { TierInput } from '@/lib/api/events';
 import { type CurrencyCode, currencySymbol } from '@/lib/currency';
 import { isoToTzLocal, localToTzIso } from '@/lib/time';
-import { newTierKey } from '@/lib/add_ons';
+import { newTierKey, tierKeyOf } from '@/lib/add_ons';
 import type { TierGroupDraft } from '@/lib/tier_groups';
-import { EVENT_GROUP_COPY, TierGroupSelect } from './MembershipTierGroups';
+import { placeTier, placeTierInGroup, stepTier, tierSections } from '@/lib/tier_order';
+import { EVENT_GROUP_COPY, SECTION, TierGroupSelect } from './MembershipTierGroups';
+import { DRAG_ROW, ReorderControls, SectionHeading, useDragOrder } from './ReorderControls';
 import {
   DEFAULT_QR_CONFIG,
   QrTicketRulesFields,
@@ -154,6 +157,7 @@ export function TiersEditor({
   groups,
   tz,
   timesHint,
+  fixedOrder = false,
 }: {
   value: TierDraft[];
   onChange: (next: TierDraft[]) => void;
@@ -166,19 +170,103 @@ export function TiersEditor({
   /** A line under the time inputs (a recurring event's base tiers say their
    *  times are set against the first date). */
   timesHint?: string;
+  /** Leaves the order alone: a change request can't set it, so offering to
+   *  would lose the partner's work. */
+  fixedOrder?: boolean;
 }) {
   function update(i: number, patch: Partial<TierDraft>) {
     onChange(value.map((t, j) => (j === i ? { ...t, ...patch } : t)));
   }
 
+  const subEvents = groups ?? [];
+  const sections = tierSections(subEvents, value);
+  const movable = !disabled && !fixedOrder && value.length > 1;
+  // A tier's full box is most of a screen tall, so dragging one past another
+  // happens with each shrunk to a line.
+  const [reordering, setReordering] = useState(false);
+  const compact = movable && reordering;
+  // An old autosaved tier is known to its add-ons by its position, so it
+  // takes that as its key before anything moves.
+  const keyed = () => value.map((t, i) => ({ ...t, key: tierKeyOf(t, i) }));
+  const drag = useDragOrder((dragged, target, after) => {
+    const tiers = keyed();
+    const at = (key: string) => tiers.findIndex((t) => t.key === key);
+    const from = at(dragged);
+    if (from < 0) return;
+    if (target.startsWith(SECTION)) {
+      onChange(placeTierInGroup(subEvents, tiers, from, target.slice(SECTION.length) || null));
+    } else if (at(target) >= 0) {
+      onChange(placeTier(subEvents, tiers, from, at(target), after));
+    }
+  });
+
   return (
-    <div className="flex flex-col gap-3">
-      <label className="text-[11px] font-medium uppercase tracking-wide text-[#475569]">
-        Ticket tiers
-      </label>
-      {value.map((t, i) => (
+    <div className="flex flex-col gap-3" {...drag.list}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-col gap-0.5">
+          <label className="text-[11px] font-medium uppercase tracking-wide text-[#475569]">
+            Ticket tiers
+          </label>
+          {movable && (
+            <p className="text-xs text-[#94a3b8]">
+              {compact
+                ? `Drag a tier by its handle, or use the arrows.${
+                    sections.length > 1 ? ' Drop it under another sub-event to move it there.' : ''
+                  }`
+                : 'Customers see them in this order.'}
+            </p>
+          )}
+        </div>
+        {movable && (
+          <Button type="button" variant="secondary" size="sm" onClick={() => setReordering((v) => !v)}>
+            {compact ? 'Done' : 'Reorder tiers'}
+          </Button>
+        )}
+      </div>
+      {sections.flatMap(({ group, rows }) => [
+        ...(sections.length > 1 || group
+          ? [
+              <SectionHeading
+                key={SECTION + (group?.localId ?? '')}
+                id={SECTION + (group?.localId ?? '')}
+                name={group ? group.name.trim() : EVENT_GROUP_COPY.loose}
+                note={
+                  !group ? EVENT_GROUP_COPY.looseNote : rows.length === 0 ? EVENT_GROUP_COPY.noTiers : undefined
+                }
+                drag={compact ? drag : undefined}
+              />,
+            ]
+          : []),
+        ...rows.map(({ tier: t, index: i }, at) => {
+          const controls = movable && (
+            <ReorderControls
+              label={t.name.trim() || 'this tier'}
+              {...(compact ? { grip: drag.grip(tierKeyOf(t, i)) } : {})}
+              onUp={at === 0 ? undefined : () => onChange(stepTier(subEvents, keyed(), i, -1))}
+              onDown={at === rows.length - 1 ? undefined : () => onChange(stepTier(subEvents, keyed(), i, 1))}
+            />
+          );
+          return compact ? (
+            <div
+              key={tierKeyOf(t, i)}
+              {...DRAG_ROW}
+              {...drag.target(tierKeyOf(t, i))}
+              className={`flex items-center justify-between gap-3 rounded-[var(--radius)] border border-[#e5e7eb] bg-white px-3 py-2 ${drag.line(tierKeyOf(t, i))}`}
+            >
+              <span className="min-w-0 truncate text-sm font-medium text-slate-700">
+                {t.name.trim() || 'Unnamed tier'}
+                <span className="font-normal text-slate-500">
+                  {' · '}
+                  {parseFloat(t.priceRupees || '0') > 0
+                    ? `${currencySymbol(currency)}${t.priceRupees}`
+                    : 'Free'}
+                </span>
+              </span>
+              {controls}
+            </div>
+          ) : (
         <div
-          key={i}
+          key={tierKeyOf(t, i)}
           className="grid grid-cols-1 gap-3 rounded-[var(--radius)] border border-[#e5e7eb] bg-slate-50 p-3 sm:grid-cols-12"
         >
           <div className="sm:col-span-5">
@@ -287,7 +375,8 @@ export function TiersEditor({
             </div>
           )}
           {!disabled && (
-            <div className="flex justify-end sm:col-span-12">
+            <div className="flex items-center justify-end gap-1 sm:col-span-12">
+              {controls}
               <Button
                 type="button"
                 variant="ghost"
@@ -301,8 +390,10 @@ export function TiersEditor({
             </div>
           )}
         </div>
-      ))}
-      {!disabled && (
+          );
+        }),
+      ])}
+      {!disabled && !compact && (
         <Button
           type="button"
           variant="secondary"

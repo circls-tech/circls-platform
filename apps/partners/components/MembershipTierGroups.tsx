@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { Button, Input } from '@/lib/ui';
 import type { Membership, MembershipTier, MembershipTierGroup } from '@/lib/api/types';
 import { useRegroupMembership } from '@/lib/api/memberships';
+import { placeTier, placeTierInGroup, stepTier, tierSections } from '@/lib/tier_order';
+import { DRAG_ROW, ReorderControls, SectionHeading, useDragOrder } from './ReorderControls';
 import {
   MAX_TIER_GROUPS,
   emptyTierGroup,
@@ -39,6 +41,11 @@ export interface GroupCopy {
   none: string;
   /** One group, many groups: "group" / "sub-event". */
   noun: string;
+  /** Heading over tiers in no group, and what becomes of them. */
+  loose: string;
+  looseNote: string;
+  /** Beside a group with no tiers in it. */
+  noTiers: string;
   empty: string;
   startLabel: string;
   editLabel: string;
@@ -55,6 +62,9 @@ export const MEMBERSHIP_GROUP_COPY: GroupCopy = {
   select: 'Group',
   none: 'No group',
   noun: 'group',
+  loose: 'Not in a group',
+  looseNote: 'Customers see these last, under “More options”.',
+  noTiers: 'No tiers yet, so customers don’t see it.',
   empty: 'No groups yet: customers see every tier in one list.',
   startLabel: 'Group tiers',
   editLabel: 'Edit groups',
@@ -71,10 +81,13 @@ export const EVENT_GROUP_COPY: GroupCopy = {
   select: 'Sub-event',
   none: 'None (main event)',
   noun: 'sub-event',
+  loose: 'Not in a sub-event',
+  looseNote: 'Customers see these last, under “More options”.',
+  noTiers: 'No tiers yet, so customers don’t see it.',
   empty: 'No sub-events: customers see every tier in one list.',
-  startLabel: 'Add sub-events',
-  editLabel: 'Edit sub-events',
-  saveLabel: 'Save sub-events',
+  startLabel: 'Reorder tiers or add sub-events',
+  editLabel: 'Reorder or edit',
+  saveLabel: 'Save changes',
 };
 const SELECT =
   'w-full rounded-[var(--radius)] border border-[#e5e7eb] bg-white px-3 py-1.5 text-sm text-[#0f172a] hover:border-slate-300';
@@ -96,14 +109,26 @@ export function TierGroupsFields({
   function update(i: number, patch: Partial<TierGroupDraft>) {
     onChange(value.map((g, j) => (j === i ? { ...g, ...patch } : g)));
   }
+  const drag = useDragOrder((dragged, target, after) => {
+    const from = value.findIndex((g) => g.localId === dragged);
+    const beside = value.findIndex((g) => g.localId === target);
+    if (from < 0 || beside < 0) return;
+    // Counted with the dragged one already lifted out.
+    onChange(moveItem(value, from, beside - (from < beside ? 1 : 0) + (after ? 1 : 0)));
+  });
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" {...drag.list}>
       <div className="flex flex-col gap-0.5">
         <label className={LABEL}>{copy.title}</label>
         <p className="text-xs text-[#94a3b8]">{copy.hint}</p>
       </div>
       {value.map((g, i) => (
-        <div key={g.localId} className="grid grid-cols-1 gap-2 rounded-[var(--radius)] border border-[#e5e7eb] bg-slate-50 p-2.5 sm:grid-cols-12">
+        <div
+          key={g.localId}
+          {...DRAG_ROW}
+          {...(disabled ? {} : drag.target(g.localId))}
+          className={`grid grid-cols-1 gap-2 rounded-[var(--radius)] border border-[#e5e7eb] bg-slate-50 p-2.5 sm:grid-cols-12 ${drag.line(g.localId)}`}
+        >
           <div className="sm:col-span-4">
             <Input
               label={copy.nameLabel}
@@ -114,7 +139,7 @@ export function TierGroupsFields({
               onChange={(e) => update(i, { name: e.target.value })}
             />
           </div>
-          <div className="sm:col-span-5">
+          <div className="sm:col-span-4">
             <Input
               label="Who it's for"
               placeholder={copy.taglinePlaceholder}
@@ -125,13 +150,13 @@ export function TierGroupsFields({
             />
           </div>
           {!disabled && (
-            <div className="flex items-end gap-1 sm:col-span-3 sm:justify-end">
-              <Button type="button" variant="ghost" size="sm" aria-label={`Move ${g.name || copy.noun} up`} disabled={i === 0} onClick={() => onChange(moveItem(value, i, i - 1))}>
-                ↑
-              </Button>
-              <Button type="button" variant="ghost" size="sm" aria-label={`Move ${g.name || copy.noun} down`} disabled={i === value.length - 1} onClick={() => onChange(moveItem(value, i, i + 1))}>
-                ↓
-              </Button>
+            <div className="flex items-end gap-1 sm:col-span-4 sm:justify-end">
+              <ReorderControls
+                label={g.name || copy.noun}
+                grip={drag.grip(g.localId)}
+                onUp={i === 0 ? undefined : () => onChange(moveItem(value, i, i - 1))}
+                onDown={i === value.length - 1 ? undefined : () => onChange(moveItem(value, i, i + 1))}
+              />
               <Button
                 type="button"
                 variant="ghost"
@@ -185,6 +210,9 @@ export function TierGroupSelect({
   );
 }
 
+/** Drop-target id of a section's heading: this, then the group's local id ('' for loose tiers). */
+export const SECTION = 'section:';
+
 interface RegroupRow {
   id: string;
   name: string;
@@ -216,6 +244,15 @@ export function TierRegroupPanel<T extends { id: string; name: string; groupKey:
   const [groups, setGroups] = useState<TierGroupDraft[]>([]);
   const [rows, setRows] = useState<RegroupRow[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const drag = useDragOrder((dragged, target, after) =>
+    setRows((rs) => {
+      const from = rs.findIndex((r) => r.id === dragged);
+      if (from < 0) return rs;
+      if (target.startsWith(SECTION)) return placeTierInGroup(groups, rs, from, target.slice(SECTION.length) || null);
+      const beside = rs.findIndex((r) => r.id === target);
+      return beside < 0 ? rs : placeTier(groups, rs, from, beside, after);
+    }),
+  );
 
   function start() {
     setGroups(tierGroupDraftsFrom(savedGroups));
@@ -251,6 +288,7 @@ export function TierRegroupPanel<T extends { id: string; name: string; groupKey:
   }
 
   const tiersById = new Map(tiers.map((t) => [t.id, t]));
+  const sections = tierSections(groups, rows);
   return (
     <div className="flex max-w-2xl flex-col gap-3">
       <TierGroupsFields
@@ -261,32 +299,50 @@ export function TierRegroupPanel<T extends { id: string; name: string; groupKey:
           if (removed) setRows((rs) => rs.map((r) => (r.groupLocalId === removed ? { ...r, groupLocalId: null } : r)));
         }}
       />
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5" {...drag.list}>
         <label className={LABEL}>Tiers, in the order customers see them</label>
-        {rows.map((r, i) => (
-          <div key={r.id} className="grid grid-cols-1 items-end gap-2 rounded-[var(--radius)] border border-[#e5e7eb] p-2.5 sm:grid-cols-12">
-            <div className="sm:col-span-5">
-              <p className="text-sm font-medium text-slate-700">{r.name}</p>
-              <p className="text-xs text-slate-500">{describeTier(tiersById.get(r.id)!)}</p>
+        {sections.flatMap(({ group, rows: inGroup }) => [
+          ...(sections.length > 1 || group
+            ? [
+                <SectionHeading
+                  key={SECTION + (group?.localId ?? '')}
+                  id={SECTION + (group?.localId ?? '')}
+                  name={group ? group.name.trim() : copy.loose}
+                  note={!group ? copy.looseNote : inGroup.length === 0 ? copy.noTiers : undefined}
+                  drag={drag}
+                />,
+              ]
+            : []),
+          ...inGroup.map(({ tier: r, index: i }, at) => (
+            <div
+              key={r.id}
+              {...DRAG_ROW}
+              {...drag.target(r.id)}
+              className={`grid grid-cols-1 items-end gap-2 rounded-[var(--radius)] border border-[#e5e7eb] bg-white p-2.5 sm:grid-cols-12 ${drag.line(r.id)}`}
+            >
+              <div className="sm:col-span-5">
+                <p className="text-sm font-medium text-slate-700">{r.name}</p>
+                <p className="text-xs text-slate-500">{describeTier(tiersById.get(r.id)!)}</p>
+              </div>
+              <div className="sm:col-span-4">
+                <TierGroupSelect
+                  groups={groups}
+                  copy={copy}
+                  value={r.groupLocalId}
+                  onChange={(localId) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, groupLocalId: localId } : x)))}
+                />
+              </div>
+              <div className="flex sm:col-span-3 sm:justify-end">
+                <ReorderControls
+                  label={r.name}
+                  grip={drag.grip(r.id)}
+                  onUp={at === 0 ? undefined : () => setRows((rs) => stepTier(groups, rs, i, -1))}
+                  onDown={at === inGroup.length - 1 ? undefined : () => setRows((rs) => stepTier(groups, rs, i, 1))}
+                />
+              </div>
             </div>
-            <div className="sm:col-span-5">
-              <TierGroupSelect
-                groups={groups}
-                copy={copy}
-                value={r.groupLocalId}
-                onChange={(localId) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, groupLocalId: localId } : x)))}
-              />
-            </div>
-            <div className="flex gap-1 sm:col-span-2 sm:justify-end">
-              <Button type="button" variant="ghost" size="sm" aria-label={`Move ${r.name} up`} disabled={i === 0} onClick={() => setRows((rs) => moveItem(rs, i, i - 1))}>
-                ↑
-              </Button>
-              <Button type="button" variant="ghost" size="sm" aria-label={`Move ${r.name} down`} disabled={i === rows.length - 1} onClick={() => setRows((rs) => moveItem(rs, i, i + 1))}>
-                ↓
-              </Button>
-            </div>
-          </div>
-        ))}
+          )),
+        ])}
       </div>
       {err && <p className="text-sm text-red-600">{err}</p>}
       <div className="flex justify-end gap-2">
