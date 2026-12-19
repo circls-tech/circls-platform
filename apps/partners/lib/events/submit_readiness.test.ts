@@ -8,7 +8,7 @@ const complete: CreateFormState = {
   endsAtLocal: '2026-12-06T09:00',
   scope: 'venue',
   venueId: 'venue-1',
-  address: [],
+  hasAddress: false,
   namedTiers: 1,
 };
 
@@ -35,12 +35,12 @@ describe('whether the New event form can go straight to review', () => {
     expect(missingToSubmit({ ...weekly, weeklyUntil: '2027-01-31' })).toEqual([]);
   });
 
-  it('takes a standalone event’s location from any part of its address', () => {
+  it('takes a standalone event’s location from its own address or pin', () => {
     const standalone = { ...complete, scope: 'standalone' as const, venueId: '' };
-    expect(missingToSubmit({ ...standalone, address: ['', '  ', ''] })).toEqual(['location']);
-    expect(missingToSubmit({ ...standalone, address: ['', 'Bengaluru', ''] })).toEqual([]);
+    expect(missingToSubmit({ ...standalone, hasAddress: false })).toEqual(['location']);
+    expect(missingToSubmit({ ...standalone, hasAddress: true })).toEqual([]);
     // A venue left over from before the switch to standalone does not count.
-    expect(missingToSubmit({ ...standalone, venueId: 'venue-1', address: [] })).toEqual(['location']);
+    expect(missingToSubmit({ ...standalone, venueId: 'venue-1', hasAddress: false })).toEqual(['location']);
   });
 
   it('puts what is missing into words', () => {

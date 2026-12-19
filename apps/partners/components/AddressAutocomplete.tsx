@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   resolvePlace,
   searchAddress,
@@ -19,6 +19,9 @@ const DEBOUNCE_MS = 400;
  * fill the structured address fields + coordinates. Optional `country` scopes
  * results. Purely a convenience — the manual fields below stay editable.
  *
+ * Given `value` and `onType` it is the street-address field itself: what is
+ * typed is kept as the address whether or not a suggestion is picked.
+ *
  * With Google behind the search, one search's keystrokes share a session
  * token, and resolving the pick with the same token ends the session — which
  * is what caps its billed requests. Google results carry a "Google Maps"
@@ -27,11 +30,25 @@ const DEBOUNCE_MS = 400;
 export function AddressAutocomplete({
   country,
   onSelect,
+  value,
+  onType,
+  label = 'Search address',
+  placeholder = 'Start typing an address, place or city…',
+  hint = 'Pick a result to fill the address and map location automatically.',
 }: {
   country?: string | null;
   /** Always a resolved suggestion: coordinates and address parts filled in. */
   onSelect: (s: AddressSuggestion) => void;
+  /** The address held by the form. Absent: the box is only a search, and empties on a pick. */
+  value?: string;
+  onType?: (text: string) => void;
+  label?: string;
+  placeholder?: string;
+  hint?: string;
 }) {
+  const inputId = useId();
+  // What to search for: only ever typed text, so a form filled by a pick (or
+  // opened with an address) doesn't search for what it already has.
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<AddressSuggestion[]>([]);
   const [provider, setProvider] = useState<GeocoderProvider | null>(null);
@@ -102,7 +119,8 @@ export function AddressAutocomplete({
     if (s.lat == null && s.placeId) {
       setResolving(true);
       try {
-        picked = await resolvePlace(s.placeId, sessionRef.current);
+        // The place's name comes only with the suggestion, not its address.
+        picked = { ...(await resolvePlace(s.placeId, sessionRef.current)), name: s.name ?? null };
       } catch {
         setFailed(true);
         return;
@@ -119,12 +137,18 @@ export function AddressAutocomplete({
 
   return (
     <div className="relative flex flex-col gap-1" ref={boxRef}>
-      <label className="text-xs font-medium uppercase tracking-wide text-[#475569]">Search address</label>
+      <label htmlFor={inputId} className="text-xs font-medium uppercase tracking-wide text-[#475569]">
+        {label}
+      </label>
       <input
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        id={inputId}
+        value={value ?? query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          onType?.(e.target.value);
+        }}
         onFocus={() => results.length > 0 && setOpen(true)}
-        placeholder="Start typing an address, place or city…"
+        placeholder={placeholder}
         className="w-full rounded-[var(--radius)] border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#0f172a] placeholder:text-[#94a3b8] hover:border-slate-300"
         autoComplete="off"
       />
@@ -133,7 +157,7 @@ export function AddressAutocomplete({
           ? 'Address search is unavailable right now — fill the fields below.'
           : failed
             ? "Couldn't load that address — pick it again, or fill the fields below."
-            : 'Pick a result to fill the address and map location automatically.'}
+            : hint}
       </span>
 
       {open && (loading || results.length > 0) && (

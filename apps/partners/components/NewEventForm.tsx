@@ -4,7 +4,13 @@ import { AddOnsEditor } from '@/components/AddOnsEditor';
 import { addOnsError, addOnsToPayload, tierKeyOf, type AddOnDraft } from '@/lib/add_ons';
 import Link from 'next/link';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { useMyRole, useTenantProfile, useVenues, uploadEventImageFile } from '@/lib/api/queries';
+import {
+  useCreateVenue,
+  useMyRole,
+  useTenantProfile,
+  useVenues,
+  uploadEventImageFile,
+} from '@/lib/api/queries';
 import {
   isSeriesResult,
   useCreateTenantEvent,
@@ -14,13 +20,18 @@ import {
 } from '@/lib/api/events';
 import { missingToSubmit, missingWords } from '@/lib/events/submit_readiness';
 import { useCurrency } from '@/lib/currency';
-import { SERVED_COUNTRIES } from '@/lib/countries';
 import { coordsProvenanceOf, type PinCoords } from '@/lib/map_view';
-import type { AddressSuggestion } from '@/lib/api/geocode';
-import { applyAddressSuggestion } from '@/lib/address_suggestion';
-import { AddressAutocomplete } from '@/components/AddressAutocomplete';
-import { CityDidYouMean } from '@/components/CityDidYouMean';
-import { MapPinPicker } from '@/components/MapPinPicker';
+import {
+  addressJsonFrom,
+  blankAddress,
+  effectiveScope,
+  hasLocation,
+  isBlankAddress,
+  venueInputFrom,
+  type AddressDraft,
+  type LocationScope,
+} from '@/lib/events/location';
+import { EventLocationField } from '@/components/EventLocationField';
 import {
   TiersEditor,
   emptyTier,
@@ -67,11 +78,9 @@ import { brandOf, scratchEvent } from '@/lib/api/scratch_listing';
 import { ScratchPreview } from '@/components/ScratchPreview';
 import { localToTzIso } from '@/lib/time';
 
-type Scope = 'venue' | 'standalone';
-
-/** Where a blank form's "Where" starts: a venue, or an address in a country and timezone. */
+/** Where a blank form's location starts: a venue, or an address in a country and timezone. */
 export interface EventStartAt {
-  scope: Scope;
+  scope: LocationScope;
   venueId?: string;
   country?: string;
   tz?: string;
@@ -79,7 +88,7 @@ export interface EventStartAt {
 
 /** What the form autosaves: every field but the photos, which are files. */
 interface EventFields {
-  scope: Scope;
+  scope: LocationScope;
   venueId: string;
   name: string;
   description: string;
@@ -96,6 +105,9 @@ interface EventFields {
   redirect: PostBookingRedirect | null;
   visibility: VisibilityDraft;
   recurrence: RecurrenceValue;
+  /** Absent from a form autosaved before it existed, as is saveAsVenue. */
+  placeName?: string;
+  saveAsVenue?: boolean;
   line1: string;
   line2: string;
   city: string;
@@ -104,6 +116,11 @@ interface EventFields {
   country: string;
   tz: string;
   coords: PinCoords | null;
+}
+
+/** The location as it is autosaved: flat, under the names older copies used. */
+function addressFields({ state, ...rest }: AddressDraft) {
+  return { ...rest, stateRegion: state };
 }
 
 /** A blank form, or one seeded from the event being duplicated. */
@@ -124,14 +141,8 @@ function eventFieldsFrom(seed: DuplicateDraft | null, startAt: EventStartAt | un
     redirect: seed?.redirect ?? null,
     visibility: seed?.visibility ?? emptyVisibility(),
     recurrence: emptyRecurrence(),
-    line1: seed?.address.line1 ?? '',
-    line2: seed?.address.line2 ?? '',
-    city: seed?.address.city ?? '',
-    stateRegion: seed?.address.state ?? '',
-    pincode: seed?.address.pincode ?? '',
-    country: seed?.address.country ?? startAt?.country ?? '',
-    tz: seed?.address.tz ?? startAt?.tz ?? 'Asia/Kolkata',
-    coords: seed?.address.coords ?? null,
+    ...addressFields(seed?.address ?? blankAddress(startAt)),
+    saveAsVenue: false,
   };
 }
 
@@ -159,14 +170,15 @@ export function NewEventForm({
    * undo the start, and never read as blank there once emptied.
    */
   autosaveAs?: string;
-  /** Saved: the event (a series' first date), and why a photo didn't upload if one didn't. */
-  onCreated: (eventId: string, photoError: string | null) => void;
+  /** Saved: the event (a series' first date), and what didn't go through with it, if anything. */
+  onCreated: (eventId: string, problem: string | null) => void;
   /** Shows Back in place of Cancel, which leaves for Events and forgets the form. */
   onBack?: () => void;
 }) {
   const { data: profile } = useTenantProfile(tenantId);
   const { data: venues } = useVenues(tenantId);
   const createEvent = useCreateTenantEvent(tenantId);
+  const createVenue = useCreateVenue(tenantId);
   const publishEvent = usePublishTenantEvent(tenantId);
   const publishSeries = usePublishEventSeries(tenantId);
   // "Submit for review" sets this just before the form submits, so the one
@@ -183,7 +195,8 @@ export function NewEventForm({
   );
   const initial = autosave.initial;
 
-  const [scope, setScope] = useState<Scope>(initial.scope);
+  const [chosenScope, setScope] = useState<LocationScope>(initial.scope);
+  const scope = effectiveScope(chosenScope, venues);
   const [venueId, setVenueId] = useState(initial.venueId);
   const [name, setName] = useState(initial.name);
   const [description, setDescription] = useState(initial.description);
@@ -213,20 +226,24 @@ export function NewEventForm({
   const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(
     null,
   );
-  const [line1, setLine1] = useState(initial.line1);
-  const [line2, setLine2] = useState(initial.line2);
-  const [city, setCity] = useState(initial.city);
-  const [stateRegion, setStateRegion] = useState(initial.stateRegion);
-  const [pincode, setPincode] = useState(initial.pincode);
-  const [country, setCountry] = useState(initial.country);
-  const [tz, setTz] = useState(initial.tz);
-  // Coordinates are held here (never shown) — set from an autocomplete pick and
-  // cleared on any manual address edit so the server geocodes from the typed
-  // address on create. Organisers never enter lat/lng by hand.
-  const [coords, setCoords] = useState<PinCoords | null>(initial.coords);
+  // An event's own location. Its coordinates are never shown as numbers: an
+  // address pick or a map pin sets them, and editing the address clears them,
+  // so the server geocodes from the typed address on create.
+  const [address, setAddress] = useState<AddressDraft>({
+    placeName: initial.placeName ?? '',
+    line1: initial.line1,
+    line2: initial.line2,
+    city: initial.city,
+    state: initial.stateRegion,
+    pincode: initial.pincode,
+    country: initial.country,
+    tz: initial.tz,
+    coords: initial.coords,
+  });
+  const [saveAsVenue, setSaveAsVenue] = useState(initial.saveAsVenue ?? false);
   const [err, setErr] = useState<string | null>(null);
   useAutosave<EventFields>(autosave, {
-    scope,
+    scope: chosenScope,
     venueId,
     name,
     description,
@@ -241,14 +258,8 @@ export function NewEventForm({
     redirect,
     visibility,
     recurrence,
-    line1,
-    line2,
-    city,
-    stateRegion,
-    pincode,
-    country,
-    tz,
-    coords,
+    ...addressFields(address),
+    saveAsVenue,
   });
 
   // A restored copy (or the event being copied) can name a venue removed
@@ -259,15 +270,17 @@ export function NewEventForm({
   }, [venues, venueId]);
 
   const selectedVenue = venues?.find((v) => v.id === venueId);
-  const effectiveTz = scope === 'venue' ? selectedVenue?.tzName ?? 'Asia/Kolkata' : tz;
+  const effectiveTz = scope === 'venue' ? selectedVenue?.tzName ?? 'Asia/Kolkata' : address.tz;
   // Ticket prices follow the venue's currency, or the standalone address's
   // country (tenant currency until one is picked).
   const currency = useCurrency({
     venueId: scope === 'venue' ? venueId || null : null,
-    country: scope === 'standalone' ? country || null : null,
+    country: scope === 'standalone' ? address.country || null : null,
   });
   const busy =
-    createEvent.isPending || uploadProgress !== null || publishEvent.isPending || publishSeries.isPending;
+    createEvent.isPending ||
+    createVenue.isPending ||
+    uploadProgress !== null || publishEvent.isPending || publishSeries.isPending;
   // What review still needs. With nothing missing the form can go straight
   // to review instead of by way of the event's page.
   const stillNeeded = missingToSubmit({
@@ -277,21 +290,9 @@ export function NewEventForm({
     endsAtLocal,
     scope,
     venueId,
-    address: [line1, line2, city, stateRegion, pincode],
+    hasAddress: hasLocation(address),
     namedTiers: tiers.filter((t) => t.name.trim()).length,
   });
-
-  /** Fill the address fields + pin from a picked suggestion (lib/address_suggestion). */
-  function applySuggestion(s: AddressSuggestion) {
-    applyAddressSuggestion(s, {
-      setLine1: setLine1,
-      setCity: setCity,
-      setState: setStateRegion,
-      setPostalCode: setPincode,
-      setCountry: setCountry,
-      setCoords,
-    });
-  }
 
   /** Timezone for one series date — its override venue's tz, else the event's. */
   function tzForVenue(overrideVenueId: string | undefined): string {
@@ -316,6 +317,24 @@ export function NewEventForm({
     // other, or a half-filled tier, is a slip rather than a gap.
     if (Boolean(startsAtLocal) !== Boolean(endsAtLocal)) {
       setErr('Set both a start and an end time, or leave both for later.');
+      return;
+    }
+    // Only for an organisation with no country on file: a pin alone can't be saved.
+    if (
+      scope === 'standalone' &&
+      !isBlankAddress(address) &&
+      Object.keys(addressJsonFrom(address)).length === 0
+    ) {
+      setErr('Give the place a name or a city to go with its pin.');
+      return;
+    }
+    const savingVenue = scope === 'standalone' && saveAsVenue && can('venues.write');
+    if (savingVenue && !address.placeName.trim()) {
+      setErr('Give the place a name to save it as one of your venues.');
+      return;
+    }
+    if (savingVenue && !hasLocation(address)) {
+      setErr('Add the address or a pin to save this place as one of your venues.');
       return;
     }
     const namedTiers = tiers.filter((t) => t.name.trim());
@@ -411,18 +430,13 @@ export function NewEventForm({
       // No venue picked yet: the draft has no location until it does.
       input = venueId ? { ...base, venueId } : { ...base };
     } else {
-      const addressJson: Record<string, unknown> = {};
-      if (line1.trim()) addressJson.line1 = line1.trim();
-      if (line2.trim()) addressJson.line2 = line2.trim();
-      if (city.trim()) addressJson.city = city.trim();
-      if (stateRegion.trim()) addressJson.state = stateRegion.trim();
-      if (pincode.trim()) addressJson.pincode = pincode.trim();
-      if (country.trim()) addressJson.country = country.trim();
+      const addressJson = addressJsonFrom(address);
+      const { coords, tz } = address;
       // Coordinates come from an autocomplete pick when available; otherwise
       // they're omitted and the API derives them from the address (its geocoder).
       // No address typed yet: the draft has no location until it does.
       input =
-        Object.keys(addressJson).length > 0
+        !isBlankAddress(address)
           ? {
               ...base,
               addressJson,
@@ -438,6 +452,19 @@ export function NewEventForm({
       // For a series, photos land on the first date — the other dates (and the
       // consumer pages) borrow that gallery.
       const anchor = isSeriesResult(result) ? result.events[0]! : result;
+      // The event keeps its own address rather than moving to the new venue,
+      // which customers can't see until Circls approves it. Saved after the
+      // event, so a retry of a failed event can't leave the venue twice.
+      let venueProblem: string | null = null;
+      if (savingVenue) {
+        try {
+          await createVenue.mutateAsync(venueInputFrom(address));
+        } catch (venueErr) {
+          venueProblem = `${address.placeName.trim()} could not be added to your venues (${(venueErr as Error).message}). You can add it from the Venues page.`;
+        }
+      }
+      const withVenueProblem = (message: string) =>
+        venueProblem ? `${message} ${venueProblem}` : message;
       if (photos.length > 0) {
         setUploadProgress({ done: 0, total: photos.length });
         try {
@@ -449,9 +476,9 @@ export function NewEventForm({
           setUploadProgress(null);
           onCreated(
             anchor.id,
-            andSubmit
+            withVenueProblem(andSubmit
               ? `Your event was saved as a draft, but a photo failed to upload (${(uploadErr as Error).message}), so it was not submitted. Add the rest from the event page, then submit it for review there.`
-              : `Your event was created, but a photo failed to upload (${(uploadErr as Error).message}) — you can add the rest from the event page.`,
+              : `Your event was created, but a photo failed to upload (${(uploadErr as Error).message}) — you can add the rest from the event page.`),
           );
           return;
         }
@@ -466,12 +493,15 @@ export function NewEventForm({
         } catch (submitErr) {
           onCreated(
             anchor.id,
-            `Your event was saved as a draft, but it could not be submitted for review (${(submitErr as Error).message}). Open it to submit it from its page.`,
+            withVenueProblem(`Your event was saved as a draft, but it could not be submitted for review (${(submitErr as Error).message}). Open it to submit it from its page.`),
           );
           return;
         }
       }
-      onCreated(anchor.id, null);
+      onCreated(
+        anchor.id,
+        venueProblem && `Your event was ${andSubmit ? 'submitted for review' : 'saved as a draft'}, but ${venueProblem}`,
+      );
     } catch (e) {
       setErr((e as Error).message);
     }
@@ -487,74 +517,17 @@ export function NewEventForm({
       <Card title="Details" subtitle="Only a name is needed to save a draft — dates, location and ticket tiers can follow. Once all three are in, Submit for review sends it straight from here; a draft can be submitted from the event's page later. It goes live after Circls review, or immediately if your organisation has automatic approval enabled.">
         <form onSubmit={onSubmit} className="flex max-w-2xl flex-col gap-4">
           <RestoredFormNotice autosave={autosave} unkept="Photos aren’t kept — add them again." />
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium uppercase tracking-wide text-[#475569]">Where</label>
-            <div className="inline-flex w-fit rounded-md border border-slate-200 bg-white p-0.5">
-              {(['venue', 'standalone'] as Scope[]).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setScope(s)}
-                  className={[
-                    'rounded px-3 py-1.5 text-sm font-medium transition-colors',
-                    scope === s ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900',
-                  ].join(' ')}
-                >
-                  {s === 'venue' ? 'At a venue' : 'No venue — enter address'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {scope === 'venue' ? (
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-medium uppercase tracking-wide text-[#475569]">Venue</label>
-              <select
-                value={venueId}
-                onChange={(e) => setVenueId(e.target.value)}
-                className="w-full rounded-[var(--radius)] border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#0f172a]"
-              >
-                <option value="">Select a venue…</option>
-                {venues?.map((v) => (
-                  <option key={v.id} value={v.id}>{v.name}</option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-3 rounded-[var(--radius)] border border-[#e5e7eb] bg-slate-50 p-3">
-              <AddressAutocomplete country={country || null} onSelect={applySuggestion} />
-              <Input label="Address line 1" value={line1} onChange={(e) => { setLine1(e.target.value); setCoords(null); }} placeholder="Street / building" />
-              <Input label="Address line 2" value={line2} onChange={(e) => setLine2(e.target.value)} placeholder="Optional" />
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="flex flex-col gap-1">
-                  <Input label="City" value={city} onChange={(e) => { setCity(e.target.value); setCoords(null); }} />
-                  <CityDidYouMean city={city} country={country || null} onPick={(c) => { setCity(c); setCoords(null); }} />
-                </div>
-                <Input label="State" value={stateRegion} onChange={(e) => { setStateRegion(e.target.value); setCoords(null); }} />
-                <Input label="PIN" value={pincode} onChange={(e) => { setPincode(e.target.value); setCoords(null); }} />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-medium uppercase tracking-wide text-[#475569]">Country</label>
-                  <select
-                    value={country}
-                    onChange={(e) => { setCountry(e.target.value); setCoords(null); }}
-                    className="w-full rounded-[var(--radius)] border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#0f172a] hover:border-slate-300"
-                  >
-                    <option value="">Select country…</option>
-                    {SERVED_COUNTRIES.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                  <span className="text-xs text-slate-400">
-                    Sets the map pin automatically and the currency tickets sell in.
-                  </span>
-                </div>
-                <Input label="Timezone" value={tz} onChange={(e) => setTz(e.target.value)} hint="IANA tz, e.g. Asia/Kolkata" />
-              </div>
-              <MapPinPicker coords={coords} onChange={setCoords} city={city} country={country} />
-            </div>
-          )}
+          <EventLocationField
+            venues={venues}
+            scope={scope}
+            onScopeChange={setScope}
+            venueId={venueId}
+            onVenueChange={setVenueId}
+            address={address}
+            onAddressChange={(patch) => setAddress((a) => ({ ...a, ...patch }))}
+            saveAsVenue={saveAsVenue}
+            {...(can('venues.write') ? { onSaveAsVenueChange: setSaveAsVenue } : {})}
+          />
 
           <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Sunday Tournament" />
           <div className="flex flex-col gap-1">
@@ -582,7 +555,7 @@ export function NewEventForm({
             baseLocationLabel={
               scope === 'venue'
                 ? `Same as event${selectedVenue ? ` — ${selectedVenue.name}` : ''}`
-                : 'Same as event — standalone address'
+                : `Same as event — ${address.placeName.trim() || 'a different location'}`
             }
             baseTiers={tiers}
             currency={currency}
@@ -703,7 +676,7 @@ export function NewEventForm({
           maxPerUser: maxPerUserToPayload(maxPerUser),
           venue: scope === 'venue' ? selectedVenue : null,
           ...(scope === 'standalone'
-            ? { address: { line1, line2, city, state: stateRegion, pincode, country } }
+            ? { address }
             : {}),
           tz: effectiveTz,
         })}

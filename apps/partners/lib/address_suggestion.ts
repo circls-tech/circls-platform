@@ -41,6 +41,20 @@ export function addressFromSuggestion(s: AddressSuggestion, now: Date = new Date
   };
 }
 
+/**
+ * The place name to show after a pick. The place's own name fills an empty
+ * box, and replaces (or clears) one an earlier pick filled; a name the
+ * partner typed is theirs and stays.
+ */
+export function placeNameAfterPick(
+  current: string,
+  filledByPick: string | null,
+  s: AddressSuggestion,
+): string {
+  const typed = current.trim() !== '' && current !== filledByPick;
+  return typed ? current : (s.name ?? '');
+}
+
 /** The setters of a form's address fields, for {@link applyAddressSuggestion}. */
 export interface AddressFieldSetters {
   setLine1: (v: string) => void;

@@ -24,13 +24,16 @@ import {
 } from '@/lib/api/events';
 import { useVenues } from '@/lib/api/queries';
 import { formatMoney, useCurrency } from '@/lib/currency';
-import { SERVED_COUNTRIES } from '@/lib/countries';
-import { coordsPlaceIdOf, type PinCoords } from '@/lib/map_view';
-import type { AddressSuggestion } from '@/lib/api/geocode';
-import { applyAddressSuggestion } from '@/lib/address_suggestion';
-import { AddressAutocomplete } from '@/components/AddressAutocomplete';
-import { CityDidYouMean } from '@/components/CityDidYouMean';
-import { MapPinPicker } from '@/components/MapPinPicker';
+import { coordsPlaceIdOf } from '@/lib/map_view';
+import {
+  addressJsonFrom,
+  blankAddress,
+  effectiveScope,
+  isBlankAddress,
+  type AddressDraft,
+  type LocationScope,
+} from '@/lib/events/location';
+import { EventLocationField } from '@/components/EventLocationField';
 import { EventImages } from '@/components/EventImages';
 import { EventRegistrations } from '@/components/EventRegistrations';
 import { ReceptionButton } from '@/components/ReceptionButton';
@@ -170,27 +173,21 @@ export default function OrgEventDetailPage() {
   // null = no per-customer ticket limit; else the count input's string value.
   const [maxPerUser, setMaxPerUser] = useState<string | null>(null);
   const [redirect, setRedirect] = useState<PostBookingRedirect | null>(null);
-  // '' => standalone; otherwise a venue id.
+  const [chosenScope, setScope] = useState<LocationScope>('venue');
+  const scope = effectiveScope(chosenScope, venues);
+  // '' until a venue is picked.
   const [venueChoice, setVenueChoice] = useState('');
-  // Standalone address fields (shown when venueChoice === '').
-  const [line1, setLine1] = useState('');
-  const [line2, setLine2] = useState('');
-  const [city, setCity] = useState('');
-  const [stateRegion, setStateRegion] = useState('');
-  const [pincode, setPincode] = useState('');
-  const [countryForm, setCountryForm] = useState('');
-  // Coordinates are held here (never shown) — set from an autocomplete pick or
-  // the event's existing value, and cleared on any manual address edit so the
-  // server re-geocodes from the typed address on save.
-  const [coords, setCoords] = useState<PinCoords | null>(null);
-  const [tzForm, setTzForm] = useState('Asia/Kolkata');
+  // The event's own location. Its coordinates are never shown as numbers: an
+  // address pick or a map pin sets them, and editing the address clears them,
+  // so the server geocodes from the typed address.
+  const [address, setAddress] = useState<AddressDraft>(() => blankAddress());
 
   // While editing, tier prices follow the LIVE form scope — the picked venue's
   // currency, or the standalone address country as it's typed (falling back to
   // the tenant's) — so the labels update before the event is saved.
   const editCurrency = useCurrency({
-    venueId: venueChoice || null,
-    country: venueChoice ? null : countryForm || null,
+    venueId: scope === 'venue' ? venueChoice || null : null,
+    country: scope === 'standalone' ? address.country || null : null,
   });
 
   const { resolveTz } = useTimezone();
@@ -211,9 +208,9 @@ export default function OrgEventDetailPage() {
     : 'Standalone (no venue)';
 
   // Timezone the datetime-local inputs are interpreted in: a chosen venue's tz,
-  // or the standalone tz field. Derived so it follows the venue selector live.
+  // or the timezone of the event's own address. Derived so it follows the venue selector live.
   const selectedEditVenue = venueChoice ? venues?.find((v) => v.id === venueChoice) : undefined;
-  const editTz = venueChoice === '' ? tzForm : (selectedEditVenue?.tzName ?? 'Asia/Kolkata');
+  const editTz = scope === 'standalone' ? address.tz : (selectedEditVenue?.tzName ?? 'Asia/Kolkata');
 
   // A venue event's times are read on its venue's clock, known once the
   // venues have loaded; editing before would read them as IST.
@@ -237,31 +234,12 @@ export default function OrgEventDetailPage() {
     setVisibilityDraft(visibilityFromApi(ev));
     setMaxPerUser(maxPerUserFromApi(ev.maxPerUser));
     setRedirect(ev.postBookingRedirect ?? null);
+    // A draft with no location yet opens on the venues, like a new event.
+    setScope(!ev.venueId && ev.addressJson ? 'standalone' : 'venue');
     setVenueChoice(ev.venueId ?? '');
-    // Prefill the standalone address from whatever the event already carries.
-    const addr = addressDraftFromApi(ev);
-    setLine1(addr.line1);
-    setLine2(addr.line2);
-    setCity(addr.city);
-    setStateRegion(addr.state);
-    setPincode(addr.pincode);
-    setCountryForm(addr.country);
-    setCoords(addr.coords);
-    setTzForm(addr.tz);
+    setAddress(addressDraftFromApi(ev));
     setErrorMsg(null);
     setEditing(true);
-  }
-
-  /** Fill the address fields + pin from a picked suggestion (lib/address_suggestion). */
-  function applySuggestion(s: AddressSuggestion) {
-    applyAddressSuggestion(s, {
-      setLine1: setLine1,
-      setCity: setCity,
-      setState: setStateRegion,
-      setPostalCode: setPincode,
-      setCountry: setCountryForm,
-      setCoords,
-    });
   }
 
   async function handlePublish() {
@@ -311,17 +289,6 @@ export default function OrgEventDetailPage() {
     }
   }
 
-  function buildAddressJson(): Record<string, unknown> {
-    const a: Record<string, unknown> = {};
-    if (line1.trim()) a.line1 = line1.trim();
-    if (line2.trim()) a.line2 = line2.trim();
-    if (city.trim()) a.city = city.trim();
-    if (stateRegion.trim()) a.state = stateRegion.trim();
-    if (pincode.trim()) a.pincode = pincode.trim();
-    if (countryForm.trim()) a.country = countryForm.trim();
-    return a;
-  }
-
   async function onSubmitEdit(e: FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
@@ -361,7 +328,10 @@ export default function OrgEventDetailPage() {
     }
 
     const originalChoice = ev?.venueId ?? '';
-    const scopeChanged = venueChoice !== originalChoice;
+    const newChoice = scope === 'venue' ? venueChoice : '';
+    const scopeChanged = newChoice !== originalChoice;
+    // A draft may keep its location for later too, but not lose the one it has.
+    const hadLocation = Boolean(ev?.venueId || ev?.addressJson);
 
     // Build the scope/address portion of the patch.
     let scopePatch: {
@@ -372,15 +342,24 @@ export default function OrgEventDetailPage() {
       lng?: number | null;
       coordsPlaceId?: string;
     } = {};
-    if (venueChoice === '') {
-      // Standalone (becoming or staying): require an address + tz, send them.
-      const addressJson = buildAddressJson();
-      if (Object.keys(addressJson).length === 0) {
-        setErrorMsg('Enter an address for a standalone event.');
+    const addressJson = addressJsonFrom(address);
+    if (scope === 'venue' && !venueChoice) {
+      if (hadLocation) {
+        setErrorMsg('Pick one of your venues, or enter a different location.');
         return;
       }
-      if (!tzForm.trim()) {
-        setErrorMsg('Enter a timezone for a standalone event.');
+    } else if (scope === 'standalone' && isBlankAddress(address)) {
+      if (hadLocation) {
+        setErrorMsg('Enter the address of the event.');
+        return;
+      }
+    } else if (scope === 'standalone' && Object.keys(addressJson).length === 0) {
+      setErrorMsg('Give the place a name or a city to go with its pin.');
+      return;
+    } else if (scope === 'standalone') {
+      // Its own address (becoming or staying): send it with its timezone.
+      if (!address.tz.trim()) {
+        setErrorMsg('Enter the timezone of the event’s address.');
         return;
       }
       // Coordinates come from an autocomplete pick (or the event's saved value)
@@ -388,8 +367,10 @@ export default function OrgEventDetailPage() {
       // the address (its geocoder). Organisers never enter lat/lng by hand.
       scopePatch = {
         addressJson,
-        tzName: tzForm.trim(),
-        ...(coords ? { lat: coords.lat, lng: coords.lng, ...coordsPlaceIdOf(coords) } : {}),
+        tzName: address.tz.trim(),
+        ...(address.coords
+          ? { lat: address.coords.lat, lng: address.coords.lng, ...coordsPlaceIdOf(address.coords) }
+          : {}),
         ...(scopeChanged ? { venueId: null } : {}),
       };
     } else if (scopeChanged) {
@@ -728,8 +709,8 @@ export default function OrgEventDetailPage() {
 
           {!editing && canWrite && (ev.status === 'published' || ev.status === 'pending_review') && ev.tiers.length > 0 && (
             <Card
-              title="Sub-events"
-              subtitle="Split the event into sub-events customers pick from, and choose which tiers sit under each. Changes go live straight away; prices and times stay with a change request."
+              title="Tier order and sub-events"
+              subtitle="Set the order customers see the tiers in, or split the event into sub-events they pick from and choose which tiers sit under each. Changes go live straight away; prices and times stay with a change request."
             >
               <EventSubEventsPanel tenantId={tenantId} ev={ev} currency={currency} tz={eventTz} />
             </Card>
@@ -781,115 +762,15 @@ export default function OrgEventDetailPage() {
                   />
                 </div>
 
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-medium uppercase tracking-wide text-[#475569]">
-                    Venue
-                  </label>
-                  <select
-                    value={venueChoice}
-                    onChange={(e) => setVenueChoice(e.target.value)}
-                    className="w-full rounded-[var(--radius)] border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#0f172a] hover:border-slate-300"
-                  >
-                    <option value="">Standalone (no venue) — enter address</option>
-                    {venues?.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-xs text-slate-400">
-                    Assigning a venue uses that venue&apos;s location. Times are in {editTz}.
-                  </p>
-                </div>
-
-                {venueChoice === '' && (
-                  <div className="flex flex-col gap-3 rounded-[var(--radius)] border border-[#e5e7eb] bg-slate-50 p-3">
-                    <AddressAutocomplete country={countryForm || null} onSelect={applySuggestion} />
-                    <Input
-                      label="Address line 1"
-                      value={line1}
-                      onChange={(e) => {
-                        setLine1(e.target.value);
-                        setCoords(null);
-                      }}
-                      placeholder="Street / building"
-                    />
-                    <Input
-                      label="Address line 2"
-                      value={line2}
-                      onChange={(e) => setLine2(e.target.value)}
-                      placeholder="Optional"
-                    />
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div className="flex flex-col gap-1">
-                        <Input
-                          label="City"
-                          value={city}
-                          onChange={(e) => {
-                            setCity(e.target.value);
-                            setCoords(null);
-                          }}
-                        />
-                        <CityDidYouMean
-                          city={city}
-                          country={countryForm || null}
-                          onPick={(c) => {
-                            setCity(c);
-                            setCoords(null);
-                          }}
-                        />
-                      </div>
-                      <Input
-                        label="State"
-                        value={stateRegion}
-                        onChange={(e) => {
-                          setStateRegion(e.target.value);
-                          setCoords(null);
-                        }}
-                      />
-                      <Input
-                        label="PIN"
-                        value={pincode}
-                        onChange={(e) => {
-                          setPincode(e.target.value);
-                          setCoords(null);
-                        }}
-                      />
-                    </div>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div className="flex flex-col gap-1">
-                        <label className="text-xs font-medium uppercase tracking-wide text-[#475569]">
-                          Country
-                        </label>
-                        <select
-                          value={countryForm}
-                          onChange={(e) => {
-                            setCountryForm(e.target.value);
-                            setCoords(null);
-                          }}
-                          className="w-full rounded-[var(--radius)] border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#0f172a] hover:border-slate-300"
-                        >
-                          <option value="">Select country…</option>
-                          {SERVED_COUNTRIES.map((c) => (
-                            <option key={c} value={c}>
-                              {c}
-                            </option>
-                          ))}
-                        </select>
-                        <span className="text-xs text-slate-400">
-                          Sets the map pin automatically and the currency tickets sell in.
-                        </span>
-                      </div>
-                      <Input
-                        label="Timezone"
-                        value={tzForm}
-                        onChange={(e) => setTzForm(e.target.value)}
-                        hint="IANA tz, e.g. Asia/Kolkata"
-                      />
-                    </div>
-                    <MapPinPicker coords={coords} onChange={setCoords} city={city} country={countryForm} />
-                  </div>
-                )}
+                <EventLocationField
+                  venues={venues}
+                  scope={scope}
+                  onScopeChange={setScope}
+                  venueId={venueChoice}
+                  onVenueChange={setVenueChoice}
+                  address={address}
+                  onAddressChange={(patch) => setAddress((a) => ({ ...a, ...patch }))}
+                />
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Input

@@ -90,6 +90,20 @@ describe.skipIf(!runIntegration)('venues', () => {
     expect(res.json().status).toBe('suspended');
   });
 
+  it('works out the public address and map location of a venue created with an address', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/v1/tenants/${tenantId}/venues`,
+      headers: bearer('owner'),
+      payload: { name: 'Lake Stage', addressLine1: 'Futala Road', city: 'Nagpur', country: 'India' },
+    });
+    expect(res.statusCode).toBe(200);
+    const v = res.json();
+    expect(v.addressJson).toEqual({ line1: 'Futala Road', city: 'Nagpur', country: 'India' });
+    expect(v.lat).toBeCloseTo(21.15, 1);
+    expect(v.lng).toBeCloseTo(79.09, 1);
+  });
+
   it('creates a venue with tags and returns them', async () => {
     const res = await app.inject({
       method: 'POST',

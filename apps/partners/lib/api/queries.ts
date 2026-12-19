@@ -350,7 +350,21 @@ export function useSubmitVenue(tenantId: string) {
 export function useCreateVenue(tenantId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { name: string; tzName?: string; tags?: string[]; draft?: boolean }) =>
+    mutationFn: (input: {
+      name: string;
+      tzName?: string;
+      tags?: string[];
+      draft?: boolean;
+      addressLine1?: string;
+      addressLine2?: string;
+      city?: string;
+      state?: string;
+      postalCode?: string;
+      country?: string;
+      lat?: number;
+      lng?: number;
+      coordsPlaceId?: string;
+    }) =>
       apiFetch<Venue>(`/v1/tenants/${tenantId}/venues`, {
         method: 'POST',
         body: JSON.stringify(input),

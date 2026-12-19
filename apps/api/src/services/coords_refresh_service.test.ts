@@ -87,7 +87,7 @@ describe.skipIf(!runIntegration)('Google coordinates provenance + refresh', () =
       const id = await googleVenue(26);
       const resolve = vi.spyOn(getGeocoder(), 'resolve').mockImplementation(async (placeId) =>
         placeId === 'ChIJold'
-          ? { label: 'x', placeId: 'ChIJnew', line1: null, city: 'Pune', state: null, postalCode: null, country: 'India', lat: 18.52, lng: 73.85 }
+          ? { label: 'x', name: null, placeId: 'ChIJnew', line1: null, city: 'Pune', state: null, postalCode: null, country: 'India', lat: 18.52, lng: 73.85 }
           : null,
       );
       await refreshGoogleCoords(NOW);

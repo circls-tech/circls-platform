@@ -634,6 +634,12 @@ interface EventJoinRow {
   brand: { id: string; slug: string; name: string; logoStorageKey: string | null };
 }
 
+/** What the organiser called an event's own (venue-less) location, if anything. */
+function placeNameOf(addressJson: Record<string, unknown> | null): string | null {
+  const name = addressJson?.placeName;
+  return typeof name === 'string' && name.trim() ? name.trim() : null;
+}
+
 function toPublicEvent(
   r: EventJoinRow,
   images: PublicImageRef[] = [],
@@ -645,7 +651,7 @@ function toPublicEvent(
     venueName: r.venueName,
     venueTags: r.venueTags ?? [],
     isStandalone,
-    locationName: r.venueName ?? r.tenantName,
+    locationName: r.venueName ?? placeNameOf(r.e.addressJson) ?? r.tenantName,
     locLat: isStandalone ? r.e.lat : r.venueLat,
     locLng: isStandalone ? r.e.lng : r.venueLng,
     locTzName: (isStandalone ? r.e.tzName : r.venueTz) ?? 'Asia/Kolkata',
@@ -789,6 +795,7 @@ export async function getPublicEventById(
         startsAt: events.startsAt,
         endsAt: events.endsAt,
         venueName: venues.name,
+        addressJson: events.addressJson,
         tenantName: tenants.name,
       })
       .from(events)
@@ -813,7 +820,14 @@ export async function getPublicEventById(
     seriesOccurrences = occRows.flatMap((o) =>
       // A draft date with no window yet (preview only) has nothing to show.
       o.startsAt && o.endsAt
-        ? [{ id: o.id, startsAt: o.startsAt, endsAt: o.endsAt, locationName: o.venueName ?? o.tenantName }]
+        ? [
+            {
+              id: o.id,
+              startsAt: o.startsAt,
+              endsAt: o.endsAt,
+              locationName: o.venueName ?? placeNameOf(o.addressJson) ?? o.tenantName,
+            },
+          ]
         : [],
     );
     if (images.length === 0) {

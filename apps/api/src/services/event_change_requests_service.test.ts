@@ -193,7 +193,7 @@ describe.skipIf(!runIntegration)('event_change_requests_service', () => {
       expect(row.patch.coordsPlaceId).toBe('ChIJpune');
 
       vi.spyOn(getGeocoder(), 'resolve').mockResolvedValue({
-        label: 'Pune', placeId: 'ChIJpune', line1: null, city: 'Pune', state: null,
+        label: 'Pune', name: null, placeId: 'ChIJpune', line1: null, city: 'Pune', state: null,
         postalCode: null, country: 'India', lat: 18.5204, lng: 73.8567,
       });
       const before = Date.now();

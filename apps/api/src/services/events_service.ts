@@ -440,7 +440,8 @@ export async function eventMissing(exec: Pick<typeof db, 'select'>, event: Event
 export function eventMissingFrom(event: Event, tierCount: number): EventMissing[] {
   const missing: EventMissing[] = [];
   if (!event.startsAt || !event.endsAt || event.startsAt >= event.endsAt) missing.push('dates');
-  const hasAddress = event.addressJson != null && Object.keys(event.addressJson).length > 0;
+  // A place's name alone doesn't say where it is.
+  const hasAddress = Object.keys(event.addressJson ?? {}).some((k) => k !== 'placeName');
   if (!event.venueId && !(hasAddress && event.tzName)) missing.push('location');
   if (tierCount === 0) missing.push('tiers');
   return missing;

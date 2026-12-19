@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AddressSuggestion } from '@/lib/api/geocode';
-import { addressFromSuggestion, applyAddressSuggestion } from './address_suggestion';
+import { addressFromSuggestion, applyAddressSuggestion, placeNameAfterPick } from './address_suggestion';
 
 const NOW = new Date('2026-11-11T10:00:00.000Z');
 
@@ -42,6 +42,25 @@ describe('addressFromSuggestion', () => {
     const a = addressFromSuggestion({ ...STREET, country: null, lat: null, lng: null }, NOW);
     expect(a.country).toBeNull();
     expect(a.coords).toBeNull();
+  });
+});
+
+describe('placeNameAfterPick', () => {
+  const crib = { ...STREET, name: 'The Crib' };
+
+  it('fills an empty box with the place’s own name, and nothing for a street', () => {
+    expect(placeNameAfterPick('', null, crib)).toBe('The Crib');
+    expect(placeNameAfterPick('', null, STREET)).toBe('');
+  });
+
+  it('keeps a name the partner typed or changed', () => {
+    expect(placeNameAfterPick('Rooftop at The Crib', null, crib)).toBe('Rooftop at The Crib');
+    expect(placeNameAfterPick('The Crib, gate 2', 'The Crib', STREET)).toBe('The Crib, gate 2');
+  });
+
+  it('doesn’t leave the last pick’s name on a new address', () => {
+    expect(placeNameAfterPick('Old Mill', 'Old Mill', crib)).toBe('The Crib');
+    expect(placeNameAfterPick('The Crib', 'The Crib', STREET)).toBe('');
   });
 });
 

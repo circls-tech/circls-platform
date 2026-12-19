@@ -18,8 +18,8 @@ export interface CreateFormState {
   endsAtLocal: string;
   scope: 'venue' | 'standalone';
   venueId: string;
-  /** The standalone address fields, as typed. */
-  address: readonly string[];
+  /** Whether the event's own location says where to go (hasLocation in ./location). */
+  hasAddress: boolean;
   /** Ticket tiers that have a name. */
   namedTiers: number;
 }
@@ -32,7 +32,7 @@ export function missingToSubmit(f: CreateFormState): SubmitMissing[] {
     : // `datetime-local` strings sort as the instants they name.
       f.startsAtLocal !== '' && f.endsAtLocal !== '' && f.startsAtLocal < f.endsAtLocal;
   if (!hasDates) missing.push('dates');
-  const hasLocation = f.scope === 'venue' ? f.venueId !== '' : f.address.some((part) => part.trim() !== '');
+  const hasLocation = f.scope === 'venue' ? f.venueId !== '' : f.hasAddress;
   if (!hasLocation) missing.push('location');
   if (f.namedTiers === 0) missing.push('tiers');
   return missing;

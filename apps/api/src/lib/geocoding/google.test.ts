@@ -63,6 +63,25 @@ describe('GoogleGeocoder.search', () => {
     expect(out[0]).toMatchObject({ label: 'Koramangala, Bengaluru, Karnataka, India', lat: null, lng: null, city: null });
   });
 
+  it('names a business or landmark, but not a street or an area', async () => {
+    const prediction = (main: string, rest: string, types: string[]) => ({
+      placePrediction: {
+        placeId: `id-${main}`,
+        text: { text: `${main}, ${rest}` },
+        structuredFormat: { mainText: { text: main }, secondaryText: { text: rest } },
+        types,
+      },
+    });
+    respondWith({
+      suggestions: [
+        prediction('The Crib', 'North Ambazari Road, Nagpur', ['gym', 'point_of_interest', 'establishment']),
+        prediction('North Ambazari Road', 'Ambazari, Nagpur', ['route', 'geocode']),
+        prediction('Ambazari', 'Nagpur, Maharashtra', ['sublocality', 'political', 'geocode']),
+      ],
+    });
+    expect((await geocoder.search('the crib')).map((s) => s.name)).toEqual(['The Crib', null, null]);
+  });
+
   it('scopes to one country when asked, and honours the limit', async () => {
     const fetchMock = respondWith({
       suggestions: [1, 2, 3].map((n) => ({ placePrediction: { placeId: `p${n}`, text: { text: `Place ${n}` } } })),
@@ -94,6 +113,7 @@ describe('GoogleGeocoder.resolve', () => {
     );
     expect(s).toEqual({
       label: KORAMANGALA.formattedAddress,
+      name: null,
       placeId: 'ChIJkoramangala',
       line1: '80 Feet Road, 4th Block, Koramangala',
       city: 'Bengaluru',

@@ -80,7 +80,7 @@ describe('duplicateDraftFromEvent', () => {
     const draft = duplicateDraftFromEvent(
       event({
         venueId: null,
-        addressJson: { line1: '12 MG Road', city: 'Bengaluru', state: 'KA', pincode: '560001', country: 'India', landmark: 7 },
+        addressJson: { placeName: 'The Old Mill', line1: '12 MG Road', city: 'Bengaluru', state: 'KA', pincode: '560001', country: 'India', landmark: 7 },
         lat: 12.97,
         lng: 77.59,
         tzName: 'Asia/Kolkata',
@@ -92,6 +92,7 @@ describe('duplicateDraftFromEvent', () => {
     expect(draft.scope).toBe('standalone');
     expect(draft.venueId).toBe('');
     expect(draft.address).toEqual({
+      placeName: 'The Old Mill',
       line1: '12 MG Road',
       line2: '',
       city: 'Bengaluru',
@@ -133,6 +134,7 @@ describe('addressDraftFromApi', () => {
 
   it('falls back to blanks, the default timezone and no pin', () => {
     expect(addressDraftFromApi({ addressJson: null, lat: 12.9, lng: null, tzName: null })).toEqual({
+      placeName: '',
       line1: '',
       line2: '',
       city: '',

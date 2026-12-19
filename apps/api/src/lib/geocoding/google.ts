@@ -2,7 +2,8 @@
  * Google Maps Platform provider for the geocoding port (`GEOCODER_PROVIDER=google`).
  *
  *   - `search`  → Places API (New) Autocomplete. Returns predictions only — a
- *                 label and a place ID, no address parts or coordinates.
+ *                 label, the place's own name and a place ID, no address
+ *                 parts or coordinates.
  *   - `resolve` → Place Details (New) for a picked prediction, asking only for
  *                 Essentials-tier fields (address parts + location). Sent with
  *                 the search's session token, it ends the autocomplete session,
@@ -33,7 +34,8 @@ const GEOCODE_URL = 'https://maps.googleapis.com/maps/api/geocode/json';
 const REGION_CODE: Record<CountryKey, string> = { India: 'in', USA: 'us' };
 
 /** Place Details fields we read. All are Essentials-tier; asking for any
- *  other (displayName, say) bills the whole call at the Pro rate. */
+ *  other (displayName, say) bills the whole call at the Pro rate. The place's
+ *  name comes with its prediction instead, for nothing. */
 const DETAILS_FIELD_MASK = 'id,formattedAddress,addressComponents,location';
 
 /** Give up on a Google call after this long — a save never waits longer. */
@@ -102,8 +104,19 @@ function addressText(q: GeocodeQuery): string {
 }
 
 interface PlacesAutocompleteResponse {
-  suggestions?: { placePrediction?: { placeId?: string; text?: { text?: string } } }[];
+  suggestions?: {
+    placePrediction?: {
+      placeId?: string;
+      text?: { text?: string };
+      /** The label in two parts: "The Crib" / "Ambazari Road, Nagpur". */
+      structuredFormat?: { mainText?: { text?: string } };
+      types?: string[];
+    };
+  }[];
 }
+
+/** Types Google gives a business or landmark, and never a bare street, area or city. */
+const NAMED_PLACE_TYPES = ['establishment', 'point_of_interest'];
 
 interface PlaceDetailsResponse {
   id?: string;
@@ -229,8 +242,10 @@ export class GoogleGeocoder implements Geocoder {
       const placeId = s.placePrediction?.placeId;
       const label = s.placePrediction?.text?.text;
       if (!placeId || !label) continue;
+      const named = s.placePrediction?.types?.some((t) => NAMED_PLACE_TYPES.includes(t));
       out.push({
         label,
+        name: (named && s.placePrediction?.structuredFormat?.mainText?.text) || null,
         placeId,
         line1: null,
         city: null,
@@ -265,7 +280,8 @@ export class GoogleGeocoder implements Geocoder {
     const label =
       json?.formattedAddress ??
       [parts.line1, parts.city, parts.state, parts.country].filter(Boolean).join(', ');
-    return { label, placeId: json?.id ?? placeId, ...parts, lat, lng };
+    // The name is the prediction's to give (see DETAILS_FIELD_MASK).
+    return { label, name: null, placeId: json?.id ?? placeId, ...parts, lat, lng };
   }
 
   async reverse(point: GeoPoint): Promise<ReversePlace | null> {

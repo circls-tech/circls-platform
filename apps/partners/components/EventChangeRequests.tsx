@@ -13,14 +13,18 @@ import {
 import { useVenues } from '@/lib/api/queries';
 import { useCurrency } from '@/lib/currency';
 import { useCan } from '@/lib/use_can';
-import { SERVED_COUNTRIES } from '@/lib/countries';
 import { localToTzIso } from '@/lib/time';
-import { coordsPlaceIdOf, type PinCoords } from '@/lib/map_view';
-import type { AddressSuggestion } from '@/lib/api/geocode';
-import { applyAddressSuggestion } from '@/lib/address_suggestion';
-import { AddressAutocomplete } from '@/components/AddressAutocomplete';
-import { CityDidYouMean } from '@/components/CityDidYouMean';
-import { MapPinPicker } from '@/components/MapPinPicker';
+import { coordsPlaceIdOf } from '@/lib/map_view';
+import { addressDraftFromApi } from '@/lib/events/duplicate';
+import {
+  addressJsonFrom,
+  blankAddress,
+  effectiveScope,
+  hasLocation,
+  type AddressDraft,
+  type LocationScope,
+} from '@/lib/events/location';
+import { EventLocationField } from '@/components/EventLocationField';
 import {
   TiersEditor,
   tierDraftFromApi,
@@ -100,18 +104,14 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
   const [endsAtLocal, setEndsAtLocal] = useState('');
   const [tiers, setTiers] = useState<TierDraft[]>([]);
   const [addOns, setAddOns] = useState<AddOnDraft[]>([]);
-  // '' => standalone; otherwise a venue id.
+  const [chosenScope, setScope] = useState<LocationScope>('venue');
+  const scope = effectiveScope(chosenScope, venues);
+  // '' until a venue is picked.
   const [venueChoice, setVenueChoice] = useState('');
-  const [line1, setLine1] = useState('');
-  const [line2, setLine2] = useState('');
-  const [city, setCity] = useState('');
-  const [stateRegion, setStateRegion] = useState('');
-  const [pincode, setPincode] = useState('');
-  const [countryForm, setCountryForm] = useState('');
-  // Set from an autocomplete pick / map pin; cleared on manual edits so the
-  // server re-geocodes from the typed address on approval.
-  const [coords, setCoords] = useState<PinCoords | null>(null);
-  const [tzForm, setTzForm] = useState('Asia/Kolkata');
+  // The event's own location. Its coordinates are never shown as numbers: an
+  // address pick or a map pin sets them, and editing the address clears them,
+  // so the server geocodes from the typed address on approval.
+  const [address, setAddress] = useState<AddressDraft>(() => blankAddress());
 
   const subEvents = tierGroupDraftsFrom(ev.tierGroups);
   const pending = requests?.rows.find((r) => r.status === 'pending');
@@ -123,12 +123,12 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
   // venues have loaded; opening the form before would read them as IST.
   const tzKnown = !ev.venueId || Boolean(currentVenue);
   const selectedVenue = venueChoice ? venues?.find((v) => v.id === venueChoice) : undefined;
-  const editTz = venueChoice === '' ? tzForm : (selectedVenue?.tzName ?? 'Asia/Kolkata');
+  const editTz = scope === 'standalone' ? address.tz : (selectedVenue?.tzName ?? 'Asia/Kolkata');
 
   // Tier prices follow the proposed scope's currency as the form changes.
   const formCurrency = useCurrency({
-    venueId: venueChoice || null,
-    country: venueChoice ? null : countryForm || null,
+    venueId: scope === 'venue' ? venueChoice || null : null,
+    country: scope === 'standalone' ? address.country || null : null,
   });
 
   function openForm() {
@@ -141,46 +141,11 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
     // attached); a row added in the editor has no id and becomes a new tier.
     setTiers(ev.tiers.map((t) => tierDraftFromApi(t, eventTz)));
     setAddOns((ev.addOns ?? []).map((a) => addOnDraftFromApi(a, (id) => id)));
+    setScope(ev.venueId ? 'venue' : 'standalone');
     setVenueChoice(ev.venueId ?? '');
-    const addr = (ev.addressJson ?? {}) as Record<string, unknown>;
-    const str = (k: string) => (typeof addr[k] === 'string' ? (addr[k] as string) : '');
-    setLine1(str('line1'));
-    setLine2(str('line2'));
-    setCity(str('city'));
-    setStateRegion(str('state'));
-    setPincode(str('pincode'));
-    setCountryForm(str('country'));
-    setCoords(
-      ev.lat != null && ev.lng != null
-        ? { lat: ev.lat, lng: ev.lng, placeId: ev.coordsPlaceId ?? null }
-        : null,
-    );
-    setTzForm(ev.tzName ?? 'Asia/Kolkata');
+    setAddress(addressDraftFromApi(ev));
     setError(null);
     setOpen(true);
-  }
-
-  /** Fill the address fields + pin from a picked suggestion (lib/address_suggestion). */
-  function applySuggestion(s: AddressSuggestion) {
-    applyAddressSuggestion(s, {
-      setLine1: setLine1,
-      setCity: setCity,
-      setState: setStateRegion,
-      setPostalCode: setPincode,
-      setCountry: setCountryForm,
-      setCoords,
-    });
-  }
-
-  function buildAddressJson(): Record<string, unknown> {
-    const a: Record<string, unknown> = {};
-    if (line1.trim()) a.line1 = line1.trim();
-    if (line2.trim()) a.line2 = line2.trim();
-    if (city.trim()) a.city = city.trim();
-    if (stateRegion.trim()) a.state = stateRegion.trim();
-    if (pincode.trim()) a.pincode = pincode.trim();
-    if (countryForm.trim()) a.country = countryForm.trim();
-    return a;
   }
 
   async function onSubmit(e: FormEvent) {
@@ -221,26 +186,33 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
     if (endsAt !== ev.endsAt) input.endsAt = endsAt;
 
     const originalChoice = ev.venueId ?? '';
-    const scopeChanged = venueChoice !== originalChoice;
-    if (venueChoice === '') {
-      const addressJson = buildAddressJson();
-      if (Object.keys(addressJson).length === 0) {
-        setError('Enter an address for a standalone event.');
+    const newChoice = scope === 'venue' ? venueChoice : '';
+    const scopeChanged = newChoice !== originalChoice;
+    if (scope === 'venue' && !venueChoice) {
+      setError('Pick one of your venues, or enter a different location.');
+      return;
+    }
+    if (scope === 'standalone') {
+      const addressJson = addressJsonFrom(address);
+      const { coords } = address;
+      const tz = address.tz.trim();
+      if (!hasLocation(address)) {
+        setError('Enter the address of the event, or drop a pin on the map.');
         return;
       }
-      if (!tzForm.trim()) {
-        setError('Enter a timezone for a standalone event.');
+      if (!tz) {
+        setError('Enter the timezone of the event’s address.');
         return;
       }
       const addressChanged =
-        !sameAddress(addressJson, ev.addressJson ?? {}) || tzForm.trim() !== (ev.tzName ?? '');
+        !sameAddress(addressJson, ev.addressJson ?? {}) || tz !== (ev.tzName ?? '');
       // A map-pin drag moves only `coords`; without this the location patch is
       // dropped and the form wrongly reports that nothing has changed. Cleared
       // coords (null) aren't a change on their own — the server re-geocodes.
       const coordsChanged = coords != null && (coords.lat !== ev.lat || coords.lng !== ev.lng);
       if (scopeChanged || addressChanged || coordsChanged) {
         input.addressJson = addressJson;
-        input.tzName = tzForm.trim();
+        input.tzName = tz;
         if (coords) {
           input.lat = coords.lat;
           input.lng = coords.lng;
@@ -361,112 +333,15 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
         <form onSubmit={onSubmit} className="flex max-w-2xl flex-col gap-4">
           <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} required />
 
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium uppercase tracking-wide text-[#475569]">
-              Venue
-            </label>
-            <select
-              value={venueChoice}
-              onChange={(e) => setVenueChoice(e.target.value)}
-              className="w-full rounded-[var(--radius)] border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#0f172a] hover:border-slate-300"
-            >
-              <option value="">Standalone (no venue) — enter address</option>
-              {venues?.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
-            <p className="text-xs text-slate-400">
-              Assigning a venue uses that venue&apos;s location. Times are in {editTz}.
-            </p>
-          </div>
-
-          {venueChoice === '' && (
-            <div className="flex flex-col gap-3 rounded-[var(--radius)] border border-[#e5e7eb] bg-slate-50 p-3">
-              <AddressAutocomplete country={countryForm || null} onSelect={applySuggestion} />
-              <Input
-                label="Address line 1"
-                value={line1}
-                onChange={(e) => {
-                  setLine1(e.target.value);
-                  setCoords(null);
-                }}
-                placeholder="Street / building"
-              />
-              <Input
-                label="Address line 2"
-                value={line2}
-                onChange={(e) => setLine2(e.target.value)}
-                placeholder="Optional"
-              />
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="flex flex-col gap-1">
-                  <Input
-                    label="City"
-                    value={city}
-                    onChange={(e) => {
-                      setCity(e.target.value);
-                      setCoords(null);
-                    }}
-                  />
-                  <CityDidYouMean
-                    city={city}
-                    country={countryForm || null}
-                    onPick={(c) => {
-                      setCity(c);
-                      setCoords(null);
-                    }}
-                  />
-                </div>
-                <Input
-                  label="State"
-                  value={stateRegion}
-                  onChange={(e) => {
-                    setStateRegion(e.target.value);
-                    setCoords(null);
-                  }}
-                />
-                <Input
-                  label="PIN"
-                  value={pincode}
-                  onChange={(e) => {
-                    setPincode(e.target.value);
-                    setCoords(null);
-                  }}
-                />
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-medium uppercase tracking-wide text-[#475569]">
-                    Country
-                  </label>
-                  <select
-                    value={countryForm}
-                    onChange={(e) => {
-                      setCountryForm(e.target.value);
-                      setCoords(null);
-                    }}
-                    className="w-full rounded-[var(--radius)] border border-[#e5e7eb] bg-white px-3 py-2 text-sm text-[#0f172a] hover:border-slate-300"
-                  >
-                    <option value="">Select country…</option>
-                    {SERVED_COUNTRIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <Input
-                  label="Timezone"
-                  value={tzForm}
-                  onChange={(e) => setTzForm(e.target.value)}
-                  hint="IANA tz, e.g. Asia/Kolkata"
-                />
-              </div>
-              <MapPinPicker coords={coords} onChange={setCoords} city={city} country={countryForm} />
-            </div>
-          )}
+          <EventLocationField
+            venues={venues}
+            scope={scope}
+            onScopeChange={setScope}
+            venueId={venueChoice}
+            onVenueChange={setVenueChoice}
+            address={address}
+            onAddressChange={(patch) => setAddress((a) => ({ ...a, ...patch }))}
+          />
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input
@@ -491,6 +366,7 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
             currency={formCurrency}
             groups={subEvents}
             tz={editTz}
+            fixedOrder
           />
           <AddOnsEditor
             value={addOns}
@@ -501,7 +377,8 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
           />
           <p className="text-xs text-slate-400">
             Tiers with registrations can&apos;t be removed, and their capacity can&apos;t go below
-            tickets already sold.
+            tickets already sold. To change their order, use the Tier order and sub-events card: it
+            applies straight away.
           </p>
 
           <div className="flex justify-end gap-2 pt-2">

@@ -7,7 +7,9 @@ import { useOrg } from '@/lib/org_context';
 import { useEvent } from '@/lib/api/events';
 import { FormAutosaveScope } from '@/lib/use_form_autosave';
 import { CirclsHelp } from '@/components/CirclsHelp';
-import { NewEventForm } from '@/components/NewEventForm';
+import { NewEventForm, type EventStartAt } from '@/components/NewEventForm';
+import { defaultTzForCountry } from '@/lib/countries';
+import { termsCountryFor } from '@/lib/terms/constants';
 import { BackLink } from '@/lib/ui';
 
 export default function NewTenantEventPage() {
@@ -30,20 +32,26 @@ function NewTenantEventRoute() {
   const router = useRouter();
   const params = useSearchParams();
   const fromId = params.get('from');
-  const { activeTenantId } = useOrg();
+  const { activeTenantId, tenants } = useOrg();
   // The ?tenantId link param first (venue-scoped pages carry it); without it,
   // the active organisation.
   const tenantId = params.get('tenantId') || activeTenantId || '';
   const { data: source, error: sourceError } = useEvent(tenantId, fromId);
-  // Saved, but a photo didn't upload: said here, where they can read it,
+  // Saved, but a photo or the venue didn't go through: said here, where they can read it,
   // rather than lost in the move to the event's page.
-  const [uploadProblem, setUploadProblem] = useState<{ eventId: string; message: string } | null>(null);
+  const [saveProblem, setSaveProblem] = useState<{ eventId: string; message: string } | null>(null);
 
   if (!tenantId) {
     return <p className="text-sm text-slate-500">Select an organization first.</p>;
   }
 
   const sourcePending = Boolean(fromId) && !source && !sourceError;
+  // An address typed here starts in the organisation's own country and time,
+  // so the form waits for the organisation as it does for the event to copy.
+  const country = termsCountryFor(tenants.find((t) => t.id === tenantId)?.country);
+  const startAt: EventStartAt = country
+    ? { scope: 'venue', country, tz: defaultTzForCountry(country) }
+    : { scope: 'venue' };
 
   return (
     // The docked preview sets the room it needs while it is open.
@@ -70,22 +78,23 @@ function NewTenantEventRoute() {
         </p>
       )}
 
-      {uploadProblem ? (
+      {saveProblem ? (
         <div role="alert" className="flex flex-col items-start gap-2 rounded-[var(--radius)] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          <p>{uploadProblem.message}</p>
-          <Link href={`/events/${uploadProblem.eventId}`} className="font-semibold underline hover:no-underline">
+          <p>{saveProblem.message}</p>
+          <Link href={`/events/${saveProblem.eventId}`} className="font-semibold underline hover:no-underline">
             Open the event
           </Link>
         </div>
       ) : (
-        !sourcePending && (
+        !sourcePending && tenants.length > 0 && (
           <FormAutosaveScope>
             <NewEventForm
               key={`${tenantId}:${source?.id ?? 'blank'}`}
               tenantId={tenantId}
               source={source ?? null}
-              onCreated={(eventId, photoError) =>
-                photoError ? setUploadProblem({ eventId, message: photoError }) : router.push('/events')
+              startAt={startAt}
+              onCreated={(eventId, problem) =>
+                problem ? setSaveProblem({ eventId, message: problem }) : router.push('/events')
               }
             />
           </FormAutosaveScope>

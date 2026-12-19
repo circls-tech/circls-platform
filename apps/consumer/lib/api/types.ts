@@ -574,7 +574,8 @@ export interface MyBookingDetail {
 
 /**
  * A public event with a resolved location. `venueId` is null for org-scoped
- * (venue-less) events; `locationName` is the venue name or the org name.
+ * (venue-less) events; `locationName` is the venue name, else the place
+ * name the organiser gave, else the org name.
  */
 export interface PublicEventWithVenue extends Omit<PublicEvent, 'venueId'> {
   venueId: string | null;
