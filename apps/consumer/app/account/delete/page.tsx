@@ -69,7 +69,7 @@ export default function DeleteAccountPage() {
               <ul className="mt-2 list-disc space-y-1 pl-5">
                 <li>Your name, phone number, email and interests.</li>
                 <li>Your sign-in — you will be signed out everywhere.</li>
-                <li>Your activity history and anything you sent to support.</li>
+                <li>Your activity history, applications to attend events, and anything you sent to support.</li>
               </ul>
             </div>
 

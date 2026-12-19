@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { consumerEventUrl } from '@/lib/consumer_links';
-import type { EventStatus, EventVisibility } from '@/lib/api/types';
+import type { EventEntryMode, EventStatus, EventVisibility } from '@/lib/api/types';
 
 /**
  * The event's consumer (circls.app) link with a copy button — the sharing
@@ -14,10 +14,12 @@ export function EventShareLink({
   eventId,
   status,
   visibility,
+  entryMode = 'code',
 }: {
   eventId: string;
   status: EventStatus;
   visibility: EventVisibility;
+  entryMode?: EventEntryMode | undefined;
 }) {
   const [copied, setCopied] = useState(false);
   const url = consumerEventUrl(eventId);
@@ -38,7 +40,9 @@ export function EventShareLink({
       : visibility === 'unlisted'
         ? 'This event is hidden from circls.app listings — only people with this link can find it.'
         : visibility === 'access_code'
-          ? 'Send this link along with your access code — tickets stay locked until it’s entered.'
+          ? entryMode === 'application'
+            ? 'Share this link so people can apply. Tickets stay locked until you approve them.'
+            : 'Send this link along with your access code — tickets stay locked until it’s entered.'
           : 'Anyone can also find this event by browsing circls.app.';
 
   return (

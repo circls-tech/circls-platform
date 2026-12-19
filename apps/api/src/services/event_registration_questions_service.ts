@@ -118,25 +118,25 @@ export async function replaceQuestions(
     .returning();
 }
 
-/**
- * Validate a consumer's answers against the event's live questions and insert
- * them for the booking, inside the booking transaction. Rejects unknown
- * question ids, missing/blank answers to required questions, choice answers
- * that aren't one of the question's options, and a list of answers to a
- * question that takes one. Answers to questions the event doesn't (any longer)
- * ask are rejected rather than silently dropped so the client learns its
- * question list is stale. Multi-select answers are stored as one text value
- * (see normaliseAnswer).
- */
-export async function saveRegistrationAnswers(
-  tx: Tx,
-  eventId: string,
-  bookingId: string,
-  answers: RegistrationAnswerInput[],
-): Promise<void> {
-  const questions = await listQuestions(tx, eventId);
-  if (questions.length === 0 && answers.length === 0) return;
+/** The parts of a question that decide whether an answer to it is valid. */
+export type AnswerableQuestion = Pick<
+  EventRegistrationQuestion,
+  'id' | 'label' | 'type' | 'required' | 'options'
+>;
 
+/**
+ * Check submitted answers against the questions asked, and return the answered
+ * ones in question order. Rejects unknown question ids, missing/blank answers
+ * to required questions, choice answers that aren't one of the question's
+ * options, and a list of answers to a question that takes one. Answers to
+ * questions the event doesn't (any longer) ask are rejected rather than
+ * silently dropped so the client learns its question list is stale.
+ * Multi-select answers become one text value (see normaliseAnswer).
+ */
+export function checkAnswers(
+  questions: AnswerableQuestion[],
+  answers: RegistrationAnswerInput[],
+): { questionId: string; label: string; answer: string }[] {
   const byId = new Map(questions.map((q) => [q.id, q]));
   const answerByQuestion = new Map<string, string>();
   for (const a of answers) {
@@ -156,14 +156,29 @@ export async function saveRegistrationAnswers(
     }
   }
 
-  const values = questions
+  return questions
     .filter((q) => (answerByQuestion.get(q.id) ?? '') !== '')
-    .map((q) => ({
-      bookingId,
-      questionId: q.id,
-      questionLabel: q.label,
-      answer: answerByQuestion.get(q.id)!,
-    }));
+    .map((q) => ({ questionId: q.id, label: q.label, answer: answerByQuestion.get(q.id)! }));
+}
+
+/**
+ * Validate a consumer's answers against the event's live questions (see
+ * checkAnswers) and insert them for the booking, inside the booking
+ * transaction.
+ */
+export async function saveRegistrationAnswers(
+  tx: Tx,
+  eventId: string,
+  bookingId: string,
+  answers: RegistrationAnswerInput[],
+): Promise<void> {
+  const questions = await listQuestions(tx, eventId);
+  const values = checkAnswers(questions, answers).map((a) => ({
+    bookingId,
+    questionId: a.questionId,
+    questionLabel: a.label,
+    answer: a.answer,
+  }));
   if (values.length > 0) {
     await tx.insert(eventRegistrationAnswers).values(values);
   }
@@ -176,7 +191,7 @@ export async function saveRegistrationAnswers(
  * deduplicated in option order. '' means "not answered", which the required
  * check in saveRegistrationAnswers then rejects.
  */
-function normaliseAnswer(q: EventRegistrationQuestion, raw: string | string[]): string {
+function normaliseAnswer(q: AnswerableQuestion, raw: string | string[]): string {
   // The route de-duplicates options on write; the Set only guards rows
   // created before it did.
   const options = [...new Set(q.options ?? [])];

@@ -13,6 +13,23 @@ import {
 } from '@/lib/events/questions';
 
 
+/** What the editor says, for the moment its questions are asked. */
+export interface QuestionsCopy {
+  title: string;
+  empty: string;
+  collected: string;
+  placeholder: string;
+}
+
+const REGISTRATION_COPY: QuestionsCopy = {
+  title: 'Registration questions',
+  empty:
+    'Optional — ask attendees for anything extra you need (e.g. T-shirt size, dietary restrictions). Answers are collected when they book.',
+  collected:
+    'every registration comes with the booker’s name, email and phone number from their Circls account, so there’s no need to ask for them here.',
+  placeholder: 'e.g. What is your T-shirt size?',
+};
+
 /**
  * Registration-questions builder: the organiser's custom questions consumers
  * answer when booking the event ("T-shirt size?", "Dietary restrictions?").
@@ -24,10 +41,12 @@ export function EventQuestionsEditor({
   value,
   onChange,
   disabled,
+  copy = REGISTRATION_COPY,
 }: {
   value: QuestionDraft[];
   onChange: (next: QuestionDraft[]) => void;
   disabled?: boolean;
+  copy?: QuestionsCopy;
 }) {
   function update(i: number, patch: Partial<QuestionDraft>) {
     onChange(value.map((q, j) => (j === i ? { ...q, ...patch } : q)));
@@ -43,18 +62,13 @@ export function EventQuestionsEditor({
   return (
     <div className="flex flex-col gap-3">
       <label className="text-xs font-medium uppercase tracking-wide text-[#475569]">
-        Registration questions
+        {copy.title}
       </label>
       {value.length === 0 && (
-        <p className="text-xs text-slate-400">
-          Optional — ask attendees for anything extra you need (e.g. T-shirt size, dietary
-          restrictions). Answers are collected when they book.
-        </p>
+        <p className="text-xs text-slate-400">{copy.empty}</p>
       )}
       <p className="rounded-[var(--radius)] bg-slate-50 px-3 py-2 text-xs text-slate-600">
-        <span className="font-semibold text-slate-700">Already collected:</span> every
-        registration comes with the booker&apos;s name, email and phone number from their
-        Circls account, so there&apos;s no need to ask for them here.
+        <span className="font-semibold text-slate-700">Already collected:</span> {copy.collected}
       </p>
       {value.map((q, i) => (
         <div
@@ -64,6 +78,7 @@ export function EventQuestionsEditor({
           <div className="sm:col-span-7">
             <QuestionLabelInput
               value={q.label}
+              placeholder={copy.placeholder}
               disabled={disabled}
               onChange={(label) => update(i, { label })}
             />
@@ -168,10 +183,12 @@ export function EventQuestionsEditor({
  */
 function QuestionLabelInput({
   value,
+  placeholder,
   onChange,
   disabled,
 }: {
   value: string;
+  placeholder: string;
   onChange: (label: string) => void;
   disabled?: boolean;
 }) {
@@ -180,7 +197,7 @@ function QuestionLabelInput({
   return (
     <Input
       label="Question"
-      placeholder="e.g. What is your T-shirt size?"
+      placeholder={placeholder}
       value={value}
       disabled={disabled}
       onFocus={() => setEditing(true)}

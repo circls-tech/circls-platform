@@ -189,6 +189,23 @@ export interface PublicEventQuestion {
   options: string[] | null;
 }
 
+/** The visitor's own application to attend an event. */
+export interface MyEventApplication {
+  id: string;
+  status: 'pending' | 'approved' | 'declined';
+  answers: { questionId: string; label: string; answer: string }[];
+  /** ISO-8601 */
+  createdAt: string;
+  decidedAt: string | null;
+}
+
+export interface MyEventApplicationResult {
+  /** Null when they haven't applied. */
+  application: MyEventApplication | null;
+  /** The event with its tickets, once approved; null until then. */
+  event: PublicEventWithVenue | null;
+}
+
 export interface PublicEvent {
   id: string;
   tenantId: string;
@@ -206,8 +223,14 @@ export interface PublicEvent {
   status: 'published';
   /** Consumer discovery/entry mode. `unlisted` events never appear in lists. */
   visibility: 'public' | 'unlisted' | 'access_code';
-  /** True for an access_code event until the right code is presented — tiers
-   *  stay [] and booking is refused server-side. */
+  /** Into an access_code event: with the organiser's code, or by applying and
+   *  being approved. Absent from an older API: by code. */
+  entryMode?: 'code' | 'application';
+  /** Asked when applying to attend; [] when the event takes no applications. */
+  applicationQuestions?: PublicEventQuestion[];
+  /** True for an access_code event until the right code is presented or the
+   *  visitor's application is approved — tiers stay [] and booking is refused
+   *  server-side. */
   locked: boolean;
   /** Owning-org summary (PR #108). */
   brand: Brand;

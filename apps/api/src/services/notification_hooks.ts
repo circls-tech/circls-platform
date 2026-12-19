@@ -14,6 +14,8 @@
  */
 import { logger } from '../lib/logger.js';
 import {
+  notifyApplicationDecided,
+  notifyApplicationReceived,
   notifyBookingCancelled,
   notifyBookingConfirmed,
   notifyBookingRefunded,
@@ -87,6 +89,24 @@ export async function onQuestionReplied(threadId: string, messageId: string): Pr
     await notifyQuestionReplied(threadId, messageId);
   } catch (err) {
     logger.warn({ err, threadId, messageId }, 'on_question_replied_hook_failed');
+  }
+}
+
+/** Call after someone applies to attend an event. Emails the org. Never throws. */
+export async function onApplicationReceived(applicationId: string): Promise<void> {
+  try {
+    await notifyApplicationReceived(applicationId);
+  } catch (err) {
+    logger.warn({ err, applicationId }, 'on_application_received_hook_failed');
+  }
+}
+
+/** Call after an application is approved or declined. Emails the applicant. Never throws. */
+export async function onApplicationDecided(applicationId: string): Promise<void> {
+  try {
+    await notifyApplicationDecided(applicationId);
+  } catch (err) {
+    logger.warn({ err, applicationId }, 'on_application_decided_hook_failed');
   }
 }
 

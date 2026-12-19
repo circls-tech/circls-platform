@@ -31,7 +31,7 @@ import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { getNotifications, type DispatchInput } from '../lib/notifications/index.js';
 import type { NotificationChannel } from '../lib/notifications/templates.js';
-import { firstName } from '../lib/notifications/email_format.js';
+import { firstName, formatWhen } from '../lib/notifications/email_format.js';
 import { partnerPortalUrl } from '../lib/notifications/partner_links.js';
 import {
   basePayload,
@@ -131,6 +131,7 @@ export interface PartnerRecipient {
  */
 export function partnerEmailKind(templateKey: string): keyof TenantEmailPrefs | null {
   if (templateKey === 'partner.booking_confirmed') return 'booking';
+  if (templateKey === 'application.received') return 'booking';
   if (templateKey === 'listing.approved' || templateKey === 'listing.rejected') return 'listing';
   if (templateKey === 'partner.membership_ended') return 'membership';
   return null;
@@ -588,6 +589,98 @@ export async function notifyCirclsSupportRequested(grantId: string): Promise<voi
 // ── Questions threads (design doc 2026-07-18) ────────────────────────────────
 
 const QUESTION_EXCERPT_LEN = 280;
+
+// ── Applications to attend an event ───────────────────────────────────────────
+
+interface ApplicationContext {
+  tenantId: string;
+  tenantName: string;
+  eventId: string;
+  eventName: string;
+  when: string;
+  userId: string;
+  status: string;
+  applicantName: string | null;
+  applicantEmail: string | null;
+  answers: { label: string; answer: string }[];
+}
+
+async function loadApplication(applicationId: string): Promise<ApplicationContext | null> {
+  const rows = (await db.execute<Record<string, unknown>>(sql`
+    select a.tenant_id, a.event_id, a.user_id, a.status, a.answers::text as answers,
+           tn.name as tenant_name, e.name as event_name, e.starts_at,
+           coalesce(v.tz_name, e.tz_name, 'Asia/Kolkata') as tz,
+           u.display_name, u.email
+      from event_applications a
+      join events e on e.id = a.event_id
+      join tenants tn on tn.id = a.tenant_id
+      join users u on u.id = a.user_id
+      left join venues v on v.id = e.venue_id
+     where a.id = ${applicationId}
+     limit 1
+  `)) as unknown as Record<string, unknown>[];
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    tenantId: r['tenant_id'] as string,
+    tenantName: r['tenant_name'] as string,
+    eventId: r['event_id'] as string,
+    eventName: r['event_name'] as string,
+    when: r['starts_at']
+      ? formatWhen(new Date(r['starts_at'] as string), null, r['tz'] as string)
+      : 'Date to be announced',
+    userId: r['user_id'] as string,
+    status: r['status'] as string,
+    applicantName: (r['display_name'] as string | null) ?? null,
+    applicantEmail: (r['email'] as string | null) ?? null,
+    answers: JSON.parse(r['answers'] as string) as { label: string; answer: string }[],
+  };
+}
+
+/**
+ * Tell the org that someone applied to attend its event, with their answers.
+ * Governed by the same setting as new bookings; queued, so the applicant
+ * doesn't wait on one send per owner.
+ */
+export async function notifyApplicationReceived(applicationId: string): Promise<void> {
+  const a = await loadApplication(applicationId);
+  if (!a) return;
+  await notifyPartner(
+    a.tenantId,
+    'application.received',
+    {
+      applicantName: a.applicantName ?? 'Someone',
+      eventName: a.eventName,
+      when: a.when,
+      answers: a.answers.map((x) => `${x.label}\n${x.answer}\n\n`).join(''),
+      portalUrl: partnerPortalUrl(a.tenantId, `/events/${a.eventId}`),
+    },
+    { queue: true },
+  );
+}
+
+/** Tell the applicant the organiser's answer. Skipped when they have no email. */
+export async function notifyApplicationDecided(applicationId: string): Promise<void> {
+  const a = await loadApplication(applicationId);
+  if (!a || a.status === 'pending' || !a.applicantEmail || !isEmail(a.applicantEmail)) return;
+  await safeDispatch({
+    tenantId: a.tenantId,
+    userId: a.userId,
+    channel: 'email' as NotificationChannel,
+    recipient: a.applicantEmail,
+    templateKey: a.status === 'approved' ? 'application.approved' : 'application.declined',
+    payload: {
+      customerName: firstName(a.applicantName, 'there'),
+      tenantName: a.tenantName,
+      eventName: a.eventName,
+      when: a.when,
+      // Declined: the event is closed to them, so point at the others.
+      link: `${env.CONSUMER_BASE_URL}/events${a.status === 'approved' ? `/${a.eventId}` : ''}`,
+    },
+    // A bulk decision sends many at once.
+    queue: true,
+  });
+}
 
 /**
  * Email the org that owns a question thread about one of the asker's

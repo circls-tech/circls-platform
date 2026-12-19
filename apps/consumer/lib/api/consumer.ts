@@ -9,6 +9,8 @@ import type {
   MembershipPurchaseResult,
   MyBooking,
   MyBookingDetail,
+  MyEventApplication,
+  MyEventApplicationResult,
   TicketSharePreview,
   MyProfile,
   PostBookingRedirect,
@@ -284,6 +286,33 @@ export interface BookEventInput {
   answers?: { questionId: string; answer: string | string[] }[];
   /** Extras bought with the tickets. */
   addOns?: { addOnId: string; quantity: number }[];
+}
+
+/** The visitor's application to an event and, once approved, the unlocked event. */
+export function useMyEventApplication(eventId: string, opts: { enabled: boolean }) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['my-event-application', eventId, user?.uid],
+    queryFn: () =>
+      apiFetch<MyEventApplicationResult>(`/v1/consumer/me/events/${eventId}/application`),
+    enabled: Boolean(user) && Boolean(eventId) && opts.enabled,
+  });
+}
+
+export function useApplyToEvent(eventId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (answers: NonNullable<BookEventInput['answers']>) =>
+      apiFetch<MyEventApplication>(`/v1/consumer/events/${eventId}/applications`, {
+        method: 'POST',
+        body: JSON.stringify({ answers }),
+      }),
+    // Also after a refusal: "already applied", or questions changed meanwhile.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['my-event-application', eventId] });
+      void qc.invalidateQueries({ queryKey: ['event', eventId] });
+    },
+  });
 }
 
 export function useBookEvent() {

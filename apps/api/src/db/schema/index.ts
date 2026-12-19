@@ -43,6 +43,8 @@ export * from './user_blocks.js';
 // Custom per-event registration questions + consumer answers.
 export * from './event_registration_questions.js';
 export * from './event_registration_answers.js';
+// Applications to attend an invite-only event.
+export * from './event_applications.js';
 // Admin-approved edits to published events.
 export * from './event_change_requests.js';
 // Platform-wide runtime settings (e.g. the INR payment gateway switch).

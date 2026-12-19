@@ -14,9 +14,13 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function ContactDetailsForm({
   initialName,
   initialEmail,
+  intro = 'Before your first booking, tell us who to put it under. We’ll use this for receipts and booking updates — you’ll only do this once.',
+  submitLabel = 'Continue to payment',
 }: {
   initialName: string;
   initialEmail: string;
+  intro?: string;
+  submitLabel?: string;
 }) {
   const updateProfile = useUpdateMyProfile();
   const [name, setName] = useState(initialName);
@@ -45,8 +49,7 @@ export function ContactDetailsForm({
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-[var(--color-text-secondary)]">
-        Before your first booking, tell us who to put it under. We’ll use this for
-        receipts and booking updates — you’ll only do this once.
+        {intro}
       </p>
       <Input
         label="Full name"
@@ -67,7 +70,7 @@ export function ContactDetailsForm({
       />
       {errors.submit && <p className="text-xs font-semibold text-petal-red">{errors.submit}</p>}
       <Button className="mt-1" onClick={onContinue} loading={updateProfile.isPending}>
-        Continue to payment
+        {submitLabel}
       </Button>
     </div>
   );

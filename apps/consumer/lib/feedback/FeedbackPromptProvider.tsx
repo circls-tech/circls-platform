@@ -1,4 +1,5 @@
 'use client';
+import { anyOverlayOpen } from '@/lib/ui/overlay_stack';
 import { usePathname } from 'next/navigation';
 import { type ReactNode, useEffect, useState } from 'react';
 import { ApiError } from '@/lib/api/client';
@@ -144,13 +145,18 @@ export function FeedbackPromptProvider({ children }: { children: ReactNode }) {
   }, [handled, open, live?.key]);
 
   // Ratings and the poll open by themselves, a moment after the page settles;
-  // never on quiet pages.
+  // never on quiet pages, and never over something already open (a form being
+  // filled in): that waits its turn.
   const quiet = QUIET_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const modalKind = prompt != null && prompt.kind !== 'site_feedback';
   useEffect(() => {
     if (!modalKind || handled || quiet) return;
-    const t = setTimeout(() => setOpen(true), OPEN_DELAY_MS);
-    return () => clearTimeout(t);
+    const t = setInterval(() => {
+      if (anyOverlayOpen()) return;
+      clearInterval(t);
+      setOpen(true);
+    }, OPEN_DELAY_MS);
+    return () => clearInterval(t);
   }, [modalKind, prompt?.key, handled, quiet]);
   const nudge =
     prompt?.kind === 'site_feedback' && !handled && !open && !quiet && nudgePath(pathname);

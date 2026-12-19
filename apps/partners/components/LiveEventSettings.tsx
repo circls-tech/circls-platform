@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import type {
+  ApplicationQuestion,
+  EventEntryMode,
   EventQuestion,
   EventTier,
   EventVisibility,
@@ -26,9 +28,9 @@ import {
   sameRedirect,
 } from './PostBookingRedirectEditor';
 import {
-  ACCESS_CODE_MIN_LENGTH,
   EventVisibilityField,
   visibilityFromApi,
+  visibilityProblem,
   visibilityToPayload,
   type VisibilityDraft,
 } from './EventVisibilityField';
@@ -53,6 +55,8 @@ export function LiveEventSettings({
   questions,
   visibility,
   accessCode,
+  entryMode,
+  applicationQuestions,
   onSave,
   saving,
   readOnly = false,
@@ -65,6 +69,8 @@ export function LiveEventSettings({
   questions: EventQuestion[];
   visibility: EventVisibility;
   accessCode: string | null;
+  entryMode: EventEntryMode;
+  applicationQuestions: ApplicationQuestion[];
   onSave: (
     input: Pick<
       UpdateEventInput,
@@ -76,6 +82,8 @@ export function LiveEventSettings({
       | 'questions'
       | 'visibility'
       | 'accessCode'
+      | 'entryMode'
+      | 'applicationQuestions'
     >,
   ) => Promise<void>;
   saving: boolean;
@@ -94,7 +102,7 @@ export function LiveEventSettings({
     questions.map(questionDraftFromApi),
   );
   const [visDraft, setVisDraft] = useState<VisibilityDraft>(() =>
-    visibilityFromApi({ visibility, accessCode }),
+    visibilityFromApi({ visibility, accessCode, entryMode, applicationQuestions }),
   );
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -115,7 +123,13 @@ export function LiveEventSettings({
     JSON.stringify(questionsToPayload(questionDrafts)) !==
     JSON.stringify(questionsToPayload(questions.map(questionDraftFromApi)));
   const visPayload = visibilityToPayload(visDraft);
-  const visChanged = visPayload.visibility !== visibility || visPayload.accessCode !== accessCode;
+  const visChanged =
+    JSON.stringify(visPayload) !==
+    JSON.stringify(
+      visibilityToPayload(
+        visibilityFromApi({ visibility, accessCode, entryMode, applicationQuestions }),
+      ),
+    );
   const dirty =
     capacityChanges.length > 0 ||
     limitChanged ||
@@ -136,8 +150,9 @@ export function LiveEventSettings({
       setError('Enter a full http:// or https:// link for the after-booking step.');
       return;
     }
-    if (visChanged && visDraft.visibility === 'access_code' && visDraft.accessCode.trim().length < ACCESS_CODE_MIN_LENGTH) {
-      setError('Enter an access code of at least 6 characters (or generate one).');
+    const visibilityErr = visChanged ? visibilityProblem(visDraft) : null;
+    if (visibilityErr) {
+      setError(visibilityErr);
       return;
     }
     try {
@@ -167,8 +182,8 @@ export function LiveEventSettings({
           These can change while the event is live, without review. Capacity can only go up (or blank
           for unlimited) and the per-customer limit only affects future purchases — tickets people
           already hold are never touched. Editing a question mid-event keeps the answers people
-          already gave under the old wording. Visibility and the access code only decide who can
-          find and book from now on. A changed after-booking link applies
+          already gave under the old wording. Visibility, the access code and applications only
+          decide who can find and book from now on. A changed after-booking link applies
           to new bookings; people who already booked keep seeing it on their
           booking page.
         </p>

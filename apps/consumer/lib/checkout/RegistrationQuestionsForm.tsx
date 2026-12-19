@@ -28,12 +28,16 @@ function labelText(q: PublicEventQuestion): string {
  * handed back to CheckoutModal which sends them with the booking. Free-text
  * and single-choice questions hold a string; multi-select questions hold the
  * ticked options. Every question is wrapped in the shared Field chrome so the
- * three kinds read alike and errors are announced.
+ * three kinds read alike and errors are announced. Also the form for applying
+ * to attend an event (ApplyToAttend), which sets its own wording.
  */
 export function RegistrationQuestionsForm({
   questions,
   initial,
   serverError,
+  intro = 'The organiser needs a few details for this event.',
+  submitLabel = 'Continue',
+  submitting = false,
   onSubmit,
 }: {
   questions: PublicEventQuestion[];
@@ -41,6 +45,9 @@ export function RegistrationQuestionsForm({
   initial?: RegistrationAnswers;
   /** A rejection from the booking call, shown until the form is resubmitted. */
   serverError?: string | null;
+  intro?: string;
+  submitLabel?: string;
+  submitting?: boolean;
   onSubmit: (answers: RegistrationAnswers) => void;
 }) {
   const [values, setValues] = useState<RegistrationAnswers>(initial ?? {});
@@ -76,7 +83,7 @@ export function RegistrationQuestionsForm({
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-[var(--color-text-secondary)]">
-        The organiser needs a few details for this event.
+        {intro}
       </p>
       {serverError && <p className="text-xs font-semibold text-petal-red">{serverError}</p>}
       {questions.map((q) => {
@@ -143,8 +150,8 @@ export function RegistrationQuestionsForm({
           />
         );
       })}
-      <Button className="mt-1" onClick={onContinue}>
-        Continue
+      <Button className="mt-1" onClick={onContinue} loading={submitting}>
+        {submitLabel}
       </Button>
     </div>
   );

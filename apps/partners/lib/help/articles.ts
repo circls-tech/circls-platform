@@ -96,7 +96,7 @@ export const HELP_ARTICLES: HelpArticleMeta[] = [
     title: 'Creating and publishing events',
     category: 'Events',
     summary:
-      'How to create one-off or weekly recurring events, duplicate a past one, add photos (choosing the cover and its listing crop), define ticket tiers (name, price, capacity, their own times), split an event into sub-events customers pick from as tabs, sell add-ons like shoe or racquet rental, control visibility (public, private link, or access code), get them approved for the consumer portal, and fix and resubmit one Circls rejected.',
+      'How to create one-off or weekly recurring events, duplicate a past one, add photos (choosing the cover and its listing crop), define ticket tiers (name, price, capacity, their own times), split an event into sub-events customers pick from as tabs, sell add-ons like shoe or racquet rental, control visibility (public, private link, or invite only with an access code or by letting people apply), get them approved for the consumer portal, and fix and resubmit one Circls rejected.',
     order: 5,
   },
   {

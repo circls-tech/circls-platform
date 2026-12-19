@@ -35,6 +35,7 @@ import {
 } from '@/lib/events/location';
 import { EventLocationField } from '@/components/EventLocationField';
 import { EventImages } from '@/components/EventImages';
+import { EventApplications } from '@/components/EventApplications';
 import { EventRegistrations } from '@/components/EventRegistrations';
 import { ReceptionButton } from '@/components/ReceptionButton';
 import {
@@ -67,11 +68,11 @@ import { ListingPreviewModal } from '@/components/ListingPreviewModal';
 import { RejectionNotice } from '@/components/RejectionNotice';
 import { describeRefusal, missingCopy } from '@/lib/listings/missing';
 import {
-  ACCESS_CODE_MIN_LENGTH,
   EventVisibilityField,
   emptyVisibility,
   visibilityFromApi,
   visibilityLabel,
+  visibilityProblem,
   visibilityToPayload,
   type VisibilityDraft,
 } from '@/components/EventVisibilityField';
@@ -315,11 +316,9 @@ export default function OrgEventDetailPage() {
       setErrorMsg('Give every choice question at least 2 options.');
       return;
     }
-    if (
-      visibilityDraft.visibility === 'access_code' &&
-      visibilityDraft.accessCode.trim().length < ACCESS_CODE_MIN_LENGTH
-    ) {
-      setErrorMsg('Enter an access code of at least 6 characters (or generate one).');
+    const visibilityErr = visibilityProblem(visibilityDraft);
+    if (visibilityErr) {
+      setErrorMsg(visibilityErr);
       return;
     }
     if (redirect && redirect.url.trim() && !isValidRedirectUrl(redirect.url)) {
@@ -427,9 +426,9 @@ export default function OrgEventDetailPage() {
 
       {ev && (
         <>
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h1 className="font-[family-name:var(--font-display)] text-2xl font-extrabold tracking-tight text-[#17151D]">{ev.name}</h1>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {ev.seriesId && (
                 <Badge tone="neutral" label={`Recurring · ${series?.events.length ?? '…'} dates`} />
               )}
@@ -525,6 +524,9 @@ export default function OrgEventDetailPage() {
                   </dt>
                   <dd className="mt-1 text-sm text-slate-700">
                     {visibilityLabel(ev.visibility)}
+                    {ev.visibility === 'access_code' &&
+                      ev.entryMode === 'application' &&
+                      ' · people apply to attend'}
                     {ev.visibility === 'access_code' && ev.accessCode && (
                       <>
                         {' · code '}
@@ -536,7 +538,12 @@ export default function OrgEventDetailPage() {
                   </dd>
                 </div>
                 <div className="sm:col-span-2">
-                  <EventShareLink eventId={ev.id} status={ev.status} visibility={ev.visibility} />
+                  <EventShareLink
+                    eventId={ev.id}
+                    status={ev.status}
+                    visibility={ev.visibility}
+                    entryMode={ev.entryMode}
+                  />
                 </div>
                 <div>
                   <dt className="text-xs font-medium uppercase tracking-wide text-[#475569]">
@@ -707,6 +714,18 @@ export default function OrgEventDetailPage() {
             </Card>
           )}
 
+          {!editing && ev.status !== 'draft' && (
+            <EventApplications
+              tenantId={tenantId}
+              eventId={eventId}
+              open={ev.visibility === 'access_code' && ev.entryMode === 'application'}
+              live={ev.status === 'published'}
+              questions={ev.applicationQuestions ?? []}
+              canDecide={canWrite}
+              fmt={(iso) => fmt(iso, effectiveTz)}
+            />
+          )}
+
           {!editing && canWrite && (ev.status === 'published' || ev.status === 'pending_review') && ev.tiers.length > 0 && (
             <Card
               title="Tier order and sub-events"
@@ -728,6 +747,8 @@ export default function OrgEventDetailPage() {
                 questions={ev.questions}
                 visibility={ev.visibility}
                 accessCode={ev.accessCode}
+                entryMode={ev.entryMode ?? 'code'}
+                applicationQuestions={ev.applicationQuestions ?? []}
                 saving={update.isPending}
                 readOnly={!canWrite}
                 onSave={async (input) => {
