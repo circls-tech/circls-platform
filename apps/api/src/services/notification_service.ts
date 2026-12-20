@@ -654,6 +654,9 @@ export async function notifyApplicationReceived(applicationId: string): Promise<
       when: a.when,
       answers: a.answers.map((x) => `${x.label}\n${x.answer}\n\n`).join(''),
       portalUrl: partnerPortalUrl(a.tenantId, `/events/${a.eventId}`),
+      // The rows are the organiser's, so this is how deleting an account finds
+      // the copies of that person's name and answers (deleteMyAccount).
+      applicantUserId: a.userId,
     },
     { queue: true },
   );

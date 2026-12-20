@@ -2372,6 +2372,17 @@ export async function deleteMyAccount(
         .update(notifications)
         .set({ recipient: REDACTED, payload: {} })
         .where(eq(notifications.userId, row.id));
+      // An organiser's "someone applied" email carries the applicant's name and
+      // answers: emptied too, and not sent if it is still waiting.
+      const aboutTheirApplications = and(
+        eq(notifications.templateKey, 'application.received'),
+        sql`${notifications.payload}->>'applicantUserId' = ${row.id}`,
+      );
+      await tx
+        .update(notifications)
+        .set({ status: 'skipped' })
+        .where(and(aboutTheirApplications, eq(notifications.status, 'pending')));
+      await tx.update(notifications).set({ payload: {} }).where(aboutTheirApplications);
 
       // firebase_uid is deliberately KEPT: it is what lets the login path
       // recognise this tombstone and refuse it (401 `account_deleted`) instead

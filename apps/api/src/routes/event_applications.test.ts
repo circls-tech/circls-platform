@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // Apply to attend: an invite-only event people apply to instead of using a
@@ -279,7 +279,23 @@ describe.skipIf(!runIntegration)('applications to attend an event', () => {
 
   it('forgets an applicant who deletes their account', async () => {
     const { deleteMyAccount } = await import('../services/consumer_service.js');
+    const aboutApplicants = () =>
+      db
+        .select({ status: notifications.status, payload: notifications.payload })
+        .from(notifications)
+        .where(
+          and(eq(notifications.tenantId, tenantId), eq(notifications.templateKey, 'application.received')),
+        );
+    const before = await aboutApplicants();
+    expect(JSON.stringify(before)).toContain('ben');
     await deleteMyAccount(`fbuid_ben_ea_${RUN}`);
+    // The organiser's copy of the answers goes too, and isn't sent if waiting;
+    // other people's stay.
+    const after = await aboutApplicants();
+    expect(after).toHaveLength(before.length);
+    expect(JSON.stringify(after)).not.toContain('ben');
+    expect(after.filter((n) => n.status === 'skipped')).toEqual([{ status: 'skipped', payload: {} }]);
+    expect(after.some((n) => (n.payload as { applicantName?: string }).applicantName === 'ana')).toBe(true);
     const left = await db
       .select()
       .from(eventApplications)
