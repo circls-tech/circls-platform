@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { PublicVenue } from '@/lib/api/types';
+import type { PublicEventWithVenue, PublicVenue } from '@/lib/api/types';
 import {
   cityOf,
   countryForCity,
   countryOf,
   derivePlaces,
   eventInRange,
+  eventToLocatable,
   haversineKm,
   inArea,
   inCountry,
@@ -352,6 +353,39 @@ describe('eventInRange', () => {
     const whitefield = ev({ locLat: 12.97, locLng: 77.75 });
     expect(eventInRange(whitefield, { city: null, country: null, coords: me }, 5)).toBe(false);
     expect(eventInRange(whitefield, { city: null, country: null, coords: me }, 50)).toBe(true);
+  });
+});
+
+describe('browseCity (a small place near a big city)', () => {
+  const nagpur = venue({ lat: 21.1458, lng: 79.0882, address: { city: 'Nagpur', country: 'India' } });
+  const virliVenue = {
+    ...venue({ lat: 20.85, lng: 79.05, address: { city: 'Virli', country: 'India' } }),
+    browseCity: 'Nagpur',
+  };
+  const virliEvent = {
+    locLat: 20.85,
+    locLng: 79.05,
+    locAddressJson: { city: 'Virli', country: 'India' },
+    browseCity: 'Nagpur',
+  } as unknown as PublicEventWithVenue;
+  const picked = { city: 'Nagpur', country: 'India', coords: null };
+
+  it('lists only the big city in the picker', () => {
+    const cities = derivePlaces([nagpur, virliVenue].map(venueToLocatable).concat(eventToLocatable(virliEvent)));
+    expect(cities.map((c) => [c.city, c.count])).toEqual([['Nagpur', 3]]);
+  });
+
+  it('shows the small place when the big city is picked', () => {
+    expect(venuesForArea([nagpur, virliVenue], picked)).toHaveLength(2);
+    expect(eventInRange(virliEvent, picked)).toBe(true);
+    expect(membershipInArea({ city: 'Virli', browseCity: 'Nagpur', country: 'India' }, picked)).toBe(true);
+  });
+
+  it('shows its event to someone located on the far side of the city', () => {
+    // ~55 km north of the event, but still in Nagpur's selection.
+    const coords = { lat: 21.35, lng: 79.1 };
+    expect(eventInRange(virliEvent, { ...picked, coords })).toBe(true);
+    expect(eventInRange(virliEvent, { city: null, country: 'India', coords })).toBe(false);
   });
 });
 

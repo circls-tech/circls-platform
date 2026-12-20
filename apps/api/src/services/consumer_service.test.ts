@@ -376,12 +376,14 @@ describe.skipIf(!runIntegration)('listPublicMemberships (venue scope enrichment)
     // Venue-scoped plans carry their venue's city + coordinates (for the
     // consumer city filter and "near you" radius).
     expect(scoped.city).toBe('Nagpur');
+    expect(scoped.browseCity).toBe('Nagpur');
     expect(scoped.lat).toBeCloseTo(21.1458, 4);
     expect(scoped.lng).toBeCloseTo(79.0882, 4);
     expect(wide.venueId).toBeNull();
     expect(wide.scopeName).toBe(`VScope Brand ${tag}`);
     expect(wide.venueTags).toEqual([]);
     expect(wide.city).toBeNull();
+    expect(wide.browseCity).toBeNull();
     expect(wide.lat).toBeNull();
     expect(wide.lng).toBeNull();
   });

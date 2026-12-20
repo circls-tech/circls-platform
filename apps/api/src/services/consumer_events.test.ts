@@ -87,6 +87,30 @@ describe.skipIf(!runIntegration)('consumer org-scoped events', () => {
     expect(row!.locationName).toBe('Futala Lake amphitheatre');
   });
 
+  it('browses an event in a village near a big city under that city', async () => {
+    const addressJson = { line1: 'Farm Road', city: 'Virli', country: 'India' };
+    const [e] = await db
+      .insert(events)
+      .values({
+        tenantId,
+        venueId: null,
+        addressJson,
+        lat: 20.85,
+        lng: 79.05,
+        tzName: 'Asia/Kolkata',
+        name: 'Farm Day',
+        startsAt: new Date('2030-09-03T10:00:00Z'),
+        endsAt: new Date('2030-09-03T12:00:00Z'),
+        pricePaise: 0,
+        status: 'published',
+      })
+      .returning();
+    const row = await getPublicEventById(e!.id);
+    expect(row!.browseCity).toBe('Nagpur');
+    // The address people are sent to is untouched.
+    expect(row!.locAddressJson).toEqual(addressJson);
+  });
+
   it('keeps the post-booking redirect out of the public payloads', async () => {
     // The organiser's group invite belongs to people who booked — a browsing
     // visitor must not be able to lift it off the listing JSON.

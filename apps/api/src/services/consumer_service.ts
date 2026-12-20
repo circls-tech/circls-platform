@@ -34,6 +34,7 @@ import { venues, type Venue } from '../db/schema/venues.js';
 import { BadRequest, Conflict, Forbidden, NotFound, Unauthorized, Upstream } from '../lib/errors.js';
 import { assertNotObjectionable } from '../lib/objectionable.js';
 import { deleteFirebaseUser } from '../lib/firebase_admin.js';
+import { browseCityFor } from '../lib/geocoding/gazetteer.js';
 import { logger } from '../lib/logger.js';
 import { writeAudit } from '../lib/audit.js';
 import { myBookingsCondition, ownBookingCondition } from './booking_ownership.js';
@@ -122,10 +123,22 @@ export interface PublicVenue {
     postalCode: string | null;
     country: string | null;
   };
+  /** City the venue is browsed under: its own, or the big city it is close to
+   *  (see browseCityFor). For the location filter, never for display. */
+  browseCity: string | null;
   /** Compact owning-org summary (PR #108). */
   brand: BrandSummary;
   /** Uploaded venue photos (public R2 URLs), ordered by position; [] if none. */
   images: PublicImageRef[];
+}
+
+/** A non-blank string field of a freeform address, trimmed, or null. */
+function addressField(
+  addressJson: Record<string, unknown> | null | undefined,
+  key: string,
+): string | null {
+  const value = addressJson?.[key];
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
 function toPublicVenue(v: Venue, brand: BrandSummary, images: PublicImageRef[] = []): PublicVenue {
@@ -150,6 +163,12 @@ function toPublicVenue(v: Venue, brand: BrandSummary, images: PublicImageRef[] =
       postalCode: v.postalCode,
       country: v.country,
     },
+    browseCity: browseCityFor({
+      city: v.city ?? addressField(v.addressJson, 'city'),
+      country: v.country ?? addressField(v.addressJson, 'country'),
+      lat: v.lat,
+      lng: v.lng,
+    }),
     brand,
     images,
   };
@@ -511,6 +530,9 @@ export interface PublicEventWithVenue extends PublicEventColumns {
   locLng: number | null;
   locTzName: string;
   locAddressJson: Record<string, unknown> | null;
+  /** City the event is browsed under: its own, or the big city it is close to
+   *  (see browseCityFor). For the location filter, never for display. */
+  browseCity: string | null;
   /** Compact owning-org summary (PR #108). */
   brand: BrandSummary;
   /** Uploaded event photos (public R2 URLs), ordered by position; [] if none. */
@@ -643,28 +665,31 @@ interface EventJoinRow {
   brand: { id: string; slug: string; name: string; logoStorageKey: string | null };
 }
 
-/** What the organiser called an event's own (venue-less) location, if anything. */
-function placeNameOf(addressJson: Record<string, unknown> | null): string | null {
-  const name = addressJson?.placeName;
-  return typeof name === 'string' && name.trim() ? name.trim() : null;
-}
-
 function toPublicEvent(
   r: EventJoinRow,
   images: PublicImageRef[] = [],
   opts: { unlocked?: boolean } = {},
 ): PublicEventWithVenue {
   const isStandalone = r.e.venueId === null;
+  const locLat = isStandalone ? r.e.lat : r.venueLat;
+  const locLng = isStandalone ? r.e.lng : r.venueLng;
+  const locAddressJson = isStandalone ? (r.e.addressJson ?? null) : r.venueAddr;
   return {
     ...lockedColumns(toPublicEventColumns(r.e), Boolean(opts.unlocked)),
     venueName: r.venueName,
     venueTags: r.venueTags ?? [],
     isStandalone,
-    locationName: r.venueName ?? placeNameOf(r.e.addressJson) ?? r.tenantName,
-    locLat: isStandalone ? r.e.lat : r.venueLat,
-    locLng: isStandalone ? r.e.lng : r.venueLng,
+    locationName: r.venueName ?? addressField(r.e.addressJson, 'placeName') ?? r.tenantName,
+    locLat,
+    locLng,
     locTzName: (isStandalone ? r.e.tzName : r.venueTz) ?? 'Asia/Kolkata',
-    locAddressJson: isStandalone ? (r.e.addressJson ?? null) : r.venueAddr,
+    locAddressJson,
+    browseCity: browseCityFor({
+      city: addressField(locAddressJson, 'city'),
+      country: addressField(locAddressJson, 'country'),
+      lat: locLat,
+      lng: locLng,
+    }),
     brand: toBrandSummary(r.brand),
     images,
     tiers: [],
@@ -842,7 +867,7 @@ export async function getPublicEventById(
               id: o.id,
               startsAt: o.startsAt,
               endsAt: o.endsAt,
-              locationName: o.venueName ?? placeNameOf(o.addressJson) ?? o.tenantName,
+              locationName: o.venueName ?? addressField(o.addressJson, 'placeName') ?? o.tenantName,
             },
           ]
         : [],
@@ -993,6 +1018,9 @@ export interface PublicMembershipWithScope extends Membership {
   /** Owning venue's city for venue-scoped plans; null for tenant-wide (a
    *  brand pass isn't city-bound) or when the venue has no city on file. */
   city: string | null;
+  /** City the plan is browsed under: `city`, or the big city the venue is close
+   *  to (see browseCityFor). Null whenever `city` is. */
+  browseCity: string | null;
   /** Owning venue's coordinates for venue-scoped plans (for the consumer
    *  "near you" radius); null for tenant-wide or ungeocoded venues. */
   lat: number | null;
@@ -1102,6 +1130,9 @@ function toPublicMembership(r: MembershipJoinRow): PublicMembershipWithScope {
     venueId: r.m.venueId,
     scopeName: r.venueName ?? r.tenantName,
     city: r.m.venueId ? r.venueCity : null,
+    browseCity: r.m.venueId
+      ? browseCityFor({ city: r.venueCity, country: r.venueCountry, lat: r.venueLat, lng: r.venueLng })
+      : null,
     lat: r.m.venueId ? r.venueLat : null,
     lng: r.m.venueId ? r.venueLng : null,
     country: r.venueCountry ?? r.tenantCountry,

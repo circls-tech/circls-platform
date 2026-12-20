@@ -98,6 +98,10 @@ export interface PublicVenue {
     postalCode: string | null;
     country: string | null;
   };
+  /** City this is browsed under: its own, or the big city it is close to
+   *  (Virli → Nagpur). For the location filter, never for display. Absent from
+   *  an API that predates it. */
+  browseCity?: string | null;
   /** Owning-org summary (PR #108). */
   brand: Brand;
   /** Uploaded venue photos, ordered by position; [] when none (card falls back). */
@@ -610,6 +614,10 @@ export interface PublicEventWithVenue extends Omit<PublicEvent, 'venueId'> {
   locLng: number | null;
   locTzName: string;
   locAddressJson: Record<string, unknown> | null;
+  /** City this is browsed under: its own, or the big city it is close to
+   *  (Virli → Nagpur). For the location filter, never for display. Absent from
+   *  an API that predates it. */
+  browseCity?: string | null;
   /** Uploaded event photos, ordered by position; [] when none (card falls back). */
   images: ImageRef[];
   /** Every upcoming date of a recurring event (detail view only), soonest first. */
@@ -624,6 +632,10 @@ export interface PublicMembershipWithScope extends PublicMembership {
   /** Owning venue's city for venue-scoped plans; null for tenant-wide (a brand
    *  pass isn't city-bound) or when the venue has no city on file. */
   city: string | null;
+  /** City this is browsed under: its own, or the big city it is close to
+   *  (Virli → Nagpur). For the location filter, never for display. Absent from
+   *  an API that predates it. */
+  browseCity?: string | null;
   /** Owning venue's coordinates for venue-scoped plans (drives the "near you"
    *  radius); null for tenant-wide or ungeocoded venues. */
   lat: number | null;
