@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   COUNTRY_CENTROID,
+  browseCityFor,
   canonicalizeCity,
   findGazetteerCity,
   lookupGazetteer,
@@ -26,6 +27,37 @@ describe('normalizeCountry', () => {
     expect(normalizeCountry('Narnia')).toBeNull();
     expect(normalizeCountry('')).toBeNull();
     expect(normalizeCountry(null)).toBeNull();
+  });
+});
+
+describe('browseCityFor', () => {
+  // ~33 km south of Nagpur's centre.
+  const nearNagpur = { lat: 20.85, lng: 79.05 };
+
+  it('puts a small place near a big city under that city', () => {
+    expect(browseCityFor({ city: 'Virli', country: 'India', ...nearNagpur })).toBe('Nagpur');
+    expect(browseCityFor({ city: 'Virli', country: null, ...nearNagpur })).toBe('Nagpur');
+  });
+
+  it('keeps a place more than 50 km out', () => {
+    // Wardha is ~70 km from Nagpur.
+    expect(browseCityFor({ city: 'Wardha', country: 'India', lat: 20.7453, lng: 78.6022 })).toBe('Wardha');
+  });
+
+  it('never folds one big city into another', () => {
+    // Noida and Gurugram are both within 50 km of Delhi.
+    expect(browseCityFor({ city: 'Noida', country: 'India', lat: 28.6, lng: 77.25 })).toBe('Noida');
+    expect(browseCityFor({ city: 'Gurgaon', country: 'India', lat: 28.4595, lng: 77.0266 })).toBe('Gurgaon');
+  });
+
+  it('keeps the city when there are no coordinates or the country disagrees', () => {
+    expect(browseCityFor({ city: 'Virli', country: 'India', lat: null, lng: null })).toBe('Virli');
+    expect(browseCityFor({ city: 'Virli', country: 'USA', ...nearNagpur })).toBe('Virli');
+  });
+
+  it('is null without a city', () => {
+    expect(browseCityFor({ city: null, country: 'India', ...nearNagpur })).toBeNull();
+    expect(browseCityFor({ city: '  ', country: 'India', ...nearNagpur })).toBeNull();
   });
 });
 

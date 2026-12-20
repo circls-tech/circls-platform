@@ -62,7 +62,7 @@ export function venueToLocatable(v: PublicVenue): Locatable {
   // only in `address` with a null `addressJson`, so reading addressJson alone
   // would drop them from the location picker ("No cities available yet").
   return {
-    city: v.address.city ?? cityOf(v.addressJson),
+    city: v.browseCity ?? venueCity(v),
     country: v.address.country ?? countryOf(v.addressJson),
     lat: v.lat,
     lng: v.lng,
@@ -71,7 +71,7 @@ export function venueToLocatable(v: PublicVenue): Locatable {
 
 export function eventToLocatable(e: PublicEventWithVenue): Locatable {
   return {
-    city: cityOf(e.locAddressJson),
+    city: e.browseCity ?? cityOf(e.locAddressJson),
     country: countryOf(e.locAddressJson),
     lat: e.locLat,
     lng: e.locLng,
@@ -193,7 +193,8 @@ export function venueCountry(v: PublicVenue): string | null {
 
 /**
  * Venues for the selected area — country boundary first, then:
- * - a selected CITY is a HARD filter: only that city's venues return, and an
+ * - a selected CITY is a HARD filter: only that city's venues return (with
+ *   those in smaller places browsed under it, see `browseCity`), and an
  *   empty result means the caller shows its empty state (no country fallback).
  *   Venues without a city on file are hidden (they can't prove they're local).
  * - shared COORDS without a city (the user is outside every served city, e.g.
@@ -205,7 +206,7 @@ export function venueCountry(v: PublicVenue): string | null {
  */
 export function venuesForArea(venues: PublicVenue[], sel: AreaSelection): PublicVenue[] {
   const inSel = venues.filter((v) => matchesCountry(venueCountry(v), sel.country));
-  if (sel.city) return inSel.filter((v) => sameCity(venueCity(v), sel.city));
+  if (sel.city) return inSel.filter((v) => sameCity(v.browseCity ?? venueCity(v), sel.city));
   const coords = sel.coords ?? null;
   if (coords) {
     return inSel.filter(
@@ -227,11 +228,11 @@ export function venuesForArea(venues: PublicVenue[], sel: AreaSelection): Public
  * across the country — a brand pass isn't city-bound.
  */
 export function membershipInArea(
-  m: { city: string | null; country: string | null; lat?: number | null; lng?: number | null },
+  m: { city: string | null; browseCity?: string | null; country: string | null; lat?: number | null; lng?: number | null },
   sel: AreaSelection,
 ): boolean {
   if (!matchesCountry(m.country, sel.country)) return false;
-  if (sel.city) return m.city == null || sameCity(m.city, sel.city);
+  if (sel.city) return m.city == null || sameCity(m.browseCity ?? m.city, sel.city);
   const coords = sel.coords ?? null;
   if (coords && typeof m.lat === 'number' && typeof m.lng === 'number') {
     return haversineKm(coords, { lat: m.lat, lng: m.lng }) <= NEARBY_RADIUS_KM;
@@ -250,13 +251,20 @@ export const NEARBY_RADIUS_KM = 50;
  * without coordinates can't be distance-checked and fall back to the lenient
  * country match (we never hide untagged data). Without coords — a manual city
  * pick, or no selection at all — this is the existing country check, so picking
- * a city still shows that whole market's events.
+ * a city still shows that whole market's events. An event browsed under the
+ * selected city always shows, even from the far side of that city.
  */
 export function eventInRange(
-  e: { locLat: number | null; locLng: number | null; locAddressJson: Record<string, unknown> | null },
+  e: {
+    locLat: number | null;
+    locLng: number | null;
+    locAddressJson: Record<string, unknown> | null;
+    browseCity?: string | null;
+  },
   sel: AreaSelection,
   radiusKm: number = NEARBY_RADIUS_KM,
 ): boolean {
+  if (sameCity(e.browseCity ?? null, sel.city)) return true;
   const coords = sel.coords ?? null;
   if (coords && typeof e.locLat === 'number' && typeof e.locLng === 'number') {
     return haversineKm(coords, { lat: e.locLat, lng: e.locLng }) <= radiusKm;

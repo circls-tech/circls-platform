@@ -256,6 +256,33 @@ export function nearestGazetteerCity(point: GeoPoint): NearestCity | null {
   };
 }
 
+/** A smaller place this close to a big city's centre is browsed under that city. */
+const BROWSE_CITY_KM = 50;
+
+/**
+ * The city customers find a place under in the consumer location picker: the
+ * nearest gazetteer city within BROWSE_CITY_KM, so an event in Virli is listed
+ * under Nagpur instead of adding "Virli" to the picker. A place already in a
+ * gazetteer city keeps it (Noida doesn't become Delhi), as does one that is
+ * further out or has no coordinates. Only for browsing: the address shown to
+ * customers stays what the organiser entered.
+ */
+export function browseCityFor(place: {
+  city: string | null | undefined;
+  country: string | null | undefined;
+  lat: number | null;
+  lng: number | null;
+}): string | null {
+  const city = place.city?.trim();
+  if (!city) return null;
+  if (place.lat === null || place.lng === null) return city;
+  if (canonicalizeCity(city, place.country)) return city;
+  const near = nearestGazetteerCity({ lat: place.lat, lng: place.lng });
+  if (!near || near.distanceKm > BROWSE_CITY_KM) return city;
+  const country = normalizeCountry(place.country);
+  return country && country !== near.country ? city : near.city;
+}
+
 /**
  * Nearest-city reverse lookup — the stub geocoder's `reverse()`. The city name
  * is included only within REVERSE_CITY_KM; the country comes from the nearest
