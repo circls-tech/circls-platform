@@ -30,6 +30,7 @@ import {
   blankAddress,
   effectiveScope,
   isBlankAddress,
+  orgLocationStart,
   type AddressDraft,
   type LocationScope,
 } from '@/lib/events/location';
@@ -122,7 +123,7 @@ function isoToTzLocal(iso: string, tzName: string): string {
 export default function OrgEventDetailPage() {
   const router = useRouter();
   const { eventId } = useParams<{ eventId: string }>();
-  const { activeTenantId } = useOrg();
+  const { activeTenantId, tenants } = useOrg();
   const tenantId = activeTenantId ?? '';
   const { user } = useAuth();
   const authed = Boolean(user);
@@ -200,7 +201,10 @@ export default function OrgEventDetailPage() {
   // What the API says the event still lacks before review (the same list it
   // would refuse submission with), so the button can say so instead of failing.
   const stillNeeded = missingCopy(fixable ? ev?.missing : []);
-  const eventTz = ev?.venueId ? (currentVenue?.tzName ?? 'Asia/Kolkata') : (ev?.tzName ?? 'Asia/Kolkata');
+  // Where an address starts for this organisation; its timezone also reads the
+  // times of a draft with no location, which has no timezone to store.
+  const orgStart = orgLocationStart(tenants.find((t) => t.id === tenantId)?.country);
+  const eventTz = ev?.venueId ? (currentVenue?.tzName ?? 'Asia/Kolkata') : (ev?.tzName ?? orgStart.tz);
   // The zone times are DISPLAYED in: the event's own zone, or the portal-wide
   // viewing tz when the user overrides it from the top bar.
   const effectiveTz = resolveTz(eventTz);
@@ -211,11 +215,12 @@ export default function OrgEventDetailPage() {
   // Timezone the datetime-local inputs are interpreted in: a chosen venue's tz,
   // or the timezone of the event's own address. Derived so it follows the venue selector live.
   const selectedEditVenue = venueChoice ? venues?.find((v) => v.id === venueChoice) : undefined;
-  const editTz = scope === 'standalone' ? address.tz : (selectedEditVenue?.tzName ?? 'Asia/Kolkata');
+  const editTz = (scope === 'venue' ? selectedEditVenue?.tzName : undefined) ?? address.tz;
 
   // A venue event's times are read on its venue's clock, known once the
-  // venues have loaded; editing before would read them as IST.
-  const tzKnown = !ev?.venueId || Boolean(currentVenue);
+  // venues have loaded, and those of a draft with no timezone on its
+  // organisation's; editing before would read them as IST.
+  const tzKnown = ev?.venueId ? Boolean(currentVenue) : Boolean(ev?.tzName) || tenants.length > 0;
 
   function startEdit() {
     if (!ev || !tzKnown) return;
@@ -238,7 +243,7 @@ export default function OrgEventDetailPage() {
     // A draft with no location yet opens on the venues, like a new event.
     setScope(!ev.venueId && ev.addressJson ? 'standalone' : 'venue');
     setVenueChoice(ev.venueId ?? '');
-    setAddress(addressDraftFromApi(ev));
+    setAddress(ev.addressJson ? addressDraftFromApi(ev) : blankAddress({ country: orgStart.country, tz }));
     setErrorMsg(null);
     setEditing(true);
   }

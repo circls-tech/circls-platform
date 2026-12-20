@@ -15,6 +15,7 @@ vi.mock('../lib/firebase_admin.js', () => ({
 
 const { closeDb, db } = await import('../db/client.js');
 const { buildServer } = await import('../server.js');
+const { getGeocoder } = await import('../lib/geocoding/index.js');
 
 const runIntegration = Boolean(process.env.RUN_INTEGRATION);
 const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
@@ -180,6 +181,81 @@ describe.skipIf(!runIntegration)('tenant event routes', () => {
     });
     expect(submit.statusCode).toBe(409);
     expect((submit.json() as { error: { details: { missing: string[] } } }).error.details.missing).toEqual(['location']);
+  });
+
+  it('edits a draft that has no location yet', async () => {
+    const url = `/v1/tenants/${tenantId}/events`;
+    const made = await app.inject({
+      method: 'POST',
+      url,
+      headers: bearer('owner'),
+      payload: { name: 'Just a name', tiers: [] },
+    });
+    expect(made.statusCode).toBe(200);
+    const ev = made.json() as { id: string };
+    const patchEvent = (payload: Record<string, unknown>) =>
+      app.inject({ method: 'PATCH', url: `${url}/${ev.id}`, headers: bearer('owner'), payload });
+
+    const dated = await patchEvent({
+      startsAt: '2030-05-01T22:00:00.000Z',
+      endsAt: '2030-05-01T23:00:00.000Z',
+    });
+    expect(dated.statusCode).toBe(200);
+    expect(dated.json()).toMatchObject({
+      startsAt: '2030-05-01T22:00:00.000Z',
+      venueId: null,
+      addressJson: null,
+    });
+
+    // Once it has an address, that can't be emptied again.
+    expect((await patchEvent({ addressJson: { city: 'Pune' }, tzName: 'Asia/Kolkata' })).statusCode).toBe(200);
+    expect((await patchEvent({ addressJson: {} })).json()).toMatchObject({
+      error: { code: 'event_address_required' },
+    });
+  });
+
+  it('does not take a place name and a country for a location', async () => {
+    const url = `/v1/tenants/${tenantId}/events`;
+    const geocode = vi.spyOn(getGeocoder(), 'geocode');
+    try {
+      const made = await app.inject({
+        method: 'POST',
+        url,
+        headers: bearer('owner'),
+        payload: {
+          name: 'By the lake',
+          addressJson: { placeName: 'Futala Lake amphitheatre', country: 'India' },
+          tzName: 'Asia/Kolkata',
+          tiers: [],
+        },
+      });
+      expect(made.statusCode).toBe(200);
+      expect(made.json()).toMatchObject({ lat: null, lng: null });
+      // Not looked up: it would be pinned to the middle of the country.
+      expect(geocode).not.toHaveBeenCalled();
+      const id = (made.json() as { id: string }).id;
+      const read = async () =>
+        (await app.inject({ method: 'GET', url: `${url}/${id}`, headers: bearer('owner') })).json() as {
+          missing: string[];
+          lat: number | null;
+        };
+      const patchEvent = (payload: Record<string, unknown>) =>
+        app.inject({ method: 'PATCH', url: `${url}/${id}`, headers: bearer('owner'), payload });
+      expect((await read()).missing).toContain('location');
+
+      // A city is enough, and taking it away takes its pin too.
+      await patchEvent({ addressJson: { placeName: 'Futala Lake amphitheatre', city: 'Nagpur', country: 'India' } });
+      expect((await read()).missing).not.toContain('location');
+      expect((await read()).lat).not.toBeNull();
+      await patchEvent({ addressJson: { placeName: 'Futala Lake amphitheatre', country: 'India' } });
+      expect(await read()).toMatchObject({ lat: null, missing: expect.arrayContaining(['location']) });
+
+      // So is a pin the partner dropped.
+      await patchEvent({ addressJson: { country: 'India' }, lat: 21.15, lng: 79.04 });
+      expect((await read()).missing).not.toContain('location');
+    } finally {
+      geocode.mockRestore();
+    }
   });
 
   it('rejects a standalone payload with an empty address object', async () => {

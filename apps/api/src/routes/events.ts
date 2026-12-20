@@ -169,6 +169,9 @@ const occurrenceSchema = z.object({
   coordsFetchedAt: z.string().datetime({ offset: true }).optional(),
   tzName: z.string().min(1).optional(),
   tiers: tiersField.optional(),
+  /** The base add-ons again, with `tierIndexes` pointing into this date's own
+   *  `tiers`, which can be in another order. Read only alongside `tiers`. */
+  addOns: addOnsField.optional(),
 });
 const occurrencesField = z.array(occurrenceSchema).min(2).max(MAX_SERIES_OCCURRENCES);
 
@@ -406,11 +409,13 @@ async function resolveOccurrences(
       startsAt: new Date(occ.startsAt),
       endsAt: new Date(occ.endsAt),
       tiers: occ.tiers ? occ.tiers.map(tierToInput) : base.tiers.map((t) => shiftTierTimes(t, delta)),
-      // A date with its own tiers: an add-on limited to tiers it doesn't have
-      // keeps the ones it does, else is offered with every tier of that date.
+      // A date with its own tiers: its add-ons come pointed at them. From a
+      // client that doesn't send them, the base's positions are used: an add-on
+      // limited to tiers the date doesn't have keeps the ones it does, else is
+      // offered with every tier of that date.
       ...(occ.tiers && base.addOns
         ? {
-            addOns: base.addOns.map((a) => {
+            addOns: occ.addOns ?? base.addOns.map((a) => {
               const kept = a.tierIndexes?.filter((i) => i < occ.tiers!.length) ?? null;
               return { ...a, tierIndexes: kept && kept.length > 0 ? kept : null };
             }),

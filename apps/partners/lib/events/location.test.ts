@@ -5,6 +5,7 @@ import {
   effectiveScope,
   hasLocation,
   isBlankAddress,
+  orgLocationStart,
   venueInputFrom,
   type AddressDraft,
 } from './location';
@@ -27,6 +28,18 @@ describe('an event’s own location', () => {
       country: 'India',
     });
     expect(addressJsonFrom(blankAddress())).toEqual({});
+  });
+
+  it('never stores which name a pick filled in', () => {
+    expect(addressJsonFrom({ ...lake, pickedName: 'Futala Lake' })).toEqual(addressJsonFrom(lake));
+  });
+
+  it('starts in the organisation’s own country and time', () => {
+    expect(orgLocationStart('India')).toEqual({ country: 'India', tz: 'Asia/Kolkata' });
+    const us = orgLocationStart('USA');
+    expect(us.country).toBe('USA');
+    expect(us.tz).toMatch(/^(America\/|Pacific\/Honolulu)/);
+    expect(orgLocationStart(null)).toEqual({ country: '', tz: 'Asia/Kolkata' });
   });
 
   it('does not take a place name or the starting country for an address', () => {

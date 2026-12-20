@@ -112,6 +112,36 @@ describe.skipIf(!runIntegration)('recurring event series', () => {
     expect(series.events.every((e) => e.status === 'draft')).toBe(true);
   });
 
+  it('offers add-ons with the right tier on a date that lists its tiers in another order', async () => {
+    const shoes = (tierIndexes: number[]) => ({ name: 'Shoe rental', pricePaise: 5000, tierIndexes });
+    const adult = { name: 'Adult', pricePaise: 20000 };
+    const child = { name: 'Child', pricePaise: 10000 };
+    const res = await app.inject({
+      method: 'POST',
+      url: `/v1/tenants/${tenantId}/events`,
+      headers: bearer('owner'),
+      payload: {
+        addressJson: { line1: '5 MG Rd', city: 'Pune' },
+        tzName: 'Asia/Kolkata',
+        name: 'Climbing Nights',
+        tiers: [adult, child],
+        addOns: [shoes([0])],
+        occurrences: [
+          OCCURRENCES[0],
+          { ...OCCURRENCES[2], tiers: [child, adult], addOns: [shoes([1])] },
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    for (const { id } of (res.json() as SeriesResult).events) {
+      const ev = (
+        await app.inject({ method: 'GET', url: `/v1/tenants/${tenantId}/events/${id}`, headers: bearer('owner') })
+      ).json() as { tiers: { id: string; name: string }[]; addOns: { tierIds: string[] }[] };
+      expect(ev.addOns).toHaveLength(1);
+      expect(ev.addOns[0]!.tierIds).toEqual([ev.tiers.find((t) => t.name === 'Adult')!.id]);
+    }
+  });
+
   it('applies per-date tier overrides (base tiers elsewhere)', async () => {
     const raw = await db.execute<Record<string, unknown>>(sql`
       select event_id, name, price_paise from event_ticket_tiers

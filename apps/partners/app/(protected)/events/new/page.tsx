@@ -8,8 +8,7 @@ import { useEvent } from '@/lib/api/events';
 import { FormAutosaveScope } from '@/lib/use_form_autosave';
 import { CirclsHelp } from '@/components/CirclsHelp';
 import { NewEventForm, type EventStartAt } from '@/components/NewEventForm';
-import { defaultTzForCountry } from '@/lib/countries';
-import { termsCountryFor } from '@/lib/terms/constants';
+import { orgLocationStart } from '@/lib/events/location';
 import { BackLink } from '@/lib/ui';
 
 export default function NewTenantEventPage() {
@@ -48,10 +47,10 @@ function NewTenantEventRoute() {
   const sourcePending = Boolean(fromId) && !source && !sourceError;
   // An address typed here starts in the organisation's own country and time,
   // so the form waits for the organisation as it does for the event to copy.
-  const country = termsCountryFor(tenants.find((t) => t.id === tenantId)?.country);
-  const startAt: EventStartAt = country
-    ? { scope: 'venue', country, tz: defaultTzForCountry(country) }
-    : { scope: 'venue' };
+  const startAt: EventStartAt = {
+    scope: 'venue',
+    ...orgLocationStart(tenants.find((t) => t.id === tenantId)?.country),
+  };
 
   return (
     // The docked preview sets the room it needs while it is open.
