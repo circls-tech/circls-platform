@@ -3,23 +3,9 @@ import { addOnDraftFromApi, type AddOnDraft } from '@/lib/add_ons';
 import { maxPerUserFromApi } from '@/components/MaxPerUserField';
 import { visibilityFromApi, type VisibilityDraft } from '@/components/EventVisibilityField';
 import type { PostBookingRedirect, QrTicketConfig, VenueEvent } from '@/lib/api/types';
-import type { PinCoords } from '@/lib/map_view';
+import { DEFAULT_TZ, type AddressDraft } from './location';
 import { questionDraftFromApi, type QuestionDraft } from './questions';
 import { tierGroupDraftsFrom, type TierGroupDraft } from '@/lib/tier_groups';
-
-/** Standalone-address form fields hydrated from an event (as returned by GET). */
-export interface AddressDraft {
-  line1: string;
-  line2: string;
-  city: string;
-  state: string;
-  pincode: string;
-  country: string;
-  tz: string;
-  coords: PinCoords | null;
-}
-
-const DEFAULT_TZ = 'Asia/Kolkata';
 
 /**
  * Prefill the standalone address fields from whatever the event carries. The
@@ -32,6 +18,7 @@ export function addressDraftFromApi(
   const addr = (ev.addressJson ?? {}) as Record<string, unknown>;
   const str = (k: string) => (typeof addr[k] === 'string' ? (addr[k] as string) : '');
   return {
+    placeName: str('placeName'),
     line1: str('line1'),
     line2: str('line2'),
     city: str('city'),

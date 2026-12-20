@@ -12,7 +12,7 @@ function OrgLogo({ brand, size }: { brand: Brand; size: 'sm' | 'lg' }) {
         src={brand.logoUrl}
         alt={`${brand.name} logo`}
         loading="lazy"
-        className={`${dim} shrink-0 rounded-lg border-[2px] border-ink object-cover`}
+        className={`${dim} shrink-0 rounded-lg border-[2px] border-ink bg-white object-contain`}
       />
     );
   }

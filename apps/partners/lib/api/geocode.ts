@@ -8,6 +8,9 @@ import { apiFetch } from './client';
  */
 export interface AddressSuggestion {
   label: string;
+  /** What the place itself is called, when it has a name of its own: "The Crib",
+   *  not a street or a city. Absent from an API that doesn't send it yet. */
+  name?: string | null;
   /** The Google place behind the suggestion; null from the free providers. */
   placeId: string | null;
   line1: string | null;

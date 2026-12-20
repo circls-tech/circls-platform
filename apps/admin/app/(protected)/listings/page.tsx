@@ -64,7 +64,7 @@ function tierWhen(t: { startsAt?: string | null; endsAt?: string | null }): stri
 
 function fmtAddress(addressJson: Record<string, unknown> | null | undefined): string {
   if (!addressJson) return '—';
-  const parts = ['line1', 'line2', 'city', 'state', 'pincode']
+  const parts = ['placeName', 'line1', 'line2', 'city', 'state', 'pincode']
     .map((k) => addressJson[k])
     .filter(Boolean);
   return parts.length > 0 ? parts.join(', ') : '—';

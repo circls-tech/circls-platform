@@ -11,7 +11,7 @@ function OrgLogo({ name, logoUrl }: { name: string; logoUrl: string | null }) {
         src={logoUrl}
         alt={`${name} logo`}
         loading="lazy"
-        className="h-12 w-12 shrink-0 rounded-lg border-[2px] border-ink object-cover"
+        className="h-12 w-12 shrink-0 rounded-lg border-[2px] border-ink bg-white object-contain"
       />
     );
   }

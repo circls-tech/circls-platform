@@ -67,6 +67,26 @@ describe.skipIf(!runIntegration)('consumer org-scoped events', () => {
     expect((row!.locAddressJson as Record<string, unknown>).city).toBe('Pune');
   });
 
+  it('names a standalone event’s place by what the organiser called it', async () => {
+    const [e] = await db
+      .insert(events)
+      .values({
+        tenantId,
+        venueId: null,
+        addressJson: { placeName: 'Futala Lake amphitheatre', city: 'Nagpur' },
+        tzName: 'Asia/Kolkata',
+        name: 'Lakeside Gig',
+        startsAt: new Date('2030-09-02T10:00:00Z'),
+        endsAt: new Date('2030-09-02T12:00:00Z'),
+        pricePaise: 0,
+        status: 'published',
+      })
+      .returning();
+    const row = await getPublicEventById(e!.id);
+    expect(row!.venueName).toBeNull();
+    expect(row!.locationName).toBe('Futala Lake amphitheatre');
+  });
+
   it('keeps the post-booking redirect out of the public payloads', async () => {
     // The organiser's group invite belongs to people who booked — a browsing
     // visitor must not be able to lift it off the listing JSON.

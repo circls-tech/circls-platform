@@ -203,10 +203,12 @@ export const venueRoutes: FastifyPluginAsync = async (app) => {
       name,
       ...(draft !== undefined ? { draft } : {}),
       tzName: tzName ?? 'Asia/Kolkata',
-      lat: lat ?? null,
-      lng: lng ?? null,
+      // Left out when not sent, not nulled: createVenue then works them out
+      // from the address.
+      ...(lat !== undefined ? { lat } : {}),
+      ...(lng !== undefined ? { lng } : {}),
       coordsPlaceId: coordsPlaceId ?? null,
-      addressJson: addressJson ?? null,
+      ...(addressJson !== undefined ? { addressJson } : {}),
       tags: tags ?? [],
       ...pickMetadata(parsed.data),
     });

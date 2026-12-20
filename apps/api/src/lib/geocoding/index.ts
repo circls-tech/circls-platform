@@ -64,6 +64,9 @@ export interface GeocodeQuery {
 export interface AddressSuggestion {
   /** Human-readable one-line label for the dropdown. */
   label: string;
+  /** What the place itself is called ("The Crib"), when it is somewhere with a
+   *  name of its own rather than a street, area or city. */
+  name: string | null;
   /** The Google place behind the suggestion; null from the free providers. */
   placeId: string | null;
   line1: string | null;
@@ -119,6 +122,7 @@ class StubGeocoder implements Geocoder {
   async search(query: string, opts: SearchOptions = {}): Promise<AddressSuggestion[]> {
     return searchGazetteer(query, opts.country, opts.limit ?? 5).map((h) => ({
       label: `${h.city}, ${h.country}`,
+      name: null,
       placeId: null,
       line1: null,
       city: h.city,
@@ -159,6 +163,9 @@ interface PhotonFeature {
     countrycode?: string;
   };
 }
+
+/** OSM features whose name is a street's or an area's, not a place's own. */
+const UNNAMED_OSM_KEYS = ['place', 'highway', 'boundary', ''];
 
 /** Within this distance of a gazetteer city's centre a point is in that city. */
 const IN_CITY_KM = 10;
@@ -266,6 +273,7 @@ class PhotonGeocoder implements Geocoder {
         const line1 = [p.housenumber, p.street ?? p.name].filter(Boolean).join(' ') || null;
         out.push({
           label: [p.name ?? p.street, p.city, p.state, country].filter(Boolean).join(', '),
+          name: p.name && !UNNAMED_OSM_KEYS.includes(p.osm_key ?? '') ? p.name : null,
           placeId: null,
           line1,
           city: p.city ?? null,

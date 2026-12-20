@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { occurrencePayloads, tiersForDate } from '@/components/RecurrenceEditor';
+import { emptyTier } from '@/components/TiersEditor';
 import { addOnDraftFromApi, addOnsError, addOnsToPayload, emptyAddOn, tierKeyOf } from './add_ons';
 
 const draft = (o: Partial<ReturnType<typeof emptyAddOn>>) => ({ ...emptyAddOn(), name: 'Shoes', ...o });
@@ -29,6 +31,33 @@ describe('add-ons in the forms', () => {
     );
     expect(d).toMatchObject({ id: 'a1', priceRupees: '10', maxPerOrder: '2', tierKeys: ['key-1'] });
     expect(addOnsToPayload([d], ['key-1'])[0]).toMatchObject({ id: 'a1', tierIndexes: [0] });
+  });
+
+  it('stays with its tier on a series date that lists its own tiers in another order', () => {
+    const adult = { ...emptyTier(), name: 'Adult' };
+    const child = { ...emptyTier(), name: 'Child' };
+    const addOns = [draft({ tierKeys: [adult.key!] })];
+    const date = { startTime: '10:00', endTime: '11:00', timeEdited: false, removed: false };
+    const own = tiersForDate([adult, child], '2032-05-06', '2032-05-13').reverse();
+    const [first, second] = occurrencePayloads(
+      {
+        mode: 'weekly',
+        weekdays: [4],
+        until: '2032-05-13',
+        drafts: [
+          { ...date, date: '2032-05-06', tiers: null },
+          { ...date, date: '2032-05-13', tiers: own },
+        ],
+      },
+      () => 'Asia/Kolkata',
+      (local) => local,
+      undefined,
+      (keys) => addOnsToPayload(addOns, keys),
+    );
+    // A date on the event's own tiers leaves the add-ons to the event's.
+    expect(first).not.toHaveProperty('addOns');
+    expect(second!.tiers!.map((t) => t.name)).toEqual(['Child', 'Adult']);
+    expect(second!.addOns![0]!.tierIndexes).toEqual([1]);
   });
 
   it('asks for a name and at least one tier', () => {

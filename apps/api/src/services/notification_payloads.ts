@@ -179,7 +179,7 @@ export async function loadBookingContext(bookingId: string): Promise<BookingNoti
            e.ends_at                  as event_ends_at,
            e.capacity                 as event_capacity,
            coalesce(e.tz_name, ev.tz_name) as event_tz,
-           coalesce(ev.name, e.address_json->>'line1', e.address_json->>'city') as event_where,
+           coalesce(ev.name, e.address_json->>'placeName', e.address_json->>'line1', e.address_json->>'city') as event_where,
            m.id                       as membership_id,
            m.name                     as membership_name,
            -- One pass: its tier. Several bought together: "3 × Day Pass, 1 × Monthly".

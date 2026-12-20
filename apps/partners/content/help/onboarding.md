@@ -38,7 +38,7 @@ From this step on, the wizard shows **Get help from Circls**. Click it if you'd 
 
 You get the same form as **Events → New event** (see [Creating and publishing events](/help/events)). Only a **name** is needed to save a draft; dates, location and ticket tiers can follow.
 
-- A new organisation has no venue yet, so **Where** starts on **No venue — enter address**, with **Country** set to your organisation's and the **Timezone** to match: India's, or in the US your browser's own (Eastern if your browser is elsewhere). Event times are read in that timezone, so check it before you enter dates. If you added a venue in the wizard first, the event starts at that venue instead, in its timezone.
+- A new organisation has no venue yet, so **Location** asks for the place's name, city and address. Under **More address details**, **Country** is set to your organisation's and the **Timezone** to match: India's, or in the US your browser's own (Eastern if your browser is elsewhere). Event times are read in that timezone, so check it before you enter dates. If you added a venue in the wizard first, the event starts at that venue instead, in its timezone.
 - Click **Save draft**. **Back** can't be used while it saves. The last step confirms your event is saved as a draft. Click **Open your event** to finish it — anything you left for later, then **Submit for review** on the event's page — or **Finish — go to dashboard**.
 
 Circls approves every event before customers can see it.

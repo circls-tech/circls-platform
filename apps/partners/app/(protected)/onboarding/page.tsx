@@ -820,7 +820,7 @@ function OnboardingWizard() {
                 // A new organisation has no venue unless it made one here first.
                 startAt={eventStartAt}
                 autosaveAs="onboarding-event"
-                onCreated={(id, photoError) => handleSaved(id, true, photoError)}
+                onCreated={(id, problem) => handleSaved(id, true, problem)}
                 onBack={handleBackToStart}
               />
             </FormAutosaveScope>

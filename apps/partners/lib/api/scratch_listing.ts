@@ -103,6 +103,7 @@ export interface ScratchEvent {
 }
 
 export interface ScratchAddress {
+  placeName: string;
   line1: string;
   line2: string;
   city: string;
@@ -171,7 +172,7 @@ export function scratchEvent(input: {
   const used = new Set(tiers.map((t) => t.groupKey));
   const v = input.venue ?? null;
   const addr = input.address;
-  const city = addr?.city.trim();
+  const place = addr?.placeName.trim() || addr?.city.trim();
   return {
     id: SCRATCH_ID,
     tenantId: input.tenantId,
@@ -192,7 +193,7 @@ export function scratchEvent(input: {
     tierGroups: groups.filter((g) => used.has(g.key)),
     addOns: scratchAddOns(input.addOns, input.tiers),
     questions: [],
-    locationName: v?.name ?? (city ? city : input.brand.name),
+    locationName: v?.name ?? (place ? place : input.brand.name),
     locLat: v?.lat ?? null,
     locLng: v?.lng ?? null,
     locTzName: input.tz,

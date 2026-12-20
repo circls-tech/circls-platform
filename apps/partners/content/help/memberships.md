@@ -67,13 +67,13 @@ A plan with many tiers — day passes, punch cards, monthly memberships and clas
 - a **Group name** (up to 40 characters) — e.g. *Punch passes*. Each group's name must be different.
 - **Who it's for** (optional, up to 140 characters) — one line shown above the group's tiers, e.g. *For occasional climbers who want flexibility.*
 
-Then pick each tier's **Group**. Use **↑** / **↓** to order the groups, and **Remove** to delete one — its tiers stay, ungrouped. You can have up to 10 groups.
+Then pick each tier's **Group**. Drag the groups by the dotted handle, or use **↑** / **↓**, to order them, and **Remove** to delete one — its tiers stay, ungrouped. You can have up to 10 groups.
 
 Customers see a tab for each group with tiers in it, in your order, each showing its lowest price (*from ₹2,750*). Picking a tab shows that group's line and its tiers. Tiers you left out of every group appear under a last **More options** tab. A plan with no groups shows its tiers in one list, as before. Each tab has its own link — the plan's page with `?tab=` and the group — so you can share one directly.
 
 ### Regrouping a live plan
 
-Groups only change how tiers are laid out, so you can change them while a plan is **active** — no need to deactivate it. On the plan's page, the **Tier groups** card shows the current groups; click **Edit groups** (or **Group tiers** if it has none) to rename, add, reorder or remove groups, move a tier into another group, and change the order of the tiers with **↑** / **↓**. **Save groups** applies it straight away. Prices, durations and capacity still need the plan deactivated, as below. Renaming a group keeps its link working.
+Groups only change how tiers are laid out, so you can change them while a plan is **active** — no need to deactivate it. On the plan's page, the **Tier groups** card shows the current groups; click **Edit groups** (or **Group tiers** if it has none) to rename, add, reorder or remove groups, move a tier into another group, and change the order of the tiers by dragging or with **↑** / **↓**. **Save groups** applies it straight away. Prices, durations and capacity still need the plan deactivated, as below. Renaming a group keeps its link working.
 
 ## Add-ons
 

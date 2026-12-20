@@ -14,6 +14,7 @@ import {
 } from '@/lib/api/queries';
 import { BackLink, Button, Card, Input } from '@/lib/ui';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { LogoCropDialog } from '@/components/LogoCropDialog';
 import { RoleNotice } from '@/components/RoleNotice';
 
 const ACCEPT = VENUE_IMAGE_TYPES.join(',');
@@ -84,26 +85,45 @@ function LogoEditor({
   const fileInput = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // The picked picture, while it is being framed. Nothing is uploaded until
+  // it is saved from there.
+  const [picked, setPicked] = useState<File | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  async function onFile(e: ChangeEvent<HTMLInputElement>) {
+  function onFile(e: ChangeEvent<HTMLInputElement>) {
     setError(null);
     const file = e.target.files?.[0];
     if (fileInput.current) fileInput.current.value = '';
     if (!file) return;
+    if (!VENUE_IMAGE_TYPES.includes(file.type)) {
+      setError('Use a JPEG, PNG, or WebP image.');
+      return;
+    }
+    if (file.size > VENUE_IMAGE_MAX_BYTES) {
+      setError('Image is too large (max 10 MB).');
+      return;
+    }
+    setSaveError(null);
+    setPicked(file);
+  }
+
+  async function onSaveLogo(logo: File) {
+    setSaveError(null);
     try {
-      await upload.mutateAsync(file);
+      await upload.mutateAsync(logo);
+      setPicked(null);
     } catch (err) {
-      setError((err as Error).message);
+      setSaveError((err as Error).message);
     }
   }
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-4">
-        <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-[var(--radius)] border border-[#e5e7eb] bg-slate-50">
+        <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-[var(--radius)] border border-[#e5e7eb] bg-white">
           {logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={logoUrl} alt="Organisation logo" className="h-full w-full object-cover" />
+            <img src={logoUrl} alt="Organisation logo" className="h-full w-full object-contain" />
           ) : (
             <span className="text-xs text-slate-400">No logo</span>
           )}
@@ -131,13 +151,21 @@ function LogoEditor({
               )}
             </div>
             <p className="text-xs text-slate-400">
-              JPEG, PNG or WebP, up to {VENUE_IMAGE_MAX_BYTES / (1024 * 1024)} MB.
+              JPEG, PNG or WebP, up to {VENUE_IMAGE_MAX_BYTES / (1024 * 1024)} MB. Any shape: you can fit and
+              position it before it&rsquo;s saved.
             </p>
           </div>
         )}
         <input ref={fileInput} type="file" accept={ACCEPT} hidden onChange={onFile} />
       </div>
       {error && <p className="text-sm text-red-600">{error}</p>}
+      <LogoCropDialog
+        file={picked}
+        saving={upload.isPending}
+        error={saveError}
+        onSave={(logo) => void onSaveLogo(logo)}
+        onClose={() => setPicked(null)}
+      />
       <ConfirmDialog
         open={confirmRemove}
         title="Remove logo?"

@@ -13,6 +13,8 @@ Want a hand? **Get help from Circls** on the **Venues** page lets the Circls tea
    - **Tags** (optional) — short descriptors like `indoor` or `floodlit`.
 3. Save. You'll be taken to the venue's detail page.
 
+You can also add one while creating an event: enter a different location and tick **Save as one of your org's venues** — see [Creating and publishing events](/help/events).
+
 New venues start in **pending review** — or, if you click **Save as draft** instead of **Add venue**, as a **draft** that stays yours until you submit it. You can edit details, fill in the address and upload photos in either state. A draft venue's page has **Submit for review**: it opens the customer-site preview first, and you confirm from inside it.
 
 ## Editing a venue

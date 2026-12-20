@@ -6,7 +6,18 @@ Go to **Settings → Organisation profile** (the **Edit organisation profile** c
 
 ## Logo
 
-Use **Upload logo** to add your brand logo. Accepted formats are **JPEG, PNG and WebP**, up to **10 MB**. A small preview shows the current logo; use **Replace logo** to swap it or **Remove** to clear it. Replacing or removing deletes the previous image from storage.
+Use **Upload logo** to add your brand logo, or **Replace logo** to swap it. Accepted formats are **JPEG, PNG and WebP**, up to **10 MB**, in any shape.
+
+Circls shows logos in a small square on the website and a circle in the app, so once you pick a file **Adjust your logo** opens:
+
+- It starts with the whole logo visible, with any empty margin around it trimmed.
+- **Drag** the logo to move it, and use the **Size** slider to make it larger or smaller. Keep anything important inside the dashed circle, which is what the app shows.
+- **Background** fills the space around the logo and shows through see-through parts. Choose white, black or your own colour; a light logo needs a dark one.
+- **Preview** shows the result at the size customers see it. **Fit the whole logo** puts the size and position back.
+
+Click **Save logo** to use it; **Cancel** keeps the logo you have. Only the framed square is kept, so to adjust it later, click **Replace logo** and pick the original file again. **Remove** clears the logo. Replacing or removing deletes the previous image from storage.
+
+If your logo was uploaded before this step existed and isn't square, it is shown whole on the website with space around it. Replace it to choose the framing yourself.
 
 ## About
 

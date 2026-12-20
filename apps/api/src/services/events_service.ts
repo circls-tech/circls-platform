@@ -328,6 +328,17 @@ export function toGeocodeQuery(addressJson: Record<string, unknown>): GeocodeQue
   };
 }
 
+/** The parts of an address that don't say where it is: what the place is
+ *  called, and the country the portal's form starts on. */
+const NOT_AN_ADDRESS = ['placeName', 'country'];
+
+/** Whether an event's own address says where to go, beyond a name and a country. */
+function hasStreetOrCity(addressJson: Record<string, unknown> | null | undefined): boolean {
+  return Object.entries(addressJson ?? {}).some(
+    ([k, v]) => !NOT_AN_ADDRESS.includes(k) && v != null && v !== '',
+  );
+}
+
 /**
  * Derive lat/lng for standalone inputs whose caller left coordinates unset —
  * the events counterpart of the venue flow's applyAddressDerivation (organisers
@@ -343,7 +354,8 @@ async function deriveStandaloneCoords(
 ): Promise<void> {
   for (const input of inputs) {
     if (input.venueId || input.lat !== undefined || input.lng !== undefined) continue;
-    if (!input.addressJson) continue;
+    // A country alone would pin the event to the middle of it.
+    if (!input.addressJson || !hasStreetOrCity(input.addressJson)) continue;
     const query = toGeocodeQuery(input.addressJson);
     if (!hasGeocodableAddress(query)) continue;
     const key = JSON.stringify(query);
@@ -440,8 +452,10 @@ export async function eventMissing(exec: Pick<typeof db, 'select'>, event: Event
 export function eventMissingFrom(event: Event, tierCount: number): EventMissing[] {
   const missing: EventMissing[] = [];
   if (!event.startsAt || !event.endsAt || event.startsAt >= event.endsAt) missing.push('dates');
-  const hasAddress = event.addressJson != null && Object.keys(event.addressJson).length > 0;
-  if (!event.venueId && !(hasAddress && event.tzName)) missing.push('location');
+  // Its own address or a pin on the map; a name or a country alone isn't enough.
+  const hasPin = event.lat != null && event.lng != null;
+  const hasLocation = event.addressJson != null && (hasStreetOrCity(event.addressJson) || hasPin);
+  if (!event.venueId && !(hasLocation && event.tzName)) missing.push('location');
   if (tierCount === 0) missing.push('tiers');
   return missing;
 }
@@ -928,7 +942,12 @@ export async function prepareEventPatch(patch: UpdateEventPatch): Promise<Update
       patch = rest;
     }
   }
-  if (patch.addressJson !== undefined && patch.lat === undefined && patch.lng === undefined) {
+  if (
+    hasStreetOrCity(patch.addressJson) &&
+    patch.addressJson !== undefined &&
+    patch.lat === undefined &&
+    patch.lng === undefined
+  ) {
     const query = toGeocodeQuery(patch.addressJson);
     if (hasGeocodableAddress(query)) {
       const point = await getGeocoder().geocode(query);
@@ -1008,6 +1027,14 @@ async function applyEventPatchTx(
   // event keeps whatever scope it already has.
   const targetVenueId =
     patch.venueId !== undefined ? patch.venueId : existing.venueId;
+  // A draft may go on without a location: one that has none, and isn't being
+  // given one, can still have everything else edited.
+  const stillNoLocation =
+    !existing.venueId &&
+    existing.addressJson == null &&
+    patch.addressJson === undefined &&
+    patch.lat == null &&
+    patch.lng == null;
 
   if (patch.venueId !== undefined && patch.venueId) {
     // Venue-scoped: location is read from the venue — clear standalone fields.
@@ -1017,7 +1044,7 @@ async function applyEventPatchTx(
     set.lng = null;
     Object.assign(set, coordsProvenance(null));
     set.tzName = null;
-  } else if (!targetVenueId) {
+  } else if (!targetVenueId && !stillNoLocation) {
     // Standalone (becoming or staying). Address/tz come from the patch when
     // provided, else from what the event already carries.
     const addressJson = patch.addressJson ?? existing.addressJson;
@@ -1048,6 +1075,15 @@ async function applyEventPatchTx(
           existing,
         ),
       );
+    } else if (
+      patch.addressJson !== undefined &&
+      !hasStreetOrCity(patch.addressJson) &&
+      hasStreetOrCity(existing.addressJson)
+    ) {
+      // The address was taken away: the pin it gave goes with it.
+      set.lat = null;
+      set.lng = null;
+      Object.assign(set, coordsProvenance(null));
     }
   }
 
