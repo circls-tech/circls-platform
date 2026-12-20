@@ -62,13 +62,50 @@ describe.skipIf(!runIntegration)('consumer visibility', () => {
     expect(list.find((v) => v.id === venueId)).toBeUndefined();
   });
 
-  it('shows an approved venue via getPublicVenue, but listPublicVenues needs an active arena (§12.1)', async () => {
+  it('shows an approved venue via getPublicVenue, but listPublicVenues needs something on there (§12.1)', async () => {
     await db.update(venues).set({ status: 'active' }).where(eq(venues.id, venueId));
     // Single-venue read is unchanged by §12.1 — it surfaces an approved venue.
     expect((await getPublicVenue(venueId))?.id).toBe(venueId);
-    // Listing requires ≥1 active arena; the arena is still pending_review → hidden.
+    // Nothing to book or buy there yet; the arena is still pending_review → hidden.
     const noArena = await listPublicVenues({ search: tag });
     expect(noArena.find((v) => v.id === venueId)).toBeUndefined();
+  });
+
+  it('lists a venue without an arena for its plans and events, once it has a street address', async () => {
+    const listed = async () => (await listPublicVenues({ search: tag })).some((v) => v.id === venueId);
+    const address = (addressLine1: string | null) =>
+      db.update(venues).set({ addressLine1 }).where(eq(venues.id, venueId));
+
+    const [plan] = await db
+      .insert(memberships)
+      .values({ tenantId, venueId, name: `Plan ${tag}`, durationDays: 30, status: 'active' })
+      .returning();
+    expect(await listed()).toBe(false);
+    await address('15N Ambazari Road');
+    expect(await listed()).toBe(true);
+    // A plan for the whole organisation is sold on every venue's page.
+    await db.update(memberships).set({ venueId: null }).where(eq(memberships.id, plan!.id));
+    expect(await listed()).toBe(true);
+    await db.update(memberships).set({ status: 'inactive' }).where(eq(memberships.id, plan!.id));
+    expect(await listed()).toBe(false);
+
+    const [event] = await db
+      .insert(events)
+      .values({
+        tenantId, venueId, name: `Event ${tag}`, status: 'published',
+        startsAt: new Date(Date.now() + 3_600_000), endsAt: new Date(Date.now() + 7_200_000),
+      })
+      .returning();
+    expect(await listed()).toBe(true);
+    // Only someone with the link may know about an unlisted event.
+    await db.update(events).set({ visibility: 'unlisted' }).where(eq(events.id, event!.id));
+    expect(await listed()).toBe(false);
+    await db.update(events).set({ visibility: 'public', startsAt: new Date(Date.now() - 7_200_000), endsAt: new Date(Date.now() - 3_600_000) }).where(eq(events.id, event!.id));
+    expect(await listed()).toBe(false);
+
+    await db.delete(events).where(eq(events.id, event!.id));
+    await db.delete(memberships).where(eq(memberships.id, plan!.id));
+    await address(null);
   });
 
   it('lists the venue once it has an active arena, and only lists approved arenas (§12.1)', async () => {
@@ -81,7 +118,7 @@ describe.skipIf(!runIntegration)('consumer visibility', () => {
     // The arena-level slot duration is descriptive only — real slots carry their
     // own duration — so the public payload must not advertise it.
     expect(arena).not.toHaveProperty('slotDurationMin');
-    // Now that a bookable arena exists, the venue appears in the public listing.
+    // A bookable arena lists the venue, even one from before addresses were asked for.
     const venueList = await listPublicVenues({ search: tag });
     expect(venueList.find((v) => v.id === venueId)).toBeTruthy();
   });

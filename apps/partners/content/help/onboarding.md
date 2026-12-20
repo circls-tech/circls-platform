@@ -58,13 +58,14 @@ A venue takes three short steps: the venue, its first arena, and a schedule.
 
 ### Add your first venue
 
-A **venue** is a physical location (a club, a complex, a studio).
+A **venue** is a physical location (a club, a complex, a studio). Name it after the place, not one thing in it: its arenas, events and memberships all go on its page.
 
 1. Enter a **Venue name** (for example, *Greenfield Main Campus*).
-2. Optionally add **tags** (such as `indoor` or `premium`) to describe it.
-3. Click **Add venue** — or **Back** to choose something else.
+2. Add its **City** and **Address**: search for the place or type the street, or drop a pin on the map. Country and timezone start on your organisation's own, under **More address details**.
+3. Optionally add **tags** (such as `indoor` or `premium`) to describe it.
+4. Click **Add venue** — or **Back** to choose something else.
 
-New venues are created with the status **pending review**. The circls team reviews each listing before it becomes visible to consumers. You can add the address, map location and photos afterwards — see [Managing venues and arenas](/help/venues).
+With a street address and a city, the new venue goes to **pending review**: the circls team reviews each listing before it becomes visible to consumers. Without them the button reads **Save as draft**, and the venue stays a draft until you add the address and submit it from its page. Photos can follow either way — see [Managing venues and arenas](/help/venues).
 
 ### Add your first arena
 

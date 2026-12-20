@@ -18,6 +18,8 @@ import { createMembership, setMembershipActive, submitMembershipForReview, updat
 import { onListingReviewed, onListingSubmitted } from './notification_hooks.js';
 import { createVenue, submitVenueForReview, updateVenue } from './venue_service.js';
 
+/** What a venue needs before it can be reviewed. */
+const ADDRESS = { addressLine1: '1 Test Road', city: 'Nagpur', country: 'India' };
 const ALL_ON = { venues: true, events: true, memberships: true, changes: true };
 const ALL_OFF = { venues: false, events: false, memberships: false, changes: false };
 
@@ -45,7 +47,7 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('tenant listing auto-approval', ()
     ]).returning();
     tenantId = tenant!.id;
     otherTenantId = other!.id;
-    venueId = (await createVenue(tenantId, { name: 'Live venue' })).id;
+    venueId = (await createVenue(tenantId, { name: 'Live venue', ...ADDRESS })).id;
   });
 
   beforeEach(async () => {
@@ -70,7 +72,7 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('tenant listing auto-approval', ()
     const [other] = await db.select().from(tenants).where(eq(tenants.id, otherTenantId));
     expect(other!.autoApprove).toEqual({});
     expect(resolveAutoApprove(other!.autoApprove)).toEqual(ALL_OFF);
-    const venue = await createVenue(otherTenantId, { name: 'Needs review' });
+    const venue = await createVenue(otherTenantId, { name: 'Needs review', ...ADDRESS });
     expect(venue.status).toBe('pending_review');
     expect(onListingSubmitted).toHaveBeenCalledWith('venue', venue.id);
     const event = await createEvent({ tenantId: otherTenantId, actorUserId }, {
@@ -82,7 +84,7 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('tenant listing auto-approval', ()
   });
 
   it('makes new venues, arenas and memberships live without review notifications', async () => {
-    const venue = await createVenue(tenantId, { name: 'Auto venue' });
+    const venue = await createVenue(tenantId, { name: 'Auto venue', ...ADDRESS });
     expect(venue.status).toBe('active');
     const arena = await createArena(venue.id, { name: 'Auto arena' });
     expect(arena.status).toBe('active');
@@ -98,8 +100,20 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('tenant listing auto-approval', ()
     expect(onListingReviewed).not.toHaveBeenCalled();
   });
 
+  it('keeps a venue with no address as a draft, whoever adds it', async () => {
+    const venue = await createVenue(tenantId, { name: 'Nowhere yet' });
+    expect(venue.status).toBe('draft');
+    await expect(submitVenueForReview(ctx(), venue.id)).rejects.toMatchObject({
+      code: 'venue_incomplete',
+      details: { missing: ['street', 'city'] },
+    });
+    await updateVenue(tenantId, venue.id, ADDRESS);
+    expect((await submitVenueForReview(ctx(), venue.id)).status).toBe('active');
+    expect(onListingSubmitted).not.toHaveBeenCalled();
+  });
+
   it('preserves drafts and refuses incomplete event and membership submissions', async () => {
-    const venue = await createVenue(tenantId, { name: 'Venue draft', draft: true });
+    const venue = await createVenue(tenantId, { name: 'Venue draft', ...ADDRESS, draft: true });
     expect(venue.status).toBe('draft');
     expect((await submitVenueForReview(ctx(), venue.id)).status).toBe('active');
     const event = await createEvent(ctx(), { tenantId, name: 'Incomplete', tiers: [] });
@@ -136,7 +150,7 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('tenant listing auto-approval', ()
   });
 
   it('auto-approves resubmitted rejected listings without skipping completion checks', async () => {
-    const venue = await createVenue(tenantId, { name: 'Rejected venue', draft: true });
+    const venue = await createVenue(tenantId, { name: 'Rejected venue', ...ADDRESS, draft: true });
     await db.update(venues).set({ status: 'rejected' }).where(eq(venues.id, venue.id));
     expect((await submitVenueForReview(ctx(), venue.id)).status).toBe('active');
     const arena = await createArena(venue.id, { name: 'Rejected arena' });
@@ -203,13 +217,13 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('tenant listing auto-approval', ()
     await publishEvent(ctx(), liveA.id);
     const liveB = await createEvent(ctx(), eventInput());
     await publishEvent(ctx(), liveB.id);
-    const liveVenue = await createVenue(tenantId, { name: 'Venue for arena edits' });
+    const liveVenue = await createVenue(tenantId, { name: 'Venue for arena edits', ...ADDRESS });
     const liveArena = await createArena(liveVenue.id, { name: 'Live arena' });
     vi.clearAllMocks();
 
     // Venues only: venues and arenas go live; events, plans and changes review.
     await db.update(tenants).set({ autoApprove: { venues: true } }).where(eq(tenants.id, tenantId));
-    const venue = await createVenue(tenantId, { name: 'Trusted venue' });
+    const venue = await createVenue(tenantId, { name: 'Trusted venue', ...ADDRESS });
     expect(venue.status).toBe('active');
     expect((await createArena(venue.id, { name: 'Trusted arena' })).status).toBe('active');
     const reviewedEvent = await createEvent(ctx(), eventInput());
@@ -228,7 +242,7 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('tenant listing auto-approval', ()
     expect(request.status).toBe('approved');
     expect((await db.select().from(events).where(eq(events.id, liveB.id)))[0]!.name).toBe('Applied at once');
     expect((await updateArenaDetails(ctx(), liveArena.id, { name: 'Renamed live' })).status).toBe('active');
-    const queuedVenue = await createVenue(tenantId, { name: 'Queued venue' });
+    const queuedVenue = await createVenue(tenantId, { name: 'Queued venue', ...ADDRESS });
     expect(queuedVenue.status).toBe('pending_review');
     expect(onListingSubmitted).toHaveBeenCalledWith('venue', queuedVenue.id);
 
@@ -238,12 +252,12 @@ describe.skipIf(!process.env.RUN_INTEGRATION)('tenant listing auto-approval', ()
     expect((await publishEvent(ctx(), event.id)).status).toBe('published');
     const plan = await createMembership({ ...ctx(), name: 'Trusted plan', pricePaise: 0, durationDays: 30 });
     expect(plan.status).toBe('active');
-    expect((await createVenue(tenantId, { name: 'Still queued' })).status).toBe('pending_review');
+    expect((await createVenue(tenantId, { name: 'Still queued', ...ADDRESS })).status).toBe('pending_review');
     expect(onListingReviewed).not.toHaveBeenCalled();
   });
 
   it('refuses a later change to a venue owned by another tenant', async () => {
-    const otherVenue = await createVenue(otherTenantId, { name: 'Other tenant venue' });
+    const otherVenue = await createVenue(otherTenantId, { name: 'Other tenant venue', ...ADDRESS });
     const event = await createEvent(ctx(), eventInput());
     await publishEvent(ctx(), event.id);
     await expect(createChangeRequest(ctx(), event.id, { venueId: otherVenue.id }))

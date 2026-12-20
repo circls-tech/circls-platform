@@ -11,6 +11,7 @@ import { amenitiesSchema, openingHoursSchema } from '../lib/venue_metadata.js';
 import { getGeocoder } from '../lib/geocoding/index.js';
 import { findGazetteerCity, suggestCity } from '../lib/geocoding/gazetteer.js';
 import { placeIdSchema } from '../lib/geocoding/provenance.js';
+import { venueMissing } from '../lib/listing_location.js';
 import { latestRejection } from '../services/listing_review.js';
 import {
   closeVenue,
@@ -199,7 +200,7 @@ export const venueRoutes: FastifyPluginAsync = async (app) => {
     assertCap(ctx, 'venues.write');
     assertTermsAccepted(ctx);
     const { name, tzName, lat, lng, coordsPlaceId, addressJson, tags, draft } = parsed.data;
-    return createVenue(tenantId, {
+    const venue = await createVenue(tenantId, {
       name,
       ...(draft !== undefined ? { draft } : {}),
       tzName: tzName ?? 'Asia/Kolkata',
@@ -212,13 +213,15 @@ export const venueRoutes: FastifyPluginAsync = async (app) => {
       tags: tags ?? [],
       ...pickMetadata(parsed.data),
     });
+    // What kept it a draft, when the partner didn't ask for one.
+    return { ...venue, missing: venueMissing(venue) };
   });
 
   app.get('/v1/tenants/:tenantId/venues', { preHandler: requireAuth }, async (req) => {
     const { tenantId } = req.params as { tenantId: string };
     const user = await currentUser(req);
     await requireTenantMembership(user.id, tenantId);
-    return listVenues(tenantId);
+    return (await listVenues(tenantId)).map((v) => ({ ...v, missing: venueMissing(v) }));
   });
 
   app.get('/v1/venues/:id', { preHandler: requireAuth }, async (req) => {
@@ -229,9 +232,11 @@ export const venueRoutes: FastifyPluginAsync = async (app) => {
     await requireTenantMembership(user.id, venue.tenantId);
     // A rejected venue carries why, so the partner knows what to fix before
     // sending it again (POST …/submit).
-    return venue.status === 'rejected'
-      ? { ...venue, rejection: await latestRejection('venue', id) }
-      : venue;
+    return {
+      ...venue,
+      missing: venueMissing(venue),
+      ...(venue.status === 'rejected' ? { rejection: await latestRejection('venue', id) } : {}),
+    };
   });
 
   app.patch('/v1/venues/:id', { preHandler: requireAuth }, async (req) => {

@@ -1,6 +1,7 @@
 'use client';
 import { Suspense, use, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Header } from '@/components/Header';
 import { BackBar } from '@/components/BackBar';
 import { PreviewBanner } from '@/components/PreviewBanner';
@@ -65,6 +66,13 @@ function VenuePageInner({ params }: { params: Promise<{ venueId: string }> }) {
   const activity = useActivity();
   const eventsQ = useVenueEvents(venueId, preview);
   const membershipsQ = useVenueMemberships(venueId, preview);
+  // This venue was merged into another: the API answered with that one, so
+  // show its address. The cart and questions on the page are keyed by the id.
+  const router = useRouter();
+  const survivingId = venueQ.data?.venue.id;
+  useEffect(() => {
+    if (survivingId && survivingId !== venueId) router.replace(`/venues/${survivingId}`);
+  }, [survivingId, venueId, router]);
   // Owning-org profile, enriches the "Hosted by" byline. Degrades to the
   // compact brand summary when still loading or the org is unavailable.
   const orgQ = usePublicOrg(venueQ.data?.venue.brand?.slug ?? '');
@@ -231,12 +239,11 @@ function VenuePageInner({ params }: { params: Promise<{ venueId: string }> }) {
             {/* About the venue */}
             <AboutVenue venue={venueQ.data.venue} />
 
-            {/* Arenas */}
-            <section className="mb-8">
-              <h2 className="mb-3 font-display text-xl font-extrabold text-ink">Courts &amp; turfs</h2>
-              {venueQ.data.arenas.length === 0 ? (
-                <Card><p className="text-sm text-text-secondary">No bookable arenas yet.</p></Card>
-              ) : (
+            {/* Only what the venue has: a climbing gym with passes and no
+                courts shouldn't open with "no courts". */}
+            {venueQ.data.arenas.length > 0 && (
+              <section className="mb-8">
+                <h2 className="mb-3 font-display text-xl font-extrabold text-ink">Courts &amp; turfs</h2>
                 <div className="flex flex-col gap-4">
                   {venueQ.data.arenas.map((arena) => (
                     <ArenaCard
@@ -249,40 +256,46 @@ function VenuePageInner({ params }: { params: Promise<{ venueId: string }> }) {
                     />
                   ))}
                 </div>
-              )}
-            </section>
+              </section>
+            )}
 
-            {/* Events */}
-            <section className="mb-8">
-              <h2 className="mb-3 font-display text-xl font-extrabold text-ink">Events</h2>
-              {eventsQ.isLoading ? (
-                <p className="text-sm text-text-secondary">Loading events…</p>
-              ) : !eventsQ.data || eventsQ.data.length === 0 ? (
-                <Card><p className="text-sm text-text-secondary">No upcoming events.</p></Card>
-              ) : (
+            {(eventsQ.data?.length ?? 0) > 0 && (
+              <section className="mb-8">
+                <h2 className="mb-3 font-display text-xl font-extrabold text-ink">Events</h2>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {eventsQ.data.map((ev) => (
+                  {eventsQ.data!.map((ev) => (
                     <EventCard key={ev.id} event={ev} currency={currency} preview={Boolean(preview)} />
                   ))}
                 </div>
-              )}
-            </section>
+              </section>
+            )}
 
-            {/* Memberships */}
-            <section>
-              <h2 className="mb-3 font-display text-xl font-extrabold text-ink">Memberships</h2>
-              {membershipsQ.isLoading ? (
-                <p className="text-sm text-text-secondary">Loading memberships…</p>
-              ) : !membershipsQ.data || membershipsQ.data.length === 0 ? (
-                <Card><p className="text-sm text-text-secondary">No memberships available.</p></Card>
-              ) : (
+            {(membershipsQ.data?.length ?? 0) > 0 && (
+              <section className="mb-8">
+                <h2 className="mb-3 font-display text-xl font-extrabold text-ink">Memberships</h2>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {membershipsQ.data.map((m) => (
+                  {membershipsQ.data!.map((m) => (
                     <MembershipCard key={m.id} membership={m} />
                   ))}
                 </div>
-              )}
-            </section>
+              </section>
+            )}
+
+            {eventsQ.isLoading || membershipsQ.isLoading ? (
+              <p className="text-sm text-text-secondary">Loading events and memberships…</p>
+            ) : eventsQ.isError || membershipsQ.isError ? (
+              <p className="text-sm font-semibold text-petal-red">
+                Some of what&apos;s on here couldn&apos;t be loaded. Refresh the page to try again.
+              </p>
+            ) : (
+              venueQ.data.arenas.length === 0 &&
+              !eventsQ.data?.length &&
+              !membershipsQ.data?.length && (
+                <Card>
+                  <p className="text-sm text-text-secondary">Nothing to book here right now. Check back soon.</p>
+                </Card>
+              )
+            )}
 
             {cart.size > 0 && (
               <CartBar

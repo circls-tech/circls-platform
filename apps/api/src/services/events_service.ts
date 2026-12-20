@@ -33,6 +33,7 @@ import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
 import { revokeQrTicketsForEvent, rewindowEventPasses } from './qr_ticket_service.js';
 import { reholdForEvent } from './settlement_hold_service.js';
 import { writeAudit, type AuditCtx } from '../lib/audit.js';
+import { hasStreetOrCity } from '../lib/listing_location.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
 import {
   getGeocoder,
@@ -337,17 +338,6 @@ export function toGeocodeQuery(addressJson: Record<string, unknown>): GeocodeQue
     postalCode: str('pincode'),
     country: str('country'),
   };
-}
-
-/** The parts of an address that don't say where it is: what the place is
- *  called, and the country the portal's form starts on. */
-const NOT_AN_ADDRESS = ['placeName', 'country'];
-
-/** Whether an event's own address says where to go, beyond a name and a country. */
-function hasStreetOrCity(addressJson: Record<string, unknown> | null | undefined): boolean {
-  return Object.entries(addressJson ?? {}).some(
-    ([k, v]) => !NOT_AN_ADDRESS.includes(k) && v != null && v !== '',
-  );
 }
 
 /**

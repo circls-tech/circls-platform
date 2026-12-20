@@ -5,9 +5,18 @@ import { useOrg } from '@/lib/org_context';
 import { useVenues, useCreateVenue } from '@/lib/api/queries';
 import { useCan } from '@/lib/use_can';
 import { isVenueOnShelf } from '@/lib/shelf';
-import { Badge, Button, Card, Input, Modal, StatusPill, TagsInput } from '@/lib/ui';
+import {
+  blankAddress,
+  orgLocationStart,
+  venueInputFrom,
+  type AddressDraft,
+} from '@/lib/events/location';
+import { missingCopy } from '@/lib/listings/missing';
+import { venueAddressMissing } from '@/lib/venues/new_venue';
+import { Badge, Button, Card, Modal, StatusPill, TagsInput } from '@/lib/ui';
 import type { Venue } from '@/lib/api/types';
 import { CirclsHelp } from '@/components/CirclsHelp';
+import { NewVenueFields } from '@/components/NewVenueFields';
 
 type VenueShelf = 'open' | 'closed';
 
@@ -25,19 +34,25 @@ function AddVenueModal({
   open: boolean;
   onClose: () => void;
 }) {
+  return (
+    <Modal open={open} onClose={onClose} title="Add venue">
+      {/* Mounted with the dialog, so it opens blank every time. */}
+      <AddVenueForm tenantId={tenantId} onDone={onClose} />
+    </Modal>
+  );
+}
+
+function AddVenueForm({ tenantId, onDone }: { tenantId: string; onDone: () => void }) {
   const createVenue = useCreateVenue(tenantId);
-  const [name, setName] = useState('');
-  const [tzName, setTzName] = useState('Asia/Kolkata');
+  const { data: venues } = useVenues(tenantId);
+  const { tenants } = useOrg();
+  const [address, setAddress] = useState<AddressDraft>(() =>
+    blankAddress(orgLocationStart(tenants.find((t) => t.id === tenantId)?.country)),
+  );
   const [tags, setTags] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-
-  function handleClose() {
-    setName('');
-    setTzName('Asia/Kolkata');
-    setTags([]);
-    setError(null);
-    onClose();
-  }
+  const name = address.placeName.trim();
+  const stillNeeded = missingCopy(venueAddressMissing(address));
 
   // "Save as draft" sets this just before the form submits, so the handler
   // knows whether the venue goes to review now or stays the partner's own.
@@ -48,76 +63,71 @@ function AddVenueModal({
     setError(null);
     const isDraft = asDraft.current;
     asDraft.current = false;
-    if (!name.trim()) { setError('Venue name is required.'); return; }
+    if (!name) { setError('Venue name is required.'); return; }
+    // Enter in a field submits past the disabled button.
+    if (!isDraft && stillNeeded) { setError(`Add ${stillNeeded}, or save it as a draft.`); return; }
     try {
       await createVenue.mutateAsync({
-        name: name.trim(),
-        tzName: tzName.trim() || undefined,
+        ...venueInputFrom(address),
         tags,
         ...(isDraft ? { draft: true } : {}),
       });
-      handleClose();
+      onDone();
     } catch (err) {
       setError((err as Error).message ?? 'Could not create venue.');
     }
   }
 
   return (
-    <Modal open={open} onClose={handleClose} title="Add venue">
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-        <Input
-          label="Venue name"
-          placeholder="e.g. Greenfield Main Campus"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          error={error && !name.trim() ? error : undefined}
-          autoFocus
-        />
-        <Input
-          label="Timezone"
-          placeholder="Asia/Kolkata"
-          value={tzName}
-          onChange={(e) => setTzName(e.target.value)}
-          hint="IANA timezone, e.g. Asia/Kolkata"
-        />
-        <TagsInput
-          label="Tags (optional)"
-          value={tags}
-          onChange={setTags}
-          placeholder="e.g. indoor, premium…"
-        />
-        {error && name.trim() && (
-          <p className="text-sm text-red-600">{error}</p>
-        )}
-        <div className="flex justify-end gap-2 pt-1">
-          <Button type="button" variant="ghost" onClick={handleClose}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            variant="secondary"
-            disabled={!name.trim() || createVenue.isPending}
-            onClick={() => {
-              asDraft.current = true;
-            }}
-            title="Keep it to yourself for now; submit it for review from its page when it's ready"
-          >
-            Save as draft
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={createVenue.isPending}
-            disabled={!name.trim()}
-            onClick={() => {
-              asDraft.current = false;
-            }}
-          >
-            Add venue
-          </Button>
-        </div>
-      </form>
-    </Modal>
+    <form onSubmit={handleSubmit} className="-mx-6 flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-6">
+      <NewVenueFields
+        address={address}
+        onChange={(patch) => setAddress((a) => ({ ...a, ...patch }))}
+        venues={venues}
+        tenantId={tenantId}
+      />
+      <TagsInput
+        label="Tags (optional)"
+        value={tags}
+        onChange={setTags}
+        placeholder="e.g. indoor, premium…"
+      />
+      {/* Always one line here: the dialog is centred, so a line coming and
+          going would move the fields under the pointer. */}
+      <p className={`text-sm ${error ? 'text-red-600' : 'text-slate-500'}`}>
+        {error ??
+          (stillNeeded
+            ? `It needs ${stillNeeded} before review.`
+            : 'Circls reviews it before customers see it.')}
+      </p>
+      <div className="flex justify-end gap-2 pt-1">
+        <Button type="button" variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          variant="secondary"
+          disabled={!name || createVenue.isPending}
+          onClick={() => {
+            asDraft.current = true;
+          }}
+          title="Keep it to yourself for now; submit it for review from its page when it's ready"
+        >
+          Save as draft
+        </Button>
+        <Button
+          type="submit"
+          variant="primary"
+          loading={createVenue.isPending}
+          disabled={!name || stillNeeded !== ''}
+          onClick={() => {
+            asDraft.current = false;
+          }}
+        >
+          Add venue
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -210,6 +220,11 @@ function VenueList({
                   {...(v.status === 'suspended' ? { label: 'Closed' } : {})}
                 />
               </div>
+              {(v.missing ?? []).length > 0 && v.status !== 'suspended' && (
+                <p className="mt-1 text-sm font-medium text-amber-800">
+                  Needs {missingCopy(v.missing)}
+                </p>
+              )}
               {v.tags && v.tags.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1">
                   {v.tags.map((tag) => (

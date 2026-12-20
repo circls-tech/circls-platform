@@ -172,7 +172,7 @@ describe.skipIf(!runIntegration)('listing drafts', () => {
       method: 'POST',
       url: `/v1/tenants/${tenantId}/venues`,
       headers: bearer('owner'),
-      payload: { name: 'Quiet Draft Venue', draft: true },
+      payload: { name: 'Quiet Draft Venue', draft: true, addressLine1: '1 Quiet Lane', city: 'Pune' },
     });
     expect(created.statusCode).toBe(200);
     const id = (created.json() as { id: string; status: string }).id;
