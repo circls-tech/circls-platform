@@ -2,6 +2,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { orgLocationStart } from '@/lib/events/location';
 import { useOrg } from '@/lib/org_context';
 import { useTimezone } from '@/lib/timezone_context';
 import { useCan } from '@/lib/use_can';
@@ -75,6 +76,9 @@ function EventList({ tenantId }: { tenantId: string }) {
   const reopen = useReopenTenantEvent(tenantId);
   const canWrite = useCan('events.write', tenantId);
   const { resolveTz } = useTimezone();
+  const { tenants } = useOrg();
+  // A draft with no location has no timezone: its times are the organisation's.
+  const orgTz = orgLocationStart(tenants.find((t) => t.id === tenantId)?.country).tz;
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   // The row whose "Submit for review" is open: the customer-site preview comes
   // first, as on the event's own page, and the submission is confirmed from
@@ -174,7 +178,7 @@ function EventList({ tenantId }: { tenantId: string }) {
                   {ev.name}
                 </Link>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  {ev.startsAt ? fmtEventTime(ev.startsAt, resolveTz(ev.tzName)) : 'Date to be set'}
+                  {ev.startsAt ? fmtEventTime(ev.startsAt, resolveTz(ev.tzName ?? (ev.venueId ? null : orgTz))) : 'Date to be set'}
                   {seriesSize > 1 && ` · first of ${seriesSize} dates`}
                 </p>
               </div>

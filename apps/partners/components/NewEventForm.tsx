@@ -107,6 +107,7 @@ interface EventFields {
   recurrence: RecurrenceValue;
   /** Absent from a form autosaved before it existed, as is saveAsVenue. */
   placeName?: string;
+  pickedName?: string | null;
   saveAsVenue?: boolean;
   line1: string;
   line2: string;
@@ -120,11 +121,13 @@ interface EventFields {
 
 /** The location as it is autosaved: flat, under the names older copies used. */
 function addressFields({ state, ...rest }: AddressDraft) {
-  return { ...rest, stateRegion: state };
+  return { ...rest, pickedName: rest.pickedName ?? null, stateRegion: state };
 }
 
 /** A blank form, or one seeded from the event being duplicated. */
 function eventFieldsFrom(seed: DuplicateDraft | null, startAt: EventStartAt | undefined): EventFields {
+  // A copy of an event at a venue has no address to carry over.
+  const address = seed && !isBlankAddress(seed.address) ? seed.address : blankAddress(startAt);
   return {
     scope: seed?.scope ?? startAt?.scope ?? 'venue',
     venueId: seed?.venueId ?? startAt?.venueId ?? '',
@@ -141,7 +144,7 @@ function eventFieldsFrom(seed: DuplicateDraft | null, startAt: EventStartAt | un
     redirect: seed?.redirect ?? null,
     visibility: seed?.visibility ?? emptyVisibility(),
     recurrence: emptyRecurrence(),
-    ...addressFields(seed?.address ?? blankAddress(startAt)),
+    ...addressFields(address),
     saveAsVenue: false,
   };
 }
@@ -231,6 +234,7 @@ export function NewEventForm({
   // so the server geocodes from the typed address on create.
   const [address, setAddress] = useState<AddressDraft>({
     placeName: initial.placeName ?? '',
+    pickedName: initial.pickedName ?? null,
     line1: initial.line1,
     line2: initial.line2,
     city: initial.city,
@@ -270,7 +274,9 @@ export function NewEventForm({
   }, [venues, venueId]);
 
   const selectedVenue = venues?.find((v) => v.id === venueId);
-  const effectiveTz = scope === 'venue' ? selectedVenue?.tzName ?? 'Asia/Kolkata' : address.tz;
+  // With no venue picked yet, the organisation's own time: what the address
+  // starts in, and what a draft with no location is opened in again.
+  const effectiveTz = (scope === 'venue' ? selectedVenue?.tzName : undefined) ?? address.tz;
   // Ticket prices follow the venue's currency, or the standalone address's
   // country (tenant currency until one is picked).
   const currency = useCurrency({
@@ -371,7 +377,9 @@ export function NewEventForm({
     const isWeekly = recurrence.mode === 'weekly';
     const { groups: resolvedGroups, keyOf } = resolveTierGroups(tierGroups);
     const occurrences = isWeekly
-      ? occurrencePayloads(recurrence, tzForVenue, localToTzIso, keyOf)
+      ? occurrencePayloads(recurrence, tzForVenue, localToTzIso, keyOf, (tierKeys) =>
+          addOnsToPayload(addOns, tierKeys),
+        )
       : undefined;
     if (isWeekly) {
       if (!recurrence.until) {

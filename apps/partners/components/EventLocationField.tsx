@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { AddressSuggestion } from '@/lib/api/geocode';
 import type { Venue } from '@/lib/api/types';
 import { addressFromSuggestion, placeNameAfterPick } from '@/lib/address_suggestion';
@@ -202,15 +202,19 @@ function AddressFields({
   /** A typed change to the address: the pin no longer speaks for it. */
   const edit = (patch: Partial<AddressDraft>) => onChange({ ...patch, coords: null });
 
-  // The place name the last pick filled in, to tell it from a typed one.
-  const filledName = useRef<string | null>(null);
+  // Set when a pick changed the address but kept the place name that was
+  // there: it may belong to the address just replaced. Holds the new place's
+  // own name, '' when it has none.
+  const [newName, setNewName] = useState<string | null>(null);
 
   function pick(s: AddressSuggestion) {
     const a = addressFromSuggestion(s);
-    const previousName = filledName.current;
-    filledName.current = s.name ?? null;
+    const placeName = placeNameAfterPick(address.placeName, address.pickedName ?? null, s);
+    const picked = s.name ?? '';
+    setNewName(placeName.trim() && placeName !== picked ? picked : null);
     onChange({
-      placeName: placeNameAfterPick(address.placeName, previousName, s),
+      placeName,
+      pickedName: s.name ?? null,
       // A place found by name alone has no street: don't say its name twice.
       line1: a.line1 === s.name ? '' : a.line1,
       city: a.city,
@@ -224,13 +228,33 @@ function AddressFields({
   return (
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Input
-          label="Place name"
-          value={address.placeName}
-          maxLength={200}
-          onChange={(e) => onChange({ placeName: e.target.value })}
-          placeholder="e.g. Futala Lake amphitheatre"
-        />
+        <div className="flex flex-col gap-1">
+          <Input
+            label="Place name"
+            value={address.placeName}
+            maxLength={200}
+            onChange={(e) => {
+              setNewName(null);
+              onChange({ placeName: e.target.value });
+            }}
+            placeholder="e.g. Futala Lake amphitheatre"
+          />
+          {newName !== null && (
+            <p role="status" className="text-xs text-amber-800">
+              The address changed. Is it still called “{address.placeName.trim()}”?{' '}
+              <button
+                type="button"
+                onClick={() => {
+                  setNewName(null);
+                  onChange({ placeName: newName });
+                }}
+                className="font-medium underline underline-offset-2 hover:no-underline"
+              >
+                {newName ? `Use “${newName}”` : 'Clear the name'}
+              </button>
+            </p>
+          )}
+        </div>
         <div className="flex flex-col gap-1">
           <Input
             label="City"

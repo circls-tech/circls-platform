@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { OccurrenceInput } from '@/lib/api/events';
 import { TiersEditor, tiersToPayload, type TierDraft } from '@/components/TiersEditor';
+import { tierKeyOf, type AddOnInput } from '@/lib/add_ons';
 import type { TierGroupDraft } from '@/lib/tier_groups';
 import { type CurrencyCode } from '@/lib/currency';
 import { Button, Input } from '@/lib/ui';
@@ -104,6 +105,9 @@ export function occurrencePayloads(
   toIso: (local: string, tz: string) => string,
   /** The saved key of each sub-event draft, so a date's own tiers keep theirs. */
   keyOf?: (localId: string | null | undefined) => string | null,
+  /** The event's add-ons pointed at a tier list, given as its tiers' keys. A
+   *  date's own tiers can be in another order than the event's. */
+  addOnsFor?: (tierKeys: string[]) => AddOnInput[],
 ): OccurrenceInput[] {
   return value.drafts
     .filter((d) => !d.removed)
@@ -114,7 +118,12 @@ export function occurrencePayloads(
         startsAt: toIso(`${d.date}T${d.startTime}`, tz),
         endsAt: toIso(`${endDate}T${d.endTime}`, tz),
         ...(d.venueId ? { venueId: d.venueId } : {}),
-        ...(d.tiers ? { tiers: tiersToPayload(d.tiers, { tz, ...(keyOf ? { keyOf } : {}) }) } : {}),
+        ...(d.tiers
+          ? {
+              tiers: tiersToPayload(d.tiers, { tz, ...(keyOf ? { keyOf } : {}) }),
+              ...(addOnsFor ? { addOns: addOnsFor(d.tiers.map(tierKeyOf)) } : {}),
+            }
+          : {}),
       };
     });
 }

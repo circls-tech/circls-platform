@@ -13,6 +13,7 @@ import {
 import { useVenues } from '@/lib/api/queries';
 import { useCurrency } from '@/lib/currency';
 import { useCan } from '@/lib/use_can';
+import { useOrg } from '@/lib/org_context';
 import { localToTzIso } from '@/lib/time';
 import { coordsPlaceIdOf } from '@/lib/map_view';
 import { addressDraftFromApi } from '@/lib/events/duplicate';
@@ -21,6 +22,7 @@ import {
   blankAddress,
   effectiveScope,
   hasLocation,
+  orgLocationStart,
   type AddressDraft,
   type LocationScope,
 } from '@/lib/events/location';
@@ -104,6 +106,7 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
   const [endsAtLocal, setEndsAtLocal] = useState('');
   const [tiers, setTiers] = useState<TierDraft[]>([]);
   const [addOns, setAddOns] = useState<AddOnDraft[]>([]);
+  const { tenants } = useOrg();
   const [chosenScope, setScope] = useState<LocationScope>('venue');
   const scope = effectiveScope(chosenScope, venues);
   // '' until a venue is picked.
@@ -143,7 +146,15 @@ export function EventChangeRequests({ tenantId, ev }: { tenantId: string; ev: Ve
     setAddOns((ev.addOns ?? []).map((a) => addOnDraftFromApi(a, (id) => id)));
     setScope(ev.venueId ? 'venue' : 'standalone');
     setVenueChoice(ev.venueId ?? '');
-    setAddress(addressDraftFromApi(ev));
+    // Moving away from a venue starts in its time and the organisation's country.
+    setAddress(
+      ev.addressJson
+        ? addressDraftFromApi(ev)
+        : blankAddress({
+            country: orgLocationStart(tenants.find((t) => t.id === tenantId)?.country).country,
+            tz: eventTz,
+          }),
+    );
     setError(null);
     setOpen(true);
   }

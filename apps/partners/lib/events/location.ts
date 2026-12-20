@@ -1,4 +1,6 @@
+import { defaultTzForCountry } from '@/lib/countries';
 import type { PinCoords } from '@/lib/map_view';
+import { termsCountryFor } from '@/lib/terms/constants';
 
 /**
  * Where an event happens, as the event forms hold it: at one of the
@@ -12,6 +14,9 @@ export type LocationScope = 'venue' | 'standalone';
 export interface AddressDraft {
   /** What attendees know the place as: "Futala Lake amphitheatre". */
   placeName: string;
+  /** The name an address pick last filled in there, to tell it from one the
+   *  partner typed. Never saved with the event. */
+  pickedName?: string | null;
   line1: string;
   line2: string;
   city: string;
@@ -24,6 +29,13 @@ export interface AddressDraft {
 }
 
 export const DEFAULT_TZ = 'Asia/Kolkata';
+
+/** The country and timezone an organisation's events start in; India's time
+ *  when it has no country on file. */
+export function orgLocationStart(country: string | null | undefined): { country: string; tz: string } {
+  const served = termsCountryFor(country);
+  return { country: served ?? '', tz: served ? defaultTzForCountry(served) : DEFAULT_TZ };
+}
 
 export function blankAddress(start: { country?: string; tz?: string } = {}): AddressDraft {
   return {

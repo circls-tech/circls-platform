@@ -75,6 +75,8 @@ export interface OccurrenceInput {
   endsAt: string;
   venueId?: string;
   tiers?: TierInput[];
+  /** The event's add-ons, pointed at this date's own `tiers`; sent with them. */
+  addOns?: AddOnInput[];
 }
 
 /** Create response for a recurring event: one draft per date, one series. */
