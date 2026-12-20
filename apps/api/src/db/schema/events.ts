@@ -40,12 +40,27 @@ export const eventStatus = pgEnum('event_status', [
 // Who can find/enter the event once published: `public` = normal discovery;
 // `unlisted` = hidden from all consumer listings, reachable only by direct
 // link; `access_code` = listed (badged "invite only") but tiers/booking stay
-// locked until the consumer presents the event's access code.
+// locked until the consumer presents the event's access code or, when the
+// event's `entryMode` is 'application', has an approved application.
 export const eventVisibility = pgEnum('event_visibility', [
   'public',
   'unlisted',
   'access_code',
 ]);
+
+/** How people get into an `access_code` event: a shared code, or applying. */
+export const EVENT_ENTRY_MODES = ['code', 'application'] as const;
+export type EventEntryMode = (typeof EVENT_ENTRY_MODES)[number];
+
+/** A question someone answers when applying to attend (see `entryMode`). */
+export interface EventApplicationQuestion {
+  id: string;
+  label: string;
+  type: 'text' | 'select' | 'multiselect';
+  required: boolean;
+  /** Choices for 'select' / 'multiselect'; null for free text. */
+  options: string[] | null;
+}
 
 export const events = pgTable('events', {
   id: uuidPk(),
@@ -103,8 +118,16 @@ export const events = pgTable('events', {
   visibility: eventVisibility('visibility').notNull().default('public'),
   /** Entry code for `visibility='access_code'` events (compared trimmed,
    *  case-insensitively). Partner-visible; NEVER included in consumer payloads.
-   *  DB CHECK `events_access_code_chk` requires it for access_code events. */
+   *  DB CHECK `events_access_code_chk` requires it for access_code events
+   *  that use a code. */
   accessCode: text('access_code'),
+  /** Only meaningful for `visibility='access_code'`; 'code' otherwise. */
+  entryMode: text('entry_mode').$type<EventEntryMode>().notNull().default('code'),
+  /** Asked when applying; [] unless `entryMode` is 'application'. Public. */
+  applicationQuestions: jsonb('application_questions')
+    .$type<EventApplicationQuestion[]>()
+    .notNull()
+    .default([]),
   status: eventStatus('status').notNull().default('draft'),
   /**
    * Partner-side shelving: non-null hides the event from their default list.

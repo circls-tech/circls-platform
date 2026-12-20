@@ -18,7 +18,7 @@ const EMAIL_KINDS: Array<{ key: keyof TenantEmailPrefs; label: string; detail: s
   {
     key: 'booking',
     label: 'New bookings',
-    detail: 'An email for each booking customers make through circls. Bookings your team enters at the desk never send one.',
+    detail: 'An email for each booking customers make through circls, and each time someone applies to attend an event. Bookings your team enters at the desk never send one.',
   },
   {
     key: 'listing',

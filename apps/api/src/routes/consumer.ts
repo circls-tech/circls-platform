@@ -17,11 +17,13 @@ import { accessCodeHeaderOf, withAccessCodeAttempt } from '../lib/access_code_at
 import { perIdentityRateLimit } from '../lib/rate_limit.js';
 import { registrationAnswersField } from '../lib/registration_answers_schema.js';
 import {
+  applyToEvent,
   consumerBookEvent,
   consumerBookSlots,
   consumerPurchaseMembership,
   deleteMyAccount,
   getMyBookingDetail,
+  getMyEventApplication,
   getMyProfile,
   getPublicEventById,
   getPublicMembershipById,
@@ -355,6 +357,24 @@ export const consumerRoutes: FastifyPluginAsync = async (app) => {
         data.addOns ?? [],
       ),
     );
+  });
+
+  // An invite-only event people apply to attend: the visitor's own application,
+  // with the unlocked event once the organiser approved it…
+  app.get('/v1/consumer/me/events/:eventId/application', { preHandler: [requireAuth, perUserLimit], config: publicLimit }, async (req) => {
+    const { eventId } = req.params as { eventId: string };
+    const user = await currentUser(req);
+    return getMyEventApplication(eventId, user.id);
+  });
+
+  // …and applying, with answers to the event's `applicationQuestions`.
+  const applyBody = z.object({ answers: registrationAnswersField.optional() });
+  app.post('/v1/consumer/events/:eventId/applications', { preHandler: [requireAuth, perUserLimit], config: publicLimit }, async (req, reply) => {
+    const { eventId } = req.params as { eventId: string };
+    const user = await currentUser(req);
+    const parsed = applyBody.safeParse(req.body ?? {});
+    if (!parsed.success) throw new BadRequest('Invalid application', 'bad_request', { issues: parsed.error.issues });
+    return reply.code(201).send(await applyToEvent(eventId, user.id, parsed.data.answers ?? []));
   });
 
   const purchaseMembershipBody = z.object({

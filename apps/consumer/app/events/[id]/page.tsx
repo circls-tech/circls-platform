@@ -16,7 +16,7 @@ import { headerPillRowClass } from '@/components/chips';
 import { SportImage } from '@/components/SportImage';
 import { OrgBrandBlock } from '@/components/OrgBrandBlock';
 import { QuestionsSection } from '@/components/questions/QuestionsSection';
-import { useEvent, usePublicOrg } from '@/lib/api/consumer';
+import { useEvent, useMyEventApplication, usePublicOrg } from '@/lib/api/consumer';
 import { ApiError } from '@/lib/api/client';
 import { usePublicCoupons } from '@/lib/api/checkout';
 import { useAuth } from '@/lib/firebase/auth_context';
@@ -36,6 +36,7 @@ import type { PublicEventWithVenue } from '@/lib/api/types';
 import { useItemView } from '@/lib/activity/ActivityProvider';
 import { Badge, Button, Card } from '@/lib/ui';
 import { AddressLink } from '@/components/AddressLink';
+import { APPLY_PARAM, ApplyToAttend } from '@/components/ApplyToAttend';
 import { OffersStrip } from '@/components/OffersStrip';
 
 export default function EventPage({ params }: { params: Promise<{ id: string }> }) {
@@ -67,6 +68,10 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
   const unlockQ = useEvent(scratch ? '' : id, preview, submittedCode, {
     enabled: Boolean(submittedCode),
   });
+  // An event people apply to attend: the visitor's application, which carries
+  // the unlocked event once the organiser approved it.
+  const byApplication = eventQ.data?.locked === true && eventQ.data.entryMode === 'application';
+  const applicationQ = useMyEventApplication(id, { enabled: byApplication });
   useItemView('event', id, !preview && !scratch);
   const { openCheckout } = useCheckoutModal();
   const { user } = useAuth();
@@ -76,7 +81,7 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
       : undefined
     : submittedCode && unlockQ.data
       ? unlockQ.data
-      : eventQ.data;
+      : ((byApplication ? applicationQ.data?.event : null) ?? eventQ.data);
   // Owning-org profile for the "Organised by" block; degrades to the compact
   // brand summary while loading or when the org is unavailable.
   const orgQ = usePublicOrg(ev?.brand?.slug ?? '');
@@ -384,7 +389,14 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
             <Card className="flex flex-col gap-4">
               {ev.description && <p className="whitespace-pre-line text-sm text-text-secondary">{ev.description}</p>}
 
-              {ev.locked ? (
+              {ev.locked && ev.entryMode === 'application' ? (
+                <ApplyToAttend
+                  event={ev}
+                  application={applicationQ.data?.application ?? null}
+                  loading={applicationQ.isLoading}
+                  startOpen={searchParams.get(APPLY_PARAM) === '1'}
+                />
+              ) : ev.locked ? (
                 <form
                   className="flex flex-col gap-2"
                   onSubmit={(e) => {

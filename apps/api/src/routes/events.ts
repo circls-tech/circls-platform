@@ -28,6 +28,8 @@ import {
   updateEvent,
   type CreateEventInput,
 } from '../services/events_service.js';
+import { decideApplications, listEventApplications } from '../services/event_applications_service.js';
+import { EVENT_ENTRY_MODES } from '../db/schema/events.js';
 import { getVenueById } from '../services/venue_service.js';
 import { placeIdSchema } from '../lib/geocoding/provenance.js';
 import {
@@ -181,9 +183,17 @@ const maxPerUserField = z.number().int().min(1).nullable().optional();
 const visibilityField = z.enum(['public', 'unlisted', 'access_code']).optional();
 const accessCodeField = z.string().trim().min(6).max(64).nullable().optional();
 
-/** access_code events must carry a code in the same payload. */
-function visibilityNeedsCode(d: { visibility?: string | undefined; accessCode?: string | null | undefined }) {
-  return d.visibility !== 'access_code' || Boolean(d.accessCode);
+// How people get into an access_code event: the shared code (default), or by
+// applying, answering `applicationQuestions`, and being approved.
+const entryModeField = z.enum(EVENT_ENTRY_MODES).optional();
+
+/** access_code events entered with a code must carry it in the same payload. */
+function visibilityNeedsCode(d: {
+  visibility?: string | undefined;
+  accessCode?: string | null | undefined;
+  entryMode?: string | undefined;
+}) {
+  return d.visibility !== 'access_code' || d.entryMode === 'application' || Boolean(d.accessCode);
 }
 const NEEDS_CODE_MSG = 'Invite-only (access code) events require accessCode';
 
@@ -202,6 +212,8 @@ const createEventSchema = z
     postBookingRedirect: postBookingRedirectSchema.optional(),
     visibility: visibilityField,
     accessCode: accessCodeField,
+    entryMode: entryModeField,
+    applicationQuestions: questionsField.optional(),
     /** ≥2 dates makes this a recurring series; omit for a one-off event. */
     occurrences: occurrencesField.optional(),
   })
@@ -236,6 +248,8 @@ const createTenantEventSchema = z
     postBookingRedirect: postBookingRedirectSchema.optional(),
     visibility: visibilityField,
     accessCode: accessCodeField,
+    entryMode: entryModeField,
+    applicationQuestions: questionsField.optional(),
     /** ≥2 dates makes this a recurring series; omit for a one-off event. */
     occurrences: occurrencesField.optional(),
   })
@@ -282,9 +296,12 @@ const updateEventSchema = z.object({
   qrTicketConfig: qrTicketConfigSchema.optional(),
   postBookingRedirect: postBookingRedirectSchema.optional(),
   // Visibility/access code are editable on drafts AND live events (the service
-  // validates that access_code events always end up with a code).
+  // validates that access_code events always end up with a code, or taking
+  // applications).
   visibility: visibilityField,
   accessCode: accessCodeField,
+  entryMode: entryModeField,
+  applicationQuestions: questionsField.optional(),
   // Published-only: raise individual tiers' capacity by id (null = unlimited).
   // The service rejects decreases and any use on drafts.
   tierCapacities: z
@@ -320,6 +337,11 @@ const changeRequestSchema = z
   .refine((d) => Object.values(d).some((v) => v !== undefined), {
     message: 'A change request needs at least one field',
   });
+
+const decideApplicationsSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(200),
+  decision: z.enum(['approved', 'declined']),
+});
 
 type OccurrenceInput = z.infer<typeof occurrenceSchema>;
 
@@ -465,6 +487,8 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
       maxPerUser: parsed.data.maxPerUser ?? null,
       visibility: parsed.data.visibility,
       accessCode: parsed.data.accessCode,
+      entryMode: parsed.data.entryMode,
+      applicationQuestions: parsed.data.applicationQuestions,
       ...(parsed.data.qrTicketConfig !== undefined
         ? { qrTicketConfig: toQrTicketConfig(parsed.data.qrTicketConfig) }
         : {}),
@@ -553,6 +577,8 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
       maxPerUser: parsed.data.maxPerUser ?? null,
       visibility: parsed.data.visibility,
       accessCode: parsed.data.accessCode,
+      entryMode: parsed.data.entryMode,
+      applicationQuestions: parsed.data.applicationQuestions,
       ...(parsed.data.qrTicketConfig !== undefined
         ? { qrTicketConfig: toQrTicketConfig(parsed.data.qrTicketConfig) }
         : {}),
@@ -599,6 +625,9 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
     if (parsed.data.maxPerUser !== undefined) patch.maxPerUser = parsed.data.maxPerUser;
     if (parsed.data.visibility !== undefined) patch.visibility = parsed.data.visibility;
     if (parsed.data.accessCode !== undefined) patch.accessCode = parsed.data.accessCode;
+    if (parsed.data.entryMode !== undefined) patch.entryMode = parsed.data.entryMode;
+    if (parsed.data.applicationQuestions !== undefined)
+      patch.applicationQuestions = parsed.data.applicationQuestions;
     if (parsed.data.tierCapacities !== undefined) patch.tierCapacities = parsed.data.tierCapacities;
     if (parsed.data.qrTicketConfig !== undefined)
       patch.qrTicketConfig = toQrTicketConfig(parsed.data.qrTicketConfig);
@@ -690,6 +719,41 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
         },
       );
       return reply.code(201).send(result);
+    },
+  );
+
+  // Who applied to an invite-only event that takes applications, with their
+  // answers and contact details: the same audience as its registrations.
+  app.get(
+    '/v1/tenants/:tenantId/events/:id/applications',
+    { preHandler: requireAuth },
+    async (req) => {
+      const { tenantId, id } = req.params as { tenantId: string; id: string };
+      const user = await currentUser(req);
+      const ctx = await requireTenantMembership(user.id, tenantId);
+      assertCap(ctx, 'bookings.read');
+      return listEventApplications(tenantId, id);
+    },
+  );
+
+  // Approve or decline one or many; each person is emailed the answer.
+  app.post(
+    '/v1/tenants/:tenantId/events/:id/applications/decide',
+    { preHandler: requireAuth },
+    async (req) => {
+      const { tenantId, id } = req.params as { tenantId: string; id: string };
+      const user = await currentUser(req);
+      const ctx = await requireTenantMembership(user.id, tenantId);
+      assertCap(ctx, 'events.write');
+      const parsed = decideApplicationsSchema.safeParse(req.body);
+      if (!parsed.success)
+        throw new BadRequest('Invalid decision', 'bad_request', { issues: parsed.error.issues });
+      return decideApplications(
+        { tenantId, actorUserId: user.id },
+        id,
+        parsed.data.ids,
+        parsed.data.decision,
+      );
     },
   );
 

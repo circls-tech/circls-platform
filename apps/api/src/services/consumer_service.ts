@@ -24,6 +24,7 @@ import { slots } from '../db/schema/slots.js';
 import { tenants } from '../db/schema/tenants.js';
 import { users, type User } from '../db/schema/users.js';
 import { consumerActivity } from '../db/schema/consumer_activity.js';
+import { eventApplications } from '../db/schema/event_applications.js';
 import { wishlistItems } from '../db/schema/wishlist_items.js';
 import { feedbackDismissals, siteFeedback, userFeedback } from '../db/schema/user_feedback.js';
 import { notifications } from '../db/schema/notifications.js';
@@ -52,6 +53,12 @@ import type { AddOnLine } from '../lib/add_ons.js';
 import { addOnsForBookings, listAddOnsWithRemaining, type AddOnWithRemaining } from './add_ons_service.js';
 import type { TierGroup } from '../db/schema/memberships.js';
 import { listQuestions, type RegistrationAnswerInput } from './event_registration_questions_service.js';
+import {
+  findMyApplication,
+  isApprovedApplicant,
+  submitApplication,
+  type MyEventApplication,
+} from './event_applications_service.js';
 import type {
   EventRegistrationQuestion,
   RegistrationQuestionType,
@@ -472,13 +479,15 @@ function toPublicEventColumns<T extends Event>(
 
 /**
  * Whether `code` opens the event: always true unless it is an access_code
- * event, where the code must match (trimmed, case-insensitive).
+ * event, where the code must match (trimmed, case-insensitive). No code opens
+ * one entered by application (see isApprovedApplicant).
  */
 function accessCodeMatches(
-  ev: Pick<Event, 'visibility' | 'accessCode'>,
+  ev: Pick<Event, 'visibility' | 'accessCode' | 'entryMode'>,
   code: string | undefined,
 ): boolean {
   if (ev.visibility !== 'access_code') return true;
+  if (ev.entryMode === 'application') return false;
   if (!ev.accessCode || !code) return false;
   return ev.accessCode.trim().toLowerCase() === code.trim().toLowerCase();
 }
@@ -739,11 +748,16 @@ export async function listPublicUpcomingEvents(
  * or, with a valid preview token for it, the event in any state. Unlisted
  * events resolve here too: a direct link is exactly how they are shared. An
  * access_code event comes back `locked` (no tiers, no questions) unless
- * `accessCode` matches its code; a preview shows it unlocked.
+ * `accessCode` matches its code or `applicant` was approved to attend; a
+ * preview shows it unlocked.
  */
 export async function getPublicEventById(
   id: string,
-  opts: PublicReadOpts & { accessCode?: string | undefined } = {},
+  opts: PublicReadOpts & {
+    accessCode?: string | undefined;
+    /** Signed-in reader, checked for an approved application. */
+    applicant?: string | undefined;
+  } = {},
 ): Promise<PublicEventWithVenue | null> {
   const preview = previewAllows(opts.previewToken, { type: 'event', id });
   const [row] = await db
@@ -766,7 +780,10 @@ export async function getPublicEventById(
     .limit(1);
   if (!row) return null;
   const joinRow = row as EventJoinRow;
-  const unlocked = preview || accessCodeMatches(joinRow.e, opts.accessCode);
+  const unlocked =
+    preview ||
+    accessCodeMatches(joinRow.e, opts.accessCode) ||
+    (await approvedToEnter(joinRow.e, opts.applicant));
   const imagesByEvent = await imagesForEvents([joinRow.e.id]);
   let images = imagesByEvent.get(joinRow.e.id) ?? [];
   // A locked event (access_code, no or wrong code) keeps its tiers and
@@ -1355,23 +1372,66 @@ export async function consumerBookSlots(
   );
 }
 
+/** Whether the event takes applications and `userId`'s was approved. */
+async function approvedToEnter(
+  ev: Pick<Event, 'id' | 'visibility' | 'entryMode'>,
+  userId: string | undefined,
+): Promise<boolean> {
+  if (!userId || ev.visibility !== 'access_code' || ev.entryMode !== 'application') return false;
+  return isApprovedApplicant(ev.id, userId);
+}
+
+/**
+ * The signed-in visitor's application to an event (null = none yet) and, once
+ * approved, the event with its tickets: the public read has no user, so it
+ * always shows such an event locked.
+ */
+export async function getMyEventApplication(
+  eventId: string,
+  userId: string,
+): Promise<{ application: MyEventApplication | null; event: PublicEventWithVenue | null }> {
+  const application = await findMyApplication(eventId, userId);
+  const event =
+    application?.status === 'approved'
+      ? await getPublicEventById(eventId, { applicant: userId })
+      : null;
+  return { application, event };
+}
+
+/** Apply to attend an event customers can see (published, upcoming, visible). */
+export async function applyToEvent(
+  eventId: string,
+  userId: string,
+  answers: RegistrationAnswerInput[],
+): Promise<MyEventApplication> {
+  if (!(await publicEventIdsAmong([eventId])).has(eventId)) {
+    throw new NotFound('Event not found', 'event_not_found');
+  }
+  return submitApplication(eventId, userId, answers);
+}
+
 /**
  * 404s unless `eventId` is on sale to consumers: published, and its venue
  * visible — or, for an org-wide event, which has no venue, its organisation
  * live. Every event booking route passes through here.
  *
- * An invite-only (access_code) event also needs its code, checked here as
+ * An invite-only (access_code) event also needs its code, or, when people get
+ * in by applying, an approved application from `userId`. Checked here as
  * well as on the read: knowing the tier ids is not enough to book. A member
  * of the organisation that runs the event (`staffUserId`) is let through
  * without it — that is the door desk registering a walk-in.
  */
 export async function assertEventBookable(
   eventId: string,
-  gate: { accessCode?: string | undefined; staffUserId?: string | undefined } = {},
+  gate: {
+    accessCode?: string | undefined;
+    userId?: string | undefined;
+    staffUserId?: string | undefined;
+  } = {},
 ): Promise<void> {
   const [ev] = await db.select().from(events).where(eq(events.id, eventId)).limit(1);
   if (!ev || ev.status !== 'published') throw new NotFound('Event not found', 'event_not_found');
-  if (!accessCodeMatches(ev, gate.accessCode)) {
+  if (!accessCodeMatches(ev, gate.accessCode) && !(await approvedToEnter(ev, gate.userId))) {
     const staff = gate.staffUserId
       ? await db.query.tenantMembers.findFirst({
           where: and(
@@ -1382,6 +1442,12 @@ export async function assertEventBookable(
         })
       : undefined;
     if (!staff) {
+      if (ev.entryMode === 'application') {
+        throw new Forbidden(
+          'The organiser hasn’t approved you for this event',
+          'event_application_required',
+        );
+      }
       throw new Forbidden('This event needs an access code', 'event_access_code_invalid');
     }
   }
@@ -1428,7 +1494,7 @@ export async function consumerBookEvent(
   accessCode?: string,
   addOns: AddOnLine[] = [],
 ): Promise<BookEventResult> {
-  await assertEventBookable(eventId, { accessCode });
+  await assertEventBookable(eventId, { accessCode, userId: customer.userId });
   const pricing = couponCode
     ? await resolvePricing({ itemType: 'event', eventId, lines, addOns }, customer.userId, couponCode)
     : null;
@@ -2269,6 +2335,9 @@ export async function deleteMyAccount(
       // So is the wishlist: the users row is kept as a tombstone, so the FK
       // cascade never fires for a self-service deletion.
       await tx.delete(wishlistItems).where(eq(wishlistItems.userId, row.id));
+      // And applications to attend: the answers are the applicant's own, and
+      // the organiser keeps whatever they went on to book.
+      await tx.delete(eventApplications).where(eq(eventApplications.userId, row.id));
       // Feedback keeps its scores (they count towards the averages) but loses
       // the contact snapshots and the free text, which can carry personal
       // details; pending "Not now" records go entirely.
@@ -2303,6 +2372,17 @@ export async function deleteMyAccount(
         .update(notifications)
         .set({ recipient: REDACTED, payload: {} })
         .where(eq(notifications.userId, row.id));
+      // An organiser's "someone applied" email carries the applicant's name and
+      // answers: emptied too, and not sent if it is still waiting.
+      const aboutTheirApplications = and(
+        eq(notifications.templateKey, 'application.received'),
+        sql`${notifications.payload}->>'applicantUserId' = ${row.id}`,
+      );
+      await tx
+        .update(notifications)
+        .set({ status: 'skipped' })
+        .where(and(aboutTheirApplications, eq(notifications.status, 'pending')));
+      await tx.update(notifications).set({ payload: {} }).where(aboutTheirApplications);
 
       // firebase_uid is deliberately KEPT: it is what lets the login path
       // recognise this tombstone and refuse it (401 `account_deleted`) instead

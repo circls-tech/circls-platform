@@ -32,6 +32,11 @@ export function popOverlay(id: string): void {
   }
 }
 
+/** True while any dialog or slide-over is open. */
+export function anyOverlayOpen(): boolean {
+  return stack.length > 0;
+}
+
 /** True when `id` is the topmost open overlay (the one Escape should close). */
 export function isTopOverlay(id: string): boolean {
   return stack.length > 0 && stack[stack.length - 1] === id;

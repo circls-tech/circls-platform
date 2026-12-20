@@ -13,7 +13,13 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { events, type Event, type EventVisibility, type NewEvent } from '../db/schema/events.js';
+import {
+  events,
+  type Event,
+  type EventEntryMode,
+  type EventVisibility,
+  type NewEvent,
+} from '../db/schema/events.js';
 import { eventTicketTiers } from '../db/schema/event_ticket_tiers.js';
 import {
   isSubmittable,
@@ -56,6 +62,7 @@ import {
   replaceQuestions,
   type RegistrationQuestionInput,
 } from './event_registration_questions_service.js';
+import { applicationQuestionsFrom } from './event_applications_service.js';
 
 export interface EventBookingTicketLine {
   tierId: string;
@@ -302,8 +309,12 @@ export interface CreateEventInput {
   postBookingRedirect?: PostBookingRedirect | null | undefined;
   /** Consumer discovery: public (default) / unlisted / access_code. */
   visibility?: EventVisibility | undefined;
-  /** Required when visibility='access_code'; stored trimmed. */
+  /** Required when visibility='access_code' with a code; stored trimmed. */
   accessCode?: string | null | undefined;
+  /** How people get into an access_code event: 'code' (default) or 'application'. */
+  entryMode?: EventEntryMode | undefined;
+  /** Asked when applying; only kept for `entryMode` 'application'. */
+  applicationQuestions?: RegistrationQuestionInput[] | undefined;
 }
 
 /** Trim the code; blank collapses to null so the required-check catches it. */
@@ -412,7 +423,11 @@ function validateCreateEventInput(input: CreateEventInput): void {
   if (!input.venueId && input.addressJson && !input.tzName) {
     throw new BadRequest('Org-scoped events require a timezone', 'event_tz_required');
   }
-  if (input.visibility === 'access_code' && !normalizeAccessCode(input.accessCode)) {
+  if (
+    input.visibility === 'access_code' &&
+    input.entryMode !== 'application' &&
+    !normalizeAccessCode(input.accessCode)
+  ) {
     throw new BadRequest(
       'Invite-only events need an access code',
       'event_access_code_required',
@@ -486,6 +501,7 @@ async function insertEventTx(
   seriesId: string | null,
 ): Promise<Event> {
   const isStandalone = !input.venueId;
+  const byApplication = input.visibility === 'access_code' && input.entryMode === 'application';
   const [row] = await tx
     .insert(events)
     .values({
@@ -515,8 +531,15 @@ async function insertEventTx(
       tierGroups: input.tierGroups ?? [],
       seriesId,
       visibility: input.visibility ?? 'public',
-      // The code only exists while the event is access_code.
-      accessCode: input.visibility === 'access_code' ? normalizeAccessCode(input.accessCode) : null,
+      // The code only exists while the event is access_code and uses one.
+      accessCode:
+        input.visibility === 'access_code' && !byApplication
+          ? normalizeAccessCode(input.accessCode)
+          : null,
+      entryMode: byApplication ? 'application' : 'code',
+      applicationQuestions: byApplication
+        ? applicationQuestionsFrom(input.applicationQuestions ?? [])
+        : [],
       status: 'draft',
     })
     .returning();
@@ -735,6 +758,10 @@ export interface UpdateEventPatch {
   visibility?: EventVisibility;
   /** Access code for invite-only events; null clears, omitted = unchanged. */
   accessCode?: string | null;
+  /** How people get into an invite-only event; omitted = unchanged. */
+  entryMode?: EventEntryMode;
+  /** Replaces the questions asked when applying; omitted = unchanged. */
+  applicationQuestions?: RegistrationQuestionInput[];
   /** When provided, replaces all ticket tiers (draft-only). */
   tiers?: TierInput[];
   /**
@@ -771,6 +798,8 @@ const LIVE_EDITABLE_KEYS = new Set([
   'questions',
   'visibility',
   'accessCode',
+  'entryMode',
+  'applicationQuestions',
 ]);
 
 /**
@@ -779,17 +808,35 @@ const LIVE_EDITABLE_KEYS = new Set([
  * Throws when the resulting state would be access_code with no code. The code
  * only exists while the event is access_code: any other visibility clears it,
  * so switching back later needs a fresh code rather than quietly reviving one
- * that may have been shared and retired.
+ * that may have been shared and retired. The entry mode and the application
+ * questions follow the same rule: an event takes applications or has a code,
+ * never both, and one that takes none keeps no questions.
  */
 function resolveVisibilityPatch(
   existing: Event,
-  patch: Pick<UpdateEventPatch, 'visibility' | 'accessCode'>,
+  patch: Pick<
+    UpdateEventPatch,
+    'visibility' | 'accessCode' | 'entryMode' | 'applicationQuestions'
+  >,
 ): Partial<NewEvent> {
   const set: Partial<NewEvent> = {};
   if (patch.visibility !== undefined) set.visibility = patch.visibility;
   if (patch.accessCode !== undefined) set.accessCode = normalizeAccessCode(patch.accessCode);
   const visibility = set.visibility ?? existing.visibility;
-  if (visibility !== 'access_code') {
+  const entryMode =
+    visibility === 'access_code' ? (patch.entryMode ?? existing.entryMode) : 'code';
+  if (entryMode !== existing.entryMode) set.entryMode = entryMode;
+  if (entryMode === 'application') {
+    if (patch.applicationQuestions !== undefined) {
+      set.applicationQuestions = applicationQuestionsFrom(
+        patch.applicationQuestions,
+        existing.applicationQuestions,
+      );
+    }
+  } else if (existing.applicationQuestions.length > 0) {
+    set.applicationQuestions = [];
+  }
+  if (visibility !== 'access_code' || entryMode === 'application') {
     if (existing.accessCode != null || set.accessCode != null) set.accessCode = null;
     else delete set.accessCode;
     return set;
@@ -820,8 +867,8 @@ function withoutAccessCode(
  * existing tickets), increase-only tier capacity, description, QR ticket
  * config, the post-booking redirect (it only affects future bookings'
  * confirmation screens), registration questions (replace-all, like
- * drafts), and visibility / access code (they gate discovery and entry, not
- * the reviewed content). Any other field is rejected — name/window/location/tiers change only via an approved
+ * drafts), and visibility / how people get in: the access code, or applying
+ * and its questions (they gate discovery and entry, not the reviewed content). Any other field is rejected — name/window/location/tiers change only via an approved
  * change request, so the content the circls team reviewed stays controlled.
  */
 async function applyLiveSettings(
@@ -835,7 +882,7 @@ async function applyLiveSettings(
     .map(([k]) => k);
   if (disallowed.length > 0) {
     throw new Conflict(
-      `These fields need an approved change request on a live event: ${disallowed.join(', ')}. Freely editable: description, QR config, post-booking link, questions, per-customer limit, capacity increases, visibility and access code.`,
+      `These fields need an approved change request on a live event: ${disallowed.join(', ')}. Freely editable: description, QR config, post-booking link, questions, per-customer limit, capacity increases, visibility, access code and applications.`,
       'event_not_draft',
       { fields: disallowed },
     );
@@ -898,6 +945,10 @@ async function applyLiveSettings(
         ? { postBookingRedirect: existing.postBookingRedirect }
         : {}),
       ...(patch.visibility !== undefined ? { visibility: existing.visibility } : {}),
+      ...(set.entryMode !== undefined ? { entryMode: existing.entryMode } : {}),
+      ...(set.applicationQuestions !== undefined
+        ? { applicationQuestions: existing.applicationQuestions }
+        : {}),
     },
     {
       ...(patch.maxPerUser !== undefined ? { maxPerUser: patch.maxPerUser } : {}),
@@ -909,6 +960,10 @@ async function applyLiveSettings(
         : {}),
       ...(patch.questions !== undefined ? { questions: patch.questions } : {}),
       ...(patch.visibility !== undefined ? { visibility: patch.visibility } : {}),
+      ...(set.entryMode !== undefined ? { entryMode: set.entryMode } : {}),
+      ...(set.applicationQuestions !== undefined
+        ? { applicationQuestions: set.applicationQuestions }
+        : {}),
       // The code itself never lands in the audit log — only that it changed.
       ...('accessCode' in set && set.accessCode !== existing.accessCode
         ? { accessCodeChanged: true }

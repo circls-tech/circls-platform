@@ -66,6 +66,10 @@ interface TemplateDef {
  *   question.followed_up → subjectName, excerpt, visibility, portalUrl,
  *                        greetingName
  *   question.replied   → subjectName, excerpt, authorName, link
+ *   application.received → applicantName, eventName, when, answers
+ *                        (pre-rendered), portalUrl, greetingName
+ *   application.approved,
+ *   application.declined → customerName, tenantName, eventName, when, link
  *   admin.daily_digest → dateLabel, summary (pre-rendered text)
  *
  * Emails with a design (booking confirmed/cancelled/refunded, pass ended, the
@@ -199,6 +203,47 @@ const TEMPLATES: Record<string, TemplateDef> = {
         '{{authorName}} replied to your question on {{subjectName}}:\n\n' +
         '"{{excerpt}}"\n\n' +
         'View the conversation:\n' +
+        '{{link}}\n\n' +
+        '— Circls\n',
+    },
+  },
+
+  // Applying to attend an invite-only event: the org hears about each
+  // application, the applicant hears the answer. Email-only.
+  'application.received': {
+    email: {
+      subject: '{{applicantName}} applied to attend {{eventName}}',
+      body:
+        'Hi {{greetingName}},\n\n' +
+        '{{applicantName}} applied to attend {{eventName}} ({{when}}).\n\n' +
+        '{{answers}}' +
+        'Approve or decline them on the event page:\n' +
+        '{{portalUrl}}\n\n' +
+        'You can switch these emails off in Settings → Notifications.\n\n' +
+        '— Circls\n',
+    },
+  },
+
+  'application.approved': {
+    email: {
+      subject: 'You’re approved for {{eventName}}',
+      body:
+        'Hi {{customerName}},\n\n' +
+        '{{tenantName}} approved your application to attend {{eventName}} ({{when}}).\n\n' +
+        'Your spot isn’t held until you book, so pick your tickets here:\n' +
+        '{{link}}\n\n' +
+        'Sign in with the same account you applied with.\n\n' +
+        '— Circls\n',
+    },
+  },
+
+  'application.declined': {
+    email: {
+      subject: 'About your application for {{eventName}}',
+      body:
+        'Hi {{customerName}},\n\n' +
+        'Thanks for applying to attend {{eventName}} ({{when}}). {{tenantName}} isn’t able to offer you a place this time. You haven’t been charged anything.\n\n' +
+        'Find other events here:\n' +
         '{{link}}\n\n' +
         '— Circls\n',
     },

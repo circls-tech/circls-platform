@@ -16,9 +16,9 @@ import {
 } from '@/lib/events/questions';
 import { MaxPerUserField, maxPerUserToPayload } from '@/components/MaxPerUserField';
 import {
-  ACCESS_CODE_MIN_LENGTH,
   EventVisibilityField,
   emptyVisibility,
+  visibilityProblem,
   visibilityToPayload,
   type VisibilityDraft,
 } from '@/components/EventVisibilityField';
@@ -198,8 +198,9 @@ function NewVenueEventForm() {
       setErr('Enter a full http:// or https:// link for the after-booking step.');
       return;
     }
-    if (visibility.visibility === 'access_code' && visibility.accessCode.trim().length < ACCESS_CODE_MIN_LENGTH) {
-      setErr('Enter an access code of at least 6 characters (or generate one).');
+    const visibilityErr = visibilityProblem(visibility);
+    if (visibilityErr) {
+      setErr(visibilityErr);
       return;
     }
 

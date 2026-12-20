@@ -631,6 +631,13 @@
       "when": 1786106800000,
       "tag": "0091_listing_add_ons",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1786186800000,
+      "tag": "0092_event_applications",
+      "breakpoints": true
     }
   ]
 }

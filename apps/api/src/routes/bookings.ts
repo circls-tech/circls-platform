@@ -192,6 +192,7 @@ export const bookingRoutes: FastifyPluginAsync = async (app) => {
     await withAccessCodeAttempt(req, eventId, parsed.data.accessCode, () =>
       assertEventBookable(eventId, {
         accessCode: parsed.data.accessCode,
+        userId: user.id,
         staffUserId: user.id,
       }),
     );

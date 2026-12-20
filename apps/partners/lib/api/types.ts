@@ -784,9 +784,12 @@ export type EventStatus =
 /**
  * Who can find/enter the event once published: `public` = normal discovery;
  * `unlisted` = hidden from consumer listings, reachable only by direct link;
- * `access_code` = listed as invite-only, entry gated behind `accessCode`.
+ * `access_code` = listed as invite-only, entry gated per `entryMode`.
  */
 export type EventVisibility = 'public' | 'unlisted' | 'access_code';
+
+/** Into an `access_code` event: with the shared code, or by applying and being approved. */
+export type EventEntryMode = 'code' | 'application';
 
 export interface VenueEvent {
   id: string;
@@ -812,8 +815,12 @@ export interface VenueEvent {
   status: EventStatus;
   /** Consumer discovery/entry mode. */
   visibility: EventVisibility;
-  /** Entry code for invite-only events; null otherwise. */
+  /** Entry code for invite-only events that use one; null otherwise. */
   accessCode: string | null;
+  /** How people get into an invite-only event. Optional for an older API. */
+  entryMode?: EventEntryMode;
+  /** Asked of people applying to attend; [] when the event takes no applications. */
+  applicationQuestions?: ApplicationQuestion[];
   /** QR ticket rules for registrations; null = disabled. */
   qrTicketConfig: QrTicketConfig | null;
   /** Where confirmed bookers are sent next; null = nothing shown. */
@@ -895,6 +902,34 @@ export interface EventQuestion {
   /** Choices for 'select' / 'multiselect' questions; null for free-text. */
   options: string[] | null;
   sortOrder: number;
+}
+
+/** A question someone answers when applying to attend; in the order asked. */
+export type ApplicationQuestion = Omit<EventQuestion, 'sortOrder'>;
+
+export type EventApplicationStatus = 'pending' | 'approved' | 'declined';
+
+/** Someone's application to attend an invite-only event. */
+export interface EventApplication {
+  id: string;
+  status: EventApplicationStatus;
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  /** As answered, with each question's wording at the time. */
+  answers: { questionId: string; label: string; answer: string }[];
+  /** They hold a confirmed booking for the event. */
+  booked: boolean;
+  /** ISO-8601 */
+  createdAt: string;
+  /** ISO-8601; null while waiting. */
+  decidedAt: string | null;
+}
+
+export interface EventApplicationList {
+  /** Waiting ones first, then newest first. */
+  rows: EventApplication[];
+  counts: Record<EventApplicationStatus, number>;
 }
 
 /** A consumer registration for an event (partner-facing). */

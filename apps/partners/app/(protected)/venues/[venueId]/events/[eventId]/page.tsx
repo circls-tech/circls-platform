@@ -13,6 +13,7 @@ import {
   useUpdateEvent,
 } from '@/lib/api/events';
 import { EventImages } from '@/components/EventImages';
+import { EventApplications } from '@/components/EventApplications';
 import { EventRegistrations } from '@/components/EventRegistrations';
 import {
   TiersEditor,
@@ -44,11 +45,11 @@ import {
 import type { PostBookingRedirect } from '@/lib/api/types';
 import { LiveEventSettings } from '@/components/LiveEventSettings';
 import {
-  ACCESS_CODE_MIN_LENGTH,
   EventVisibilityField,
   emptyVisibility,
   visibilityFromApi,
   visibilityLabel,
+  visibilityProblem,
   visibilityToPayload,
   type VisibilityDraft,
 } from '@/components/EventVisibilityField';
@@ -220,11 +221,9 @@ export default function EventDetailPage() {
       setErrorMsg('Give every choice question at least 2 options.');
       return;
     }
-    if (
-      visibilityDraft.visibility === 'access_code' &&
-      visibilityDraft.accessCode.trim().length < ACCESS_CODE_MIN_LENGTH
-    ) {
-      setErrorMsg('Enter an access code of at least 6 characters (or generate one).');
+    const visibilityErr = visibilityProblem(visibilityDraft);
+    if (visibilityErr) {
+      setErrorMsg(visibilityErr);
       return;
     }
     if (redirect && redirect.url.trim() && !isValidRedirectUrl(redirect.url)) {
@@ -363,6 +362,9 @@ export default function EventDetailPage() {
                   </dt>
                   <dd className="mt-1 text-sm text-slate-700">
                     {visibilityLabel(ev.visibility)}
+                    {ev.visibility === 'access_code' &&
+                      ev.entryMode === 'application' &&
+                      ' · people apply to attend'}
                     {ev.visibility === 'access_code' && ev.accessCode && (
                       <>
                         {' · code '}
@@ -374,7 +376,12 @@ export default function EventDetailPage() {
                   </dd>
                 </div>
                 <div className="sm:col-span-2">
-                  <EventShareLink eventId={ev.id} status={ev.status} visibility={ev.visibility} />
+                  <EventShareLink
+                    eventId={ev.id}
+                    status={ev.status}
+                    visibility={ev.visibility}
+                    entryMode={ev.entryMode}
+                  />
                 </div>
                 <div className="sm:col-span-2">
                   <dt className="text-xs font-medium uppercase tracking-wide text-[#475569]">
@@ -460,6 +467,18 @@ export default function EventDetailPage() {
             </Card>
           )}
 
+          {!editing && ev.status !== 'draft' && (
+            <EventApplications
+              tenantId={ev.tenantId}
+              eventId={eventId}
+              open={ev.visibility === 'access_code' && ev.entryMode === 'application'}
+              live={ev.status === 'published'}
+              questions={ev.applicationQuestions ?? []}
+              canDecide={canWrite}
+              fmt={(iso) => fmt(iso, displayTz)}
+            />
+          )}
+
           {!editing && ev.status === 'published' && (
             <>
               <LiveEventSettings
@@ -472,6 +491,8 @@ export default function EventDetailPage() {
                 questions={ev.questions}
                 visibility={ev.visibility}
                 accessCode={ev.accessCode}
+                entryMode={ev.entryMode ?? 'code'}
+                applicationQuestions={ev.applicationQuestions ?? []}
                 saving={update.isPending}
                 readOnly={!canWrite}
                 onSave={async (input) => {

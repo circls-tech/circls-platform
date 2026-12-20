@@ -11,6 +11,8 @@ import type {
   QrTicketConfig,
   VenueEvent,
   VenueEventSummary,
+  EventApplicationList,
+  EventEntryMode,
 } from './types';
 
 export function useVenueEvents(venueId: string) {
@@ -124,8 +126,12 @@ export interface CreateTenantEventInput {
   postBookingRedirect?: PostBookingRedirect | null;
   /** Consumer discovery: public (default) / unlisted / access_code. */
   visibility?: EventVisibility;
-  /** Required when visibility is 'access_code'. */
+  /** Required when visibility is 'access_code' and entry is by code. */
   accessCode?: string | null;
+  /** Into an invite-only event: 'code' (default) or 'application'. */
+  entryMode?: EventEntryMode;
+  /** Asked when applying; only for `entryMode` 'application'. */
+  applicationQuestions?: EventQuestionInput[];
   /** 2+ dates makes this a recurring series (one draft event per date). */
   occurrences?: OccurrenceInput[];
 }
@@ -211,6 +217,31 @@ export function useEventBookings(tenantId: string, eventId: string) {
   });
 }
 
+/** Everyone who applied to attend the event (partner-facing). */
+export function useEventApplications(tenantId: string, eventId: string) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['event-applications', tenantId, eventId],
+    queryFn: () =>
+      apiFetch<EventApplicationList>(`/v1/tenants/${tenantId}/events/${eventId}/applications`),
+    enabled: Boolean(user) && Boolean(tenantId) && Boolean(eventId),
+  });
+}
+
+/** Approve or decline applications; each person whose status changes is emailed. */
+export function useDecideApplications(tenantId: string, eventId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { ids: string[]; decision: 'approved' | 'declined' }) =>
+      apiFetch<{ changed: number }>(
+        `/v1/tenants/${tenantId}/events/${eventId}/applications/decide`,
+        { method: 'POST', body: JSON.stringify(input) },
+      ),
+    onSuccess: () =>
+      void qc.invalidateQueries({ queryKey: ['event-applications', tenantId, eventId] }),
+  });
+}
+
 export interface CreateEventInput {
   name: string;
   description?: string;
@@ -229,8 +260,12 @@ export interface CreateEventInput {
   postBookingRedirect?: PostBookingRedirect | null;
   /** Consumer discovery: public (default) / unlisted / access_code. */
   visibility?: EventVisibility;
-  /** Required when visibility is 'access_code'. */
+  /** Required when visibility is 'access_code' and entry is by code. */
   accessCode?: string | null;
+  /** Into an invite-only event: 'code' (default) or 'application'. */
+  entryMode?: EventEntryMode;
+  /** Asked when applying; only for `entryMode` 'application'. */
+  applicationQuestions?: EventQuestionInput[];
   /** 2+ dates makes this a recurring series (one draft event per date). */
   occurrences?: OccurrenceInput[];
 }
@@ -280,6 +315,10 @@ export interface UpdateEventInput {
   visibility?: EventVisibility;
   /** Access code for invite-only events; null clears, omit to leave unchanged. */
   accessCode?: string | null;
+  /** Into an invite-only event: 'code' (default) or 'application'. */
+  entryMode?: EventEntryMode;
+  /** Asked when applying; only for `entryMode` 'application'. */
+  applicationQuestions?: EventQuestionInput[];
   /** Published-only: raise tiers' capacity by id (null = unlimited). The API
    *  rejects decreases (`event_capacity_decrease`). */
   tierCapacities?: { tierId: string; capacity: number | null }[];

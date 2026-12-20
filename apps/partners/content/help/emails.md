@@ -13,7 +13,7 @@ So: set a contact email if you'd rather a shared inbox (front desk, bookings@…
 
 In **Settings → Notifications**, Owners and Managers can switch off:
 
-- **New bookings** — the email for each booking.
+- **New bookings** — the email for each booking, and for each application to attend an event.
 - **Listing reviews** — the "listing approved" and "listing needs changes" emails.
 - **Passes ending** — the email each time a member's pass runs out.
 
@@ -24,6 +24,7 @@ Each switch saves straight away and applies to everyone who'd get that email. Bo
 | Email | When | Who it goes to |
 | --- | --- | --- |
 | **New booking** | A customer books one of your arenas, events or membership plans through circls (the website, the app, a partner site, or your own website via the API). Bookings your team enters at the desk don't echo back to you. | Organisation contact (see above) |
+| **New application** | Someone applies to attend one of your [invite-only events](/help/events). The email has their answers and links to the event, where you approve or decline them. | Organisation contact |
 | **Listing approved** | The circls team approves a venue, arena, event or membership plan you submitted. It's live for customers from that moment. | Organisation contact |
 | **Listing needs changes** | The circls team can't approve a listing. The email lists what to fix, and **Edit & resubmit** opens the listing. Make the fixes there and press **Submit again** — it goes back to review, usually within 24 hours. You don't need to duplicate or re-add it (see [fixing a rejected venue or arena](/help/venues#fixing-a-rejected-venue-or-arena)). | Organisation contact |
 | **Pass ended** | A member's pass on one of your membership plans runs out — within a minute of its end time, whether the pass ran for a day or a year, and whether they bought it through circls or you added them by hand. It names the member and the plan, links to the plan's members, and says why the pass ended: its time ran out, its last visit was used (a punch pass, at the end of that day), or it was never used before its use-by date. A membership you **cancel** or **refund** sends nothing: you ended it yourself. | Organisation contact |
@@ -36,7 +37,7 @@ Each switch saves straight away and applies to everyone who'd get that email. Bo
 
 The portal opens the organisation you last used on that device — it doesn't ask. So that an email takes you to the right place:
 
-- The button in a **New booking**, **Listing approved**, **Listing needs changes**, **Pass ended**, **New question** or **Question follow-up** email opens the portal in the organisation the email is about, as long as you're signed in. You don't need to switch first.
+- The button or link in a **New booking**, **New application**, **Listing approved**, **Listing needs changes**, **Pass ended**, **New question** or **Question follow-up** email opens the portal in the organisation the email is about, as long as you're signed in. You don't need to switch first.
 - **See your earnings** in a **Payout sent** email, and the **Dashboard** and **Email settings** links at the foot of an email, open the organisation you last used. Check the name in the top bar and switch from the organisation menu if it isn't the one the email names.
 - If you weren't signed in, you land on the dashboard after logging in — open the email's link again.
 
@@ -49,5 +50,6 @@ For every booking made through circls the customer is emailed (and sent an SMS w
 - **Refund** — a receipt with the amount, the reason and when to expect it, for money sent back without a cancellation (for example a refund from the circls team). When a cancellation comes with a refund, the cancellation email carries the amount instead, so the customer gets one email, not two. The exception is a registration for an event you'd already cancelled: refunding it sends just the receipt, since they were told about the cancellation then.
 - **Booking moved** — when your team reschedules a court booking.
 - **Pass ended** — when their membership pass runs out, within a minute of its end time, with a link back to the plan. A member you added by hand is told at the email or phone number you recorded for them; with no contact on record, only you are told. This one sends whether or not you keep your own **Passes ending** email switched on.
+- **Application approved** or **declined** — when you decide on their application to attend an event. The approval links to the event so they can book; the decline gives no reason.
 
 **Cancelling an event** emails everyone holding a ticket for it (or for any date of a cancelled series). Their bookings are not cancelled or refunded automatically: the email tells them the refund comes from your organisation, so refund each registration from the event's registrations (or the booking's refund page).

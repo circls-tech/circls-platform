@@ -41,7 +41,7 @@ export function EventCard({ event, className = '' }: { event: PublicEventWithVen
           {(event.seriesCount ?? 1) > 1 && ' · repeats'}
         </p>
         <p className="mt-2 text-sm font-semibold text-ink">
-          {event.locked ? 'Invite only' : formatPaise(event.pricePaise, currency)}
+          {event.locked ? (event.entryMode === 'application' ? 'Apply to attend' : 'Invite only') : formatPaise(event.pricePaise, currency)}
         </p>
       </div>
     </Link>
