@@ -11,7 +11,7 @@ Use **Upload logo** to add your brand logo. Accepted formats are **JPEG, PNG and
 ## About
 
 - **Organisation name** — your public brand name.
-- **Description** — a short summary of who you are and what you offer (up to 1000 characters).
+- **Description** — a short summary of who you are and what you offer (up to 1000 characters). Web addresses you include (starting with `https://` or `www.`) become clickable links for customers on circls.app.
 
 ## Contact & links
 

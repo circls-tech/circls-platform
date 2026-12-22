@@ -9,7 +9,7 @@ Want a hand? **Get help from Circls** on the **New plan** page lets the Circls t
 1. Go to **Memberships** in the sidebar and click **New plan**.
 2. Fill in the plan details:
    - **Name** (required) — e.g. *Monthly Unlimited*.
-   - **Description** (optional) — a short summary shown above the tiers.
+   - **Description** (optional) — a short summary shown above the tiers. Web addresses in the plan description and **terms** (starting with `https://` or `www.`) become clickable links for customers on circls.app.
    - **Venue scope**:
      - **All venues (org-wide)** — the plan applies across your whole organisation.
      - A specific venue — the plan applies only there.
