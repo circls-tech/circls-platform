@@ -2,7 +2,20 @@ export type TextPart = { text: string; href?: string };
 
 // Only http(s) and bare www. addresses: anything else (javascript:, data:)
 // stays plain text.
-const URL_RE = /(?:https?:\/\/|\bwww\.)[^\s<>"“”]+/gi;
+const URL_RE = new RegExp(
+  [
+    String.raw`(?:https?:\/\/|\b(?=www\.))`,
+    // Not `https://google.com@evil.com`, which opens evil.com.
+    String.raw`(?![^\s\/?#]*@)`,
+    // The host stops at anything a hostname can't hold, so "circls.app's"
+    // links circls.app.
+    String.raw`(?:[\p{L}\p{N}\p{M}_-]+\.)+[\p{L}\p{N}\p{M}-]+(?::\d+)?`,
+    // The rest runs to a space, a quote or the next address in a list. An
+    // address inside this one (`?url=https://…`) is part of it.
+    String.raw`(?:[\/?#](?:(?![,;|]+(?:https?:\/\/|www\.))[^\s<>"“”\u200B\u2060])*)?`,
+  ].join(''),
+  'giu',
+);
 
 /** Drop punctuation that ends the sentence rather than the address. */
 function trimUrl(raw: string): string {
@@ -10,7 +23,7 @@ function trimUrl(raw: string): string {
   for (;;) {
     const last = url.at(-1);
     if (last === undefined) return url;
-    if (/[.,!?;:'’*]/.test(last)) {
+    if (/[.,!?;:'’*|…।–—]/.test(last)) {
       url = url.slice(0, -1);
       continue;
     }
@@ -26,8 +39,7 @@ function trimUrl(raw: string): string {
 
 function toHref(url: string): string | null {
   try {
-    const parsed = new URL(/^www\./i.test(url) ? `https://${url}` : url);
-    return parsed.hostname.includes('.') ? parsed.href : null;
+    return new URL(/^www\./i.test(url) ? `https://${url}` : url).href;
   } catch {
     return null;
   }
