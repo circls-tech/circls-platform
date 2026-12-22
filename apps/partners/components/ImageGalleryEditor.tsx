@@ -172,17 +172,20 @@ export function ImageGalleryEditor({
           <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {list.map((img, i) => (
               <li key={img.id} className="flex flex-col gap-1.5">
-                <div className="relative aspect-[13/7] overflow-hidden rounded border border-gray-200 bg-gray-50">
+                {/* The photo is its own frame and the badge shares its grid cell:
+                    no positioned or clipping wrapper. Safari has drawn those
+                    wrappers away from their row, over the section below. */}
+                <div className="grid">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={img.url}
                     alt={`${subject} photo ${i + 1}`}
                     loading="lazy"
                     style={{ objectPosition: focalPosition(img) }}
-                    className="h-full w-full object-cover"
+                    className="col-start-1 row-start-1 aspect-[13/7] w-full rounded border border-gray-200 bg-gray-50 object-cover"
                   />
                   {i === 0 && (
-                    <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                    <span className="col-start-1 row-start-1 m-[7px] self-start justify-self-start rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">
                       Cover
                     </span>
                   )}
