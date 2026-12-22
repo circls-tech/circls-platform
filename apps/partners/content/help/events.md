@@ -21,7 +21,7 @@ Want a hand? **Get help from Circls** on the **New event** page lets the Circls 
    City names you type by hand are tidied automatically: common variants of major cities are stored under one canonical spelling ("Bangalore" or "bombay" become "Bengaluru" and "Mumbai"), and a likely typo shows a **"Did you mean …?"** hint under the City field — click it to accept. This keeps your event under the same city customers browse by. If your event is in a smaller town or village within about 50 km of a major city, customers find it under that city (an event in Virli is listed under Nagpur); the event page still shows the address you entered.
 3. Fill in the details:
    - **Name** (required).
-   - **Description** (optional).
+   - **Description** (optional). Web addresses you include (starting with `https://` or `www.`) become clickable links for customers on circls.app.
    - **Starts** and **Ends** (required) — entered in the venue's timezone.
    - **Repeats** — leave on **One time**, or switch to **Repeats weekly** for a recurring event (see below).
    - **Visibility** — who can find and enter the event on circls.app: **Public**, **Private link**, or **Invite only**, with an access code or by letting people apply (see **Private and invite-only events** below). Defaults to Public.

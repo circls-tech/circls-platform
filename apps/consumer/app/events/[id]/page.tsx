@@ -7,6 +7,7 @@ import { AddOnPicker } from '@/components/AddOnPicker';
 import Link from 'next/link';
 import { Header } from '@/components/Header';
 import { BackBar } from '@/components/BackBar';
+import { LinkedText } from '@/components/LinkedText';
 import { PreviewBanner } from '@/components/PreviewBanner';
 import { StickyActionBar } from '@/components/StickyActionBar';
 import { ImageCarousel } from '@/components/ImageCarousel';
@@ -387,7 +388,7 @@ function EventPageInner({ params }: { params: Promise<{ id: string }> }) {
             </div>
 
             <Card className="flex flex-col gap-4">
-              {ev.description && <p className="whitespace-pre-line text-sm text-text-secondary">{ev.description}</p>}
+              {ev.description && <LinkedText text={ev.description} className="text-sm text-text-secondary" />}
 
               {ev.locked && ev.entryMode === 'application' ? (
                 <ApplyToAttend

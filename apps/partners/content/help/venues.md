@@ -25,7 +25,7 @@ Open a venue from the **Venues** list to reach its page. It leads with the venue
 
 These fields appear on your public venue page, so keep them accurate — stale details erode trust.
 
-- **Description** — a free-text summary of the venue and what makes it great (up to 2000 characters).
+- **Description** — a free-text summary of the venue and what makes it great (up to 2000 characters). Web addresses you include (starting with `https://` or `www.`) become clickable links for customers on circls.app.
 - **Amenities** — tap the chips to toggle the facilities you offer (parking, restrooms, changing rooms, showers, drinking water, café, equipment rental, first aid, Wi-Fi, lockers, seating, floodlights, air conditioning, wheelchair access, pro shop, coaching). Only this canonical list is accepted.
 - **Opening hours** — set an open and close time for each weekday, or tick **Closed** for days you do not operate. Times are in the venue's timezone.
 - **Contact** — a public phone number and/or email for the venue.
