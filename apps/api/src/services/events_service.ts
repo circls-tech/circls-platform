@@ -63,6 +63,7 @@ import {
   type RegistrationQuestionInput,
 } from './event_registration_questions_service.js';
 import { applicationQuestionsFrom } from './event_applications_service.js';
+import { paidOutPayment } from './settlement_credit.js';
 
 export interface EventBookingTicketLine {
   tierId: string;
@@ -104,6 +105,9 @@ export interface EventBookingRow {
   addOns: { name: string; quantity: number }[];
   /** Door check-in progress across the booking's QR passes. */
   checkIn: EventBookingCheckIn;
+  /** What they paid has been sent on to the partner, so the partner can no
+   *  longer refund it — only Circls can. False once it's fully refunded. */
+  paidOut: boolean;
 }
 
 /**
@@ -143,7 +147,14 @@ export async function listEventBookings(
            coalesce(ans.answers, '[]'::json)::text as answers,
            coalesce(qr.issued, 0) as qr_issued,
            coalesce(qr.admitted, 0) as qr_admitted,
-           qr.last_scanned_at as qr_last_scanned_at
+           qr.last_scanned_at as qr_last_scanned_at,
+           exists (
+             select 1 from payments p
+              where p.booking_id = b.id
+                and p.kind = 'charge'
+                and p.status in ('captured', 'partially_refunded')
+                and ${paidOutPayment('p')}
+           ) as paid_out
     from bookings b
     left join users u on u.id = b.customer_user_id
     left join (
@@ -205,6 +216,7 @@ export async function listEventBookings(
           ? new Date(r['qr_last_scanned_at'] as string).toISOString()
           : null,
       },
+      paidOut: r['paid_out'] === true,
     };
   });
 }

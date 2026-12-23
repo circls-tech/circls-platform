@@ -41,6 +41,7 @@ import { getStorage } from '../lib/storage.js';
 import { publicKeyIdFor, type PaymentProviderId } from '../lib/gateway.js';
 import * as paymentsService from './payments_service.js';
 import { onBookingConfirmed } from './notification_hooks.js';
+import { paidOutPayment } from './settlement_credit.js';
 import {
   issueQrTicketsForUserMembership,
   qrTicketDataUrl,
@@ -141,6 +142,12 @@ export interface MembershipPurchaseRow {
   /** circls took money for this membership, so it can be refunded. False for
    *  hand-added and free memberships, which have nothing to give back. */
   refundable: boolean;
+  /** What they paid has been sent on to the partner, so the partner can no
+   *  longer refund it — only Circls can. False once it's fully refunded. */
+  paidOut: boolean;
+  /** The booking their payment was for, which a refund is made against; null
+   *  when no payment is behind the membership. */
+  bookingId: string | null;
   /** What a hand-added member paid the partner directly, in minor units of the
    *  plan's currency; null for consumer purchases and members recorded before
    *  the desk kept this. */
@@ -210,10 +217,19 @@ export async function listMembershipPurchases(
                and x.payment_id = um.payment_id
                and x.status <> 'cancelled') as purchase_passes,
            (um.status = 'active' and b.status = 'pending') as awaiting_payment,
-           b.status as booking_status, um.booking_id
+           b.status as booking_status, um.booking_id,
+           pay.booking_id as paid_booking_id,
+           exists (
+             select 1 from payments p
+              where p.booking_id = pay.booking_id
+                and p.kind = 'charge'
+                and p.status in ('captured', 'partially_refunded')
+                and ${paidOutPayment('p')}
+           ) as paid_out
     from user_memberships um
     join memberships m on m.id = um.membership_id
     left join bookings b on b.id = um.booking_id
+    left join payments pay on pay.id = um.payment_id
     left join users u on u.id = um.user_id
     left join membership_tiers mt on mt.id = um.membership_tier_id
     where m.tenant_id = ${tenantId} and um.membership_id = ${membershipId}
@@ -251,6 +267,8 @@ export async function listMembershipPurchases(
       r['status'] !== 'cancelled' &&
       r['booking_status'] !== 'pending' &&
       r['booking_status'] !== 'cancelled',
+    paidOut: r['paid_out'] === true,
+    bookingId: (r['paid_booking_id'] as string | null) ?? null,
     // bigint comes back from pg as a string.
     paidPaise: r['desk_paid_paise'] == null ? null : Number(r['desk_paid_paise']),
     paymentMethod: (r['desk_payment_method'] as DeskPaymentMethod | null) ?? null,
@@ -865,12 +883,16 @@ async function assertNotAwaitingPayment(um: {
  * the audit trail. `bySelf: false` marks it a staff refund, which is a full
  * out-of-policy refund by design — the same treatment a staff-cancelled event
  * registration gets.
+ *
+ * Once the money has been paid out to the partner this is refused, unless it
+ * is Circls refunding from the admin portal (`allowPaidOut`).
  */
 export async function refundMember(
   ctx: AuditCtx,
   userMembershipId: string,
   membershipId: string,
   reason: string,
+  opts: { allowPaidOut?: boolean } = {},
 ): Promise<{ refundPaise: number; refundId?: string; passesEnded: number }> {
   const [existing] = await db
     .select({ um: userMemberships, tenantId: memberships.tenantId })
@@ -918,6 +940,7 @@ export async function refundMember(
     actorUserId: ctx.actorUserId,
     reason,
     bySelf: false,
+    allowPaidOut: opts.allowPaidOut,
   });
 
   // The refund hands back the whole payment, so every pass bought with it

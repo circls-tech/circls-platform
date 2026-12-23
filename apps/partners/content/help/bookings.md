@@ -67,6 +67,8 @@ Refunding a booking also cancels it and releases its slots — the two go togeth
 
 A refund issued by you or your team is always in full, however close to the start: it's a discretionary, out-of-policy refund, recorded as such in the audit log. The one exception is a booking you made yourself, from your own customer account — that follows the customer cancellation tiers (full refund more than 24 hours before the start, 50% between 2 and 24 hours, nothing inside 2 hours), and the preview shows which applies.
 
+**Once a booking has been paid out to you, you can't refund it yourself.** **Refund booking** is greyed out, and so is **Cancel booking** on the reception grid, because the money is no longer with circls. Contact circls and we'll refund the customer; the refund is then taken off a later payout. A payout that is still pending doesn't block refunds, and neither does a booking paid at the venue or a free one: there is no money for circls to send back. The same goes for [event registrations](/help/events) and [memberships](/help/memberships).
+
 The **final refund amount is decided by the server at the moment you submit**, so it can differ from the preview if the booking changes while the page is open — for example, the customer completes a payment that was still pending. On success you'll see the refund that was applied, the final refund amount, and a refund ID if one was issued. The refund and its reason are logged.
 
 Cancelling a booking from an arena's reception grid is the same cancellation without the reason: it frees the slot and, for a booking paid online, refunds the customer in full. The confirmation shows what will be refunded before you confirm.

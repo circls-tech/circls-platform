@@ -1105,6 +1105,74 @@ export interface PlatformRevenue {
   slices: RevenueSlice[];
 }
 
+/** One registration of an event (GET /v1/admin/events/:id/bookings). */
+export interface AdminEventBooking {
+  id: string;
+  customerName: string | null;
+  customerEmail: string | null;
+  customerPhone: string | null;
+  status: string;
+  totalPaise: number;
+  createdAt: string;
+  /** 'external' = paid to the partner directly; circls holds no money for it. */
+  paymentMethod: string;
+  tickets: { tierId: string; tierName: string; quantity: number }[];
+  /** Its money has been sent to the partner, who can no longer refund it. */
+  paidOut: boolean;
+}
+
+/** One court booking (GET /v1/admin/venues/:id/bookings). */
+export interface AdminVenueBooking {
+  id: string;
+  customerName: string | null;
+  customerContact: string | null;
+  status: string;
+  paymentMethod: string;
+  totalPaise: number;
+  arenaName: string;
+  firstStartAt: string;
+  /** Its money has been sent to the partner, who can no longer refund it. */
+  paidOut: boolean;
+}
+
+/** One member of a plan (GET /v1/admin/memberships/:id/members). */
+export interface AdminMember {
+  userMembershipId: string;
+  /** The booking a refund is made against; null when nothing was paid. */
+  bookingId: string | null;
+  buyerName: string | null;
+  buyerContact: string | null;
+  tierName: string | null;
+  /** Added by the partner by hand: circls took no money for it. */
+  external: boolean;
+  refundable: boolean;
+  /** Its money has been sent to the partner, who can no longer refund it. */
+  paidOut: boolean;
+  status: string;
+  endsAt: string;
+  createdAt: string;
+  awaitingPayment: boolean;
+  /** Passes bought in the same payment, which a refund ends together. */
+  purchasePasses: number;
+}
+
+/** What refunding a customer now would return. */
+export interface AdminRefundPreview {
+  bookingId: string;
+  tier: string;
+  refundPaise: number;
+  amountPaise: number;
+  alreadyRefundedPaise: number;
+  paidOut?: true;
+}
+
+export interface AdminRefundResult {
+  bookingId: string;
+  status: 'cancelled';
+  refundPaise: number;
+  refundId?: string;
+}
+
 /** A slice belonging to one event, plan or venue. */
 export interface ItemRevenue extends RevenueSlice {
   itemId: string;

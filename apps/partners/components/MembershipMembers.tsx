@@ -17,6 +17,7 @@ import type {
   MemberStatus,
   MemberStatusCounts,
 } from '@/lib/api/types';
+import { PAID_OUT_REFUND_COPY } from '@/lib/bookings/refund_copy';
 import { type CurrencyCode, currencySymbol, formatMoney } from '@/lib/currency';
 import { Button, Input, StatusPill } from '@/lib/ui';
 import { isShortPass } from '@/lib/plan_length';
@@ -400,18 +401,24 @@ export function MembershipMembers({
             nothing to give back, so offering Refund would be a lie. */}
         {p2.refundable && canCancel && (
           <Button
-            variant="danger"
+            variant={p2.paidOut ? 'secondary' : 'danger'}
             size="sm"
             loading={refundMember.isPending}
+            disabled={p2.paidOut === true}
             onClick={() => void refund(p2)}
             title={
-              (p2.purchasePasses ?? 1) > 1
-                ? `Bought with ${(p2.purchasePasses ?? 1) - 1} more in one payment: refunds the whole payment and ends all ${p2.purchasePasses} passes`
-                : 'Refund what they paid and end the membership'
+              p2.paidOut
+                ? PAID_OUT_REFUND_COPY
+                : (p2.purchasePasses ?? 1) > 1
+                  ? `Bought with ${(p2.purchasePasses ?? 1) - 1} more in one payment: refunds the whole payment and ends all ${p2.purchasePasses} passes`
+                  : 'Refund what they paid and end the membership'
             }
           >
             {(p2.purchasePasses ?? 1) > 1 ? `Refund all ${p2.purchasePasses}` : 'Refund'}
           </Button>
+        )}
+        {p2.refundable && canCancel && p2.paidOut && (
+          <span className="text-xs text-slate-500">Paid out</span>
         )}
         {p2.status !== 'cancelled' && canCancel && (
           <Button
@@ -698,6 +705,13 @@ export function MembershipMembers({
             : `${awaiting} passes are awaiting payment: the customer has started checkout but not paid yet. Each`}{' '}
           becomes a membership as soon as the payment arrives, and is removed by itself if they
           don&apos;t pay. This list updates on its own.
+        </p>
+      )}
+
+      {canCancel && rows.some((p) => p.refundable && p.paidOut) && (
+        <p className="rounded-[var(--radius)] bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          Memberships marked “Paid out” have already been paid out to you, so they can’t be refunded
+          here. Contact Circls to refund one. You can still cancel it, which returns no money.
         </p>
       )}
 

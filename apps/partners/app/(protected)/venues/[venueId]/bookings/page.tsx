@@ -7,11 +7,13 @@ import {
   useBookingDetail,
   useBookingPayments,
   useMyRole,
+  useRefundPreview,
   useSettleRescheduleDifference,
   useVenueBookings,
   useVenues,
 } from '@/lib/api/queries';
 import type { BookingListItem, BookingStatus, Payment } from '@/lib/api/types';
+import { PAID_OUT_REFUND_COPY } from '@/lib/bookings/refund_copy';
 import { type CurrencyCode, asCurrencyCode, currencySymbol, formatMoney, useCurrency } from '@/lib/currency';
 import { downloadCsv, toCsv } from '@/lib/csv';
 import { BackLink, Badge, BadgeTone, Button, Card, Input, Modal } from '@/lib/ui';
@@ -171,6 +173,9 @@ function BookingDetailModal({ bookingId, venueId, tz, currency, onClose }: Booki
 
   // Read-only members can't cancel (or so refund) a booking.
   const isCancellable = detail && detail.status !== 'cancelled' && can('bookings.cancel');
+  // Once its money has been paid out to the partner, only Circls can refund it.
+  const paidOut =
+    useRefundPreview(bookingId, Boolean(isCancellable)).data?.paidOut === true;
   // A confirmed court booking that hasn't started can be moved to other slots
   // (the same right as cancelling it).
   const firstStart = detail?.slots[0]?.startAt;
@@ -339,7 +344,10 @@ function BookingDetailModal({ bookingId, venueId, tz, currency, onClose }: Booki
 
             {/* Actions */}
             {isCancellable && (
-              <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                {paidOut && (
+                  <p className="w-full text-xs text-slate-500">{PAID_OUT_REFUND_COPY}</p>
+                )}
                 {isMovable && (
                   <Button
                     variant="secondary"
@@ -350,8 +358,9 @@ function BookingDetailModal({ bookingId, venueId, tz, currency, onClose }: Booki
                   </Button>
                 )}
                 <Button
-                  variant="danger"
+                  variant={paidOut ? 'secondary' : 'danger'}
                   size="sm"
+                  disabled={paidOut}
                   onClick={() => bookingId && router.push(`/bookings/${bookingId}/refund`)}
                 >
                   Refund booking

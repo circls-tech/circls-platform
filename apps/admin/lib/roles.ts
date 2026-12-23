@@ -32,9 +32,9 @@ export const PLATFORM_ROLE_INFO: Record<TenantRole, string> = {
   owner:
     'Founder-level access — every admin power plus full management of the Circls organisation and its team.',
   manager:
-    'Ops lead — every admin power: suspend, reactivate or delete tenants, review listings, read and execute payouts, choose the gateway for Indian payments, manage coupons, handle support, view audit logs and user reports. Also runs the Circls organisation’s own venues, events, memberships and bookings in the partner portal. Cannot manage the Circls team.',
+    'Ops lead — every admin power: suspend, reactivate or delete tenants, review listings, read and execute payouts, refund customers, choose the gateway for Indian payments, manage coupons, handle support, view audit logs and user reports. Also runs the Circls organisation’s own venues, events, memberships and bookings in the partner portal. Cannot manage the Circls team.',
   staff:
-    'Ops team member — review listings, handle support, and view tenants, payouts, payment settings, coupons and audit logs. Cannot execute payouts, change payment settings, suspend or delete tenants, or see user reports or the contact details in audit logs.',
+    'Ops team member — review listings, handle support, and view tenants, payouts, payment settings, coupons and audit logs. Cannot execute payouts, issue refunds, change payment settings, suspend or delete tenants, or see user reports or the contact details in audit logs.',
   readonly:
     'Auditor access — view tenants, payouts, payment settings, coupons, support and audit logs. Cannot review listings, see user reports or the contact details in audit logs, or make any changes.',
 };
@@ -53,6 +53,14 @@ export function canTriageSupport(role: TenantRole | null | undefined): boolean {
  * enforces it either way.
  */
 export function canDeleteTenants(role: TenantRole | null | undefined): boolean {
+  return role === 'owner' || role === 'manager';
+}
+
+/**
+ * Whether a platform role may refund a customer (admin.payouts.execute in
+ * PLATFORM_CAPS): Owners and Managers. The API enforces it either way.
+ */
+export function canRefund(role: TenantRole | null | undefined): boolean {
   return role === 'owner' || role === 'manager';
 }
 
