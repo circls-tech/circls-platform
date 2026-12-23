@@ -297,7 +297,17 @@ export async function submitVenueForReview(ctx: AuditCtx, venueId: string): Prom
         status: existing.status,
       });
     }
-    return submitForReview(tx, ctx, 'venue', venueId, existing.status, venueMissing(existing));
+    // Said in full, not left to `missing`: installed partner apps show only
+    // the message, and don't know a venue can be incomplete.
+    const missing = venueMissing(existing);
+    if (missing.length > 0) {
+      throw new Conflict(
+        'A venue needs a street address and a city before Circls can review it',
+        'venue_incomplete',
+        { missing },
+      );
+    }
+    return submitForReview(tx, ctx, 'venue', venueId, existing.status, []);
   });
   if (submitted.status === 'pending_review') await onListingSubmitted('venue', venueId);
   return submitted;

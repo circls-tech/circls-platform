@@ -11,8 +11,15 @@
  * venue that has ever sold a slot can't be the one retired: its paid-out
  * bookings would stop matching their payout lines and read as unpaid. Keep
  * the venue with the courts, and retire the other.
+ *
+ * Two things a merge would change for customers are refused rather than done
+ * quietly: a closed or unapproved venue's listings going on sale because the
+ * survivor is live, and a venue-wide coupon coming to cover the other venue's
+ * things too (unless `widenCoupons` says that is meant).
+ *
+ * Rows written while it runs follow it: see services/current_venue.ts.
  */
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import {
   arenas,
@@ -40,6 +47,8 @@ export interface MergeVenuesInput {
   actorUserId?: string | null;
   /** Work out what would move, then undo it all. */
   dryRun?: boolean;
+  /** Go ahead though venue-wide coupons will cover the combined venue. */
+  widenCoupons?: boolean;
 }
 
 /** How many rows moved to the surviving venue. */
@@ -55,10 +64,19 @@ export interface MergeVenuesMoved {
   wishlistLikes: number;
 }
 
+/** A venue-wide coupon that will cover both venues' things once merged. */
+export interface WidenedCoupon {
+  code: string;
+  /** The venue it covers today. */
+  venue: string;
+  status: string;
+}
+
 export interface MergeVenuesResult {
   from: { id: string; name: string };
   into: { id: string; name: string };
   moved: MergeVenuesMoved;
+  widenedCoupons: WidenedCoupon[];
   applied: boolean;
 }
 
@@ -74,6 +92,18 @@ export async function mergeVenues(input: MergeVenuesInput): Promise<MergeVenuesR
   if (fromId === intoId) throw new BadRequest('A venue cannot be merged into itself', 'bad_request');
   try {
     return await db.transaction(async (tx) => {
+      // What the venue holds is locked before the venue itself: a booking or
+      // an edit takes its event (or plan, arena, request) first and the venue
+      // second (currentVenueId), and the same order here can't deadlock. "No key
+      // update" leaves the foreign-key checks of rows being inserted alone.
+      await tx
+        .select({ id: eventChangeRequests.id })
+        .from(eventChangeRequests)
+        .where(and(eq(eventChangeRequests.status, 'pending'), sql`${eventChangeRequests.patch}->>'venueId' = ${fromId}`))
+        .for('no key update');
+      for (const t of [events, memberships, arenas] as const) {
+        await tx.select({ id: t.id }).from(t).where(eq(t.venueId, fromId)).orderBy(t.id).for('no key update');
+      }
       // One order for both rows, so two merges can't deadlock.
       const rows = await tx
         .select()
@@ -106,6 +136,28 @@ export async function mergeVenues(input: MergeVenuesInput): Promise<MergeVenuesR
           status: into.status,
         });
       }
+      // Closing a venue leaves its plans, arenas and events as they were, only
+      // out of sight. Under another venue they would be back on sale.
+      if (from.status !== 'active') {
+        const hidden = {
+          arenas: await tx.$count(arenas, and(eq(arenas.venueId, fromId), eq(arenas.status, 'active'))),
+          memberships: await tx.$count(
+            memberships,
+            and(eq(memberships.venueId, fromId), eq(memberships.status, 'active')),
+          ),
+          events: await tx.$count(
+            events,
+            and(eq(events.venueId, fromId), eq(events.status, 'published'), gt(events.endsAt, sql`now()`)),
+          ),
+        };
+        if (hidden.arenas + hidden.memberships + hidden.events > 0) {
+          throw new Conflict(
+            `${from.name} is not live, but it has listings that would go on sale after the merge (${hidden.arenas} arenas, ${hidden.memberships} memberships, ${hidden.events} upcoming events). Close, deactivate or cancel them first, or reopen the venue if they should be on sale.`,
+            'venue_merge_would_publish',
+            { status: from.status, ...hidden },
+          );
+        }
+      }
       const [slotBooking] = await tx
         .select({ id: bookings.id })
         .from(bookings)
@@ -120,6 +172,30 @@ export async function mergeVenues(input: MergeVenuesInput): Promise<MergeVenuesR
         throw new Conflict(
           'The venue to retire has court bookings, which payouts file under its id. Retire the other one instead.',
           'venue_merge_has_court_bookings',
+        );
+      }
+
+      const venueCoupons = await tx
+        .select({ code: coupons.code, scopeId: coupons.scopeId, status: coupons.status })
+        .from(coupons)
+        .where(
+          and(
+            eq(coupons.scopeType, 'venue'),
+            inArray(coupons.scopeId, [fromId, intoId]),
+            ne(coupons.status, 'expired'),
+            or(isNull(coupons.validUntil), gt(coupons.validUntil, sql`now()`)),
+          ),
+        );
+      const widenedCoupons: WidenedCoupon[] = venueCoupons.map((c) => ({
+        code: c.code,
+        venue: c.scopeId === fromId ? from.name : into.name,
+        status: c.status,
+      }));
+      if (widenedCoupons.length > 0 && !input.dryRun && !input.widenCoupons) {
+        throw new Conflict(
+          `These venue coupons would cover everything at the combined venue: ${widenedCoupons.map((c) => `${c.code} (${c.venue})`).join(', ')}. Check with the partner first.`,
+          'venue_merge_widens_coupons',
+          { coupons: widenedCoupons },
         );
       }
 
@@ -203,6 +279,7 @@ export async function mergeVenues(input: MergeVenuesInput): Promise<MergeVenuesR
         from: { id: from.id, name: from.name },
         into: { id: into.id, name: into.name },
         moved,
+        widenedCoupons,
         applied: !input.dryRun,
       };
       if (input.dryRun) throw new DryRun(result);

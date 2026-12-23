@@ -6,6 +6,7 @@ import { Conflict, NotFound } from '../lib/errors.js';
 import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
 import { inferSport } from '../lib/sport_inference.js';
 import { autoApproves, submitForReview } from './listing_review.js';
+import { currentVenueId } from './current_venue.js';
 import { onListingSubmitted } from './notification_hooks.js';
 
 export interface CreateArenaInput {
@@ -27,22 +28,26 @@ export async function createArena(venueId: string, input: CreateArenaInput): Pro
   if (!venue) throw new NotFound('Venue not found', 'venue_not_found');
   const autoApprove = await autoApproves(db, venue.tenantId, 'venues');
 
-  const [a] = await db
-    .insert(arenas)
-    .values({
-      venueId,
-      name: input.name,
-      sport,
-      capacity: input.capacity ?? null,
-      slotDurationMin: input.slotDurationMin ?? 60,
-      tags,
-      qrTicketConfig: input.qrTicketConfig ?? null,
-      // New listings await Circls review before going live (subproject B).
-      status: autoApprove ? 'active' : 'pending_review',
-    })
-    .returning();
+  const [a] = await db.transaction(async (tx) =>
+    tx
+      .insert(arenas)
+      .values({
+        venueId: await currentVenueId(tx, venueId),
+        name: input.name,
+        sport,
+        capacity: input.capacity ?? null,
+        slotDurationMin: input.slotDurationMin ?? 60,
+        tags,
+        qrTicketConfig: input.qrTicketConfig ?? null,
+        // New listings await Circls review before going live (subproject B).
+        status: autoApprove ? 'active' : 'pending_review',
+      })
+      .returning(),
+  );
   if (!a) throw new Error('arena insert returned no row');
-  if (a.status === 'pending_review') await onListingSubmitted('arena', a.id);
+  // An arena is reviewed with its venue: while that is still the partner's own
+  // draft there is nothing for Circls to look at yet (see listListingsForReview).
+  if (a.status === 'pending_review' && venue.status !== 'draft') await onListingSubmitted('arena', a.id);
   return a;
 }
 

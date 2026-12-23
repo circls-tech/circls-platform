@@ -176,7 +176,8 @@ export async function collectDigestStats(window: DigestWindow): Promise<DigestSt
 
   const [reviewRow] = (await db.execute<Row>(sql`
     select (select count(*)::int from venues      where status = 'pending_review') as venues,
-           (select count(*)::int from arenas      where status = 'pending_review') as arenas,
+           (select count(*)::int from arenas a join venues v on v.id = a.venue_id
+             where a.status = 'pending_review' and v.status <> 'draft') as arenas,
            (select count(*)::int from events      where status = 'pending_review') as events,
            (select count(*)::int from memberships where status = 'pending_review') as memberships
   `)) as unknown as Row[];

@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { type FormEvent, useRef, useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { useOrg } from '@/lib/org_context';
 import { useVenues, useCreateVenue } from '@/lib/api/queries';
 import { useCan } from '@/lib/use_can';
@@ -54,23 +54,15 @@ function AddVenueForm({ tenantId, onDone }: { tenantId: string; onDone: () => vo
   const name = address.placeName.trim();
   const stillNeeded = missingCopy(venueAddressMissing(address));
 
-  // "Save as draft" sets this just before the form submits, so the handler
-  // knows whether the venue goes to review now or stays the partner's own.
-  const asDraft = useRef(false);
-
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  /** `draft`: it stays the partner's own rather than going to review now. */
+  async function save(draft: boolean) {
     setError(null);
-    const isDraft = asDraft.current;
-    asDraft.current = false;
     if (!name) { setError('Venue name is required.'); return; }
-    // Enter in a field submits past the disabled button.
-    if (!isDraft && stillNeeded) { setError(`Add ${stillNeeded}, or save it as a draft.`); return; }
     try {
       await createVenue.mutateAsync({
         ...venueInputFrom(address),
         tags,
-        ...(isDraft ? { draft: true } : {}),
+        ...(draft ? { draft: true } : {}),
       });
       onDone();
     } catch (err) {
@@ -79,7 +71,13 @@ function AddVenueForm({ tenantId, onDone }: { tenantId: string; onDone: () => vo
   }
 
   return (
-    <form onSubmit={handleSubmit} className="-mx-6 flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-6">
+    <form
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        void save(false);
+      }}
+      className="-mx-6 flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-6"
+    >
       <NewVenueFields
         address={address}
         onChange={(patch) => setAddress((a) => ({ ...a, ...patch }))}
@@ -104,13 +102,13 @@ function AddVenueForm({ tenantId, onDone }: { tenantId: string; onDone: () => vo
         <Button type="button" variant="ghost" onClick={onDone}>
           Cancel
         </Button>
+        {/* Not a submit button: "Add venue" is the form's own, so it is the
+            one Enter would press, and Enter does nothing while it is off. */}
         <Button
-          type="submit"
+          type="button"
           variant="secondary"
           disabled={!name || createVenue.isPending}
-          onClick={() => {
-            asDraft.current = true;
-          }}
+          onClick={() => void save(true)}
           title="Keep it to yourself for now; submit it for review from its page when it's ready"
         >
           Save as draft
@@ -120,9 +118,6 @@ function AddVenueForm({ tenantId, onDone }: { tenantId: string; onDone: () => vo
           variant="primary"
           loading={createVenue.isPending}
           disabled={!name || stillNeeded !== ''}
-          onClick={() => {
-            asDraft.current = false;
-          }}
         >
           Add venue
         </Button>

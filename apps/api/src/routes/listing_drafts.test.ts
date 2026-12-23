@@ -16,6 +16,7 @@ vi.mock('../lib/firebase_admin.js', () => ({
 const { closeDb, db } = await import('../db/client.js');
 const { events, memberships, venues } = await import('../db/schema/index.js');
 const { buildServer } = await import('../server.js');
+const { listListingsForReview } = await import('../services/listing_service.js');
 
 const runIntegration = Boolean(process.env.RUN_INTEGRATION);
 const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
@@ -181,11 +182,24 @@ describe.skipIf(!runIntegration)('listing drafts', () => {
     const pub = await app.inject({ method: 'GET', url: `/v1/consumer/venues/${id}` });
     expect(pub.statusCode).toBe(404);
 
+    // Its arenas wait with it: Circls isn't asked about them on their own.
+    const arena = await app.inject({
+      method: 'POST',
+      url: `/v1/venues/${id}/arenas`,
+      headers: bearer('owner'),
+      payload: { name: 'Quiet Court' },
+    });
+    const arenaId = (arena.json() as { id: string }).id;
+    const arenaQueued = async () => (await listListingsForReview({ type: 'arena' })).some((r) => r.id === arenaId);
+    expect(await arenaQueued()).toBe(false);
+
     const submitted = await app.inject({ method: 'POST', url: `/v1/venues/${id}/submit`, headers: bearer('owner') });
     expect(submitted.statusCode).toBe(200);
     expect((submitted.json() as { status: string }).status).toBe('pending_review');
     const [row] = await db.select({ status: venues.status }).from(venues).where(eq(venues.id, id));
     expect(row?.status).toBe('pending_review');
+
+    expect(await arenaQueued()).toBe(true);
 
     const again = await app.inject({ method: 'POST', url: `/v1/venues/${id}/submit`, headers: bearer('owner') });
     expect(again.statusCode).toBe(409);

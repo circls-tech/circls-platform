@@ -203,6 +203,7 @@ A Circls-run script (`merge_venues`), not a migration, so it runs only once The 
 2. **Move everything from `019f4782…`:** spaces, events, memberships, bookings, photos, ratings, venue-scoped coupons, pending change requests and wishlist likes.
 3. **Retire `019f4782…`** with `merged_into_venue_id` set. The API returns the surviving venue for the old id, so old links and wishlists still work.
 4. **Refuse if the retired venue has any slot booking or payout line,** or if the two differ in organisation, timezone or country. None is expected, as it has no public court, and the dry run confirms it on production.
+5. **Refuse if the retired venue is closed but still has live listings,** which would go back on sale. Venue-wide coupons on either side are listed, and need `--widen-coupons` to go ahead, because they will cover the combined venue.
 
 Moving the membership this way avoids taking it off sale, which an edit in the portal would require.
 

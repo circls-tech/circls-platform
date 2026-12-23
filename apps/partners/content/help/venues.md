@@ -11,8 +11,8 @@ A venue is the **place itself**. Name it after the place, not one thing in it: a
 1. Go to **Venues** in the sidebar and click **+ Add venue**.
 2. Fill in:
    - **Venue name** (required).
-   - **City** and **Address** — search for the place or type the street, or **Drop a pin on the map**. Circls needs a street address and a city to review a venue, because customers are shown them.
-   - **More address details** — address line 2, state, PIN, **Country** (it sets the currency the venue charges in) and **Timezone**, an IANA name such as `Asia/Kolkata`. Country and timezone start on your organisation's own. The timezone is the venue's *canonical* zone: slot and booking times are interpreted and scheduled in it. (Separately, the **timezone selector in the top bar** lets you change the zone times are *displayed* in across the portal — a view-only preference that never changes a venue's actual timezone.)
+   - **City** and **Address** — search for the place or type the street, or **Drop a pin on the map**. A pin you place yourself stays where you put it while you type the address; a pin that came from a search result is lifted when you change the address, so place your own if the spot matters. Circls needs a street address and a city to review a venue, because customers are shown them.
+   - **More address details** — address line 2, state, PIN, **Country** (it sets the currency the venue charges in) and **Timezone**, an IANA name such as `Asia/Kolkata`. Country and timezone start on your organisation's own, and the timezone follows the country if you change it. Check it before you save: it can't be changed in the portal afterwards. The timezone is the venue's *canonical* zone: slot and booking times are interpreted and scheduled in it. (Separately, the **timezone selector in the top bar** lets you change the zone times are *displayed* in across the portal — a view-only preference that never changes a venue's actual timezone.)
    - **Tags** (optional) — short descriptors like `indoor` or `floodlit`.
 3. Click **Add venue**. It stays greyed out until the venue has a street address and a city; **Save as draft** works without them.
 
@@ -20,7 +20,7 @@ If what you type looks like a venue you already have — the same spot on the ma
 
 You can also add one while creating an event: enter a different location and tick **Save as one of your org's venues** — see [Creating and publishing events](/help/events).
 
-New venues start in **pending review** — or, if you click **Save as draft** instead of **Add venue**, as a **draft** that stays yours until you submit it. A venue added without a street address and a city (from the partner app, say) is saved as a draft too. You can edit details, fill in the address and upload photos in either state. A draft venue's page has **Submit for review**: it opens the customer-site preview first, and you confirm from inside it. Until the venue has a street address and a city, the button is greyed out and the page says what is still needed, with a link to add it.
+New venues start in **pending review** — or, if you click **Save as draft** instead of **Add venue**, as a **draft** that stays yours until you submit it. A venue added without a street address and a city (from the partner app, say) is saved as a draft too. You can edit details, fill in the address and upload photos in either state. A draft venue's page has **Submit for review**: it opens the customer-site preview first, and you confirm from inside it. Until the venue has a street address and a city, the button is greyed out and the page says what is still needed, with a link to add it. Arenas you add to a draft venue wait with it: Circls reviews them once you submit the venue.
 
 A live venue that has no street address or city yet is marked **Needs a street address and a city** on the Venues page, and its page says customers can't tell where it is. It stays live; add the address from **Edit details**.
 
@@ -88,7 +88,7 @@ An active venue's page is always reachable by its link. To be **listed** where c
 
 ## When two venues turn out to be one place
 
-If you added the same place twice (say, one venue for its courts and another for its climbing wall), ask Circls to merge them. Everything at one moves to the other — arenas, events, membership plans, bookings, photos, ratings, venue coupons and customers' likes — and links to the old one open the venue that remains. The merged venue disappears from your Venues list for good. Rename the remaining venue and tidy its tags afterwards. A venue that has ever taken court bookings is the one that remains.
+If you added the same place twice (say, one venue for its courts and another for its climbing wall), ask Circls to merge them. Everything at one moves to the other — arenas, events, membership plans, bookings, photos, ratings, venue coupons and customers' likes — and links to the old one open the venue that remains. Before merging, Circls will check two things with you. A coupon for one venue covers everything at the combined venue afterwards, so tell us if you'd rather pause it. And if one of the venues is closed, its memberships, arenas and upcoming events have to be taken off sale first, or they would go live again. The merged venue disappears from your Venues list for good. Rename the remaining venue and tidy its tags afterwards. A venue that has ever taken court bookings is the one that remains.
 
 ## Fixing a rejected venue or arena
 

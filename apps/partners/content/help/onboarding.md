@@ -61,7 +61,7 @@ A venue takes three short steps: the venue, its first arena, and a schedule.
 A **venue** is a physical location (a club, a complex, a studio). Name it after the place, not one thing in it: its arenas, events and memberships all go on its page.
 
 1. Enter a **Venue name** (for example, *Greenfield Main Campus*).
-2. Add its **City** and **Address**: search for the place or type the street, or drop a pin on the map. Country and timezone start on your organisation's own, under **More address details**.
+2. Add its **City** and **Address**: search for the place or type the street, or drop a pin on the map. Country and timezone start on your organisation's own, under **More address details**; the timezone follows the country if you change it.
 3. Optionally add **tags** (such as `indoor` or `premium`) to describe it.
 4. Click **Add venue** — or **Back** to choose something else.
 

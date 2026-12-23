@@ -28,6 +28,7 @@ import {
   submitForReview,
   type SubmittableStatus,
 } from './listing_review.js';
+import { currentVenueId } from './current_venue.js';
 import type { PostBookingRedirect } from '../db/schema/post_booking_redirect.js';
 import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
 import { revokeQrTicketsForEvent, rewindowEventPasses } from './qr_ticket_service.js';
@@ -496,7 +497,7 @@ async function insertEventTx(
     .insert(events)
     .values({
       tenantId: input.tenantId,
-      venueId: input.venueId ?? null,
+      venueId: await currentVenueId(tx, input.venueId ?? null),
       addressJson: isStandalone ? (input.addressJson ?? null) : null,
       lat: isStandalone ? (input.lat ?? null) : null,
       lng: isStandalone ? (input.lng ?? null) : null,
@@ -1083,7 +1084,7 @@ async function applyEventPatchTx(
 
   if (patch.venueId !== undefined && patch.venueId) {
     // Venue-scoped: location is read from the venue — clear standalone fields.
-    set.venueId = patch.venueId;
+    set.venueId = await currentVenueId(tx, patch.venueId);
     set.addressJson = null;
     set.lat = null;
     set.lng = null;

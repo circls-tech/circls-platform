@@ -1,5 +1,5 @@
 import type { Venue } from '@/lib/api/types';
-import type { AddressDraft } from '@/lib/events/location';
+import { orgLocationStart, type AddressDraft } from '@/lib/events/location';
 
 /**
  * What a venue needs before Circls can review it, as the API decides it
@@ -13,6 +13,29 @@ export function venueAddressMissing(a: Pick<AddressDraft, 'line1' | 'city'>): Ve
     ...(a.line1.trim() ? [] : (['street'] as const)),
     ...(a.city.trim() ? [] : (['city'] as const)),
   ];
+}
+
+/**
+ * What an edit in the venue's address fields changes, given the address so
+ * far. Two things differ from an event's address, because a venue must have a
+ * street and a city and keeps its timezone for good:
+ *
+ * - A pin the partner placed on the map stays while they type the address, in
+ *   whichever order they do it. Picking a suggestion is a new place, so its
+ *   pin (or none) replaces theirs.
+ * - The timezone follows the country, unless the partner set another one.
+ */
+export function venueAddressEdit(
+  current: AddressDraft,
+  patch: Partial<AddressDraft>,
+): Partial<AddressDraft> {
+  const next = { ...patch };
+  const picked = 'pickedName' in patch;
+  if (!picked && patch.coords === null && current.coords?.placed) delete next.coords;
+  if (patch.country && patch.country !== current.country && patch.tz === undefined) {
+    if (current.tz === orgLocationStart(current.country).tz) next.tz = orgLocationStart(patch.country).tz;
+  }
+  return next;
 }
 
 /** Two pins closer than this are taken for one building or its grounds. */

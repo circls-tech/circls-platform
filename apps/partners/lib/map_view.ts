@@ -18,6 +18,8 @@ export interface PinCoords {
   placeId?: string | null;
   /** ISO time Google returned these coordinates; only with `placeId`. */
   fetchedAt?: string | null;
+  /** The partner put it on the map by hand, rather than an address pick. */
+  placed?: boolean;
 }
 
 /** Set at build time: with a browser key the portal's map is Google's. */
@@ -25,7 +27,7 @@ export const GOOGLE_MAP_ENABLED = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_BR
 
 /** A pin the partner placed by clicking or dragging: theirs, not Google's. */
 export function ownPin(lat: number, lng: number): PinCoords {
-  return { lat, lng, placeId: null, fetchedAt: null };
+  return { lat, lng, placeId: null, fetchedAt: null, placed: true };
 }
 
 /** The `coordsPlaceId` an update sends with a pin, if any. An unchanged pin

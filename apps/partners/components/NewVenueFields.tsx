@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import type { Venue } from '@/lib/api/types';
 import type { AddressDraft } from '@/lib/events/location';
-import { venuesAtSamePlace } from '@/lib/venues/new_venue';
+import { venueAddressEdit, venuesAtSamePlace } from '@/lib/venues/new_venue';
 import { AddressFields } from '@/components/AddressFields';
 
 /**
@@ -25,10 +25,17 @@ export function NewVenueFields({
 }) {
   const same = venuesAtSamePlace(address, venues)[0];
   return (
-    <>
+    // Enter here means "search" or "next", not "save what I have": left to the
+    // browser it would submit the form with the address half typed.
+    <div
+      className="contents"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault();
+      }}
+    >
       <AddressFields
         address={address}
-        onChange={onChange}
+        onChange={(patch) => onChange(venueAddressEdit(address, patch))}
         nameLabel="Venue name"
         namePlaceholder="e.g. Greenfield Main Campus"
         addressHint="Customers see this on your venue page and get a map link."
@@ -52,6 +59,6 @@ export function NewVenueFields({
           </p>
         </div>
       )}
-    </>
+    </div>
   );
 }

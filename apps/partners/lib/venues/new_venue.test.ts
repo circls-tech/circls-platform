@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { blankAddress } from '@/lib/events/location';
-import { venueAddressMissing, venuesAtSamePlace } from './new_venue';
+import { ownPin } from '@/lib/map_view';
+import { venueAddressEdit, venueAddressMissing, venuesAtSamePlace } from './new_venue';
 
 const courts = {
   id: 'courts',
@@ -19,6 +20,36 @@ describe('venueAddressMissing', () => {
     expect(venueAddressMissing(adding({ placeName: 'The Crib' }))).toEqual(['street', 'city']);
     expect(venueAddressMissing(adding({ line1: '15N Ambazari Road', city: 'Nagpur' }))).toEqual([]);
     expect(venueAddressMissing(adding({ line1: ' ', city: 'Nagpur' }))).toEqual(['street']);
+  });
+});
+
+describe('venueAddressEdit', () => {
+  const gate = ownPin(21.130542, 79.047639);
+  const picked = { lat: 21.13, lng: 79.04, placeId: 'ChIJcrib', fetchedAt: '2026-12-21T00:00:00Z' };
+
+  it('keeps a pin the partner placed while they type the address', () => {
+    const patch = venueAddressEdit(adding({ coords: gate }), { line1: '15N', coords: null });
+    expect({ ...adding({ coords: gate }), ...patch }).toMatchObject({ line1: '15N', coords: gate });
+  });
+
+  it('lifts a pin an address pick set, once the address is edited', () => {
+    expect(venueAddressEdit(adding({ coords: picked }), { line1: '15N', coords: null }).coords).toBeNull();
+  });
+
+  it('takes a new pick’s pin, or none, over the partner’s own', () => {
+    const pick = (coords: typeof picked | null) => ({ pickedName: 'The Crib', city: 'Nagpur', coords });
+    expect(venueAddressEdit(adding({ coords: gate }), pick(picked)).coords).toEqual(picked);
+    expect(venueAddressEdit(adding({ coords: gate }), pick(null)).coords).toBeNull();
+  });
+
+  it('moves the timezone with the country, unless the partner chose another', () => {
+    const india = adding({ country: 'India', tz: 'Asia/Kolkata' });
+    const usTz = venueAddressEdit(india, { country: 'USA', coords: null }).tz!;
+    expect(usTz).toMatch(/^(America\/|Pacific\/Honolulu)/);
+    expect(venueAddressEdit(adding({ country: 'USA', tz: usTz }), { country: 'India' }).tz).toBe('Asia/Kolkata');
+    expect(venueAddressEdit(adding({ country: 'India', tz: 'Asia/Dubai' }), { country: 'USA' }).tz).toBeUndefined();
+    expect(venueAddressEdit(india, { country: 'India', pickedName: 'x' }).tz).toBeUndefined();
+    expect(venueAddressEdit(india, { country: '' }).tz).toBeUndefined();
   });
 });
 
