@@ -24,6 +24,64 @@ export function RefundButton({
   );
 }
 
+/** How a refund went, shown above the list once the dialog closes. */
+export interface RefundOutcome {
+  message: string;
+  /** The gateway refused it: the customer has not got their money back. */
+  failed: boolean;
+}
+
+export function RefundNotice({ outcome }: { outcome: RefundOutcome | null }) {
+  if (!outcome) return null;
+  return (
+    <p
+      role="status"
+      className={`rounded-md border px-3 py-2 text-sm ${
+        outcome.failed
+          ? 'border-red-200 bg-red-50 text-red-700'
+          : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+      }`}
+    >
+      {outcome.message}
+    </p>
+  );
+}
+
+/** Finds one customer in a list that shows only its newest 500. */
+export function CustomerSearch({
+  value,
+  onChange,
+  byContact,
+}: {
+  value: string;
+  onChange: (q: string) => void;
+  /** Email and phone are searched too, for those who may see them. */
+  byContact: boolean;
+}) {
+  const label = byContact ? 'Search name, email or phone' : 'Search name';
+  return (
+    <input
+      type="search"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      maxLength={100}
+      placeholder={label}
+      aria-label={label}
+      className="w-full max-w-xs rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm"
+    />
+  );
+}
+
+/** `value` once it has stopped changing for a moment. */
+export function useSettled(value: string): string {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(value), 300);
+    return () => clearTimeout(t);
+  }, [value]);
+  return settled;
+}
+
 /**
  * Refund one customer in full and cancel what they bought. Works whether or
  * not the money has been paid out to the partner, and says so when it has.
@@ -42,7 +100,7 @@ export function RefundDialog({
   effect: string;
   currency: CurrencyCode;
   onClose: () => void;
-  onDone: (message: string) => void;
+  onDone: (outcome: RefundOutcome) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [reason, setReason] = useState('');
@@ -62,9 +120,18 @@ export function RefundDialog({
       {
         onSuccess: (r) =>
           onDone(
-            r.refundPaise > 0
-              ? `Refunded ${formatTotal(r.refundPaise, currency)} to ${who}.`
-              : `Cancelled ${who}. There was nothing to refund.`,
+            r.refundStatus === 'failed'
+              ? {
+                  failed: true,
+                  message: `The payment gateway refused the refund of ${formatTotal(r.refundPaise, currency)}: no money went back to ${who}, though what they bought is now cancelled. Refund them from the gateway’s own dashboard.`,
+                }
+              : {
+                  failed: false,
+                  message:
+                    r.refundPaise > 0
+                      ? `Refunded ${formatTotal(r.refundPaise, currency)} to ${who}.`
+                      : `Cancelled ${who}. There was nothing to refund.`,
+                },
           ),
       },
     );

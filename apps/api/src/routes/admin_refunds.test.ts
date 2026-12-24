@@ -26,6 +26,7 @@ vi.mock('../lib/firebase_admin.js', () => ({
       staff:    { uid: 'fbuid_ar_staff', email: 'ar_staff@x.com', email_verified: true },
       readonly: { uid: 'fbuid_ar_readonly', email: 'ar_readonly@x.com', email_verified: true },
       padmin:   { uid: 'fbuid_ar_padmin', email: 'ar_padmin@x.com', email_verified: true },
+      pstaff:   { uid: 'fbuid_ar_pstaff', email: 'ar_pstaff@x.com', email_verified: true },
     };
     const u = map[token];
     if (!u) throw new Error('bad token');
@@ -46,6 +47,7 @@ const {
   userMemberships,
   venues,
 } = await import('../db/schema/index.js');
+const { getGateway } = await import('../lib/gateway.js');
 const { __resetPlatformTenantCacheForTesting } = await import('../lib/authz/platform_tenant.js');
 
 const runIntegration = Boolean(process.env.RUN_INTEGRATION);
@@ -77,7 +79,7 @@ describe.skipIf(!runIntegration)('admin refund route authz (M7)', () => {
     await app.ready();
 
     // Provision all users.
-    for (const role of ['owner', 'manager', 'staff', 'readonly', 'padmin']) {
+    for (const role of ['owner', 'manager', 'staff', 'readonly', 'padmin', 'pstaff']) {
       userIds[role] = await meId(role);
     }
 
@@ -99,7 +101,8 @@ describe.skipIf(!runIntegration)('admin refund route authz (M7)', () => {
       `);
     }
 
-    // Platform tenant + a platform manager (padmin) for the admin path.
+    // Platform tenant + a platform manager (padmin) for the admin path, and a
+    // platform staff member (pstaff), who may look but not refund.
     const ptRows = await db.execute<{ id: string }>(sql`
       INSERT INTO tenants (name, slug, is_platform, status, subscription_status)
       VALUES ('Circls', ${PLATFORM_SLUG}, TRUE, 'active', 'trial')
@@ -108,7 +111,8 @@ describe.skipIf(!runIntegration)('admin refund route authz (M7)', () => {
     platformTenantId = (ptRows as unknown as { id: string }[])[0]!.id;
     await db.execute(sql`
       INSERT INTO tenant_members (tenant_id, user_id, role)
-      VALUES (${platformTenantId}::uuid, ${userIds['padmin']}::uuid, 'manager')
+      VALUES (${platformTenantId}::uuid, ${userIds['padmin']}::uuid, 'manager'),
+             (${platformTenantId}::uuid, ${userIds['pstaff']}::uuid, 'staff')
     `);
 
     // Seed a captured charge to refund.
@@ -141,6 +145,7 @@ describe.skipIf(!runIntegration)('admin refund route authz (M7)', () => {
   });
 
   afterAll(async () => {
+    await db.execute(sql`delete from notifications where tenant_id = ${tenantId}`);
     await db.execute(sql`delete from payout_items where tenant_id = ${tenantId}`);
     await db.execute(sql`delete from payouts where tenant_id = ${tenantId}`);
     await db.execute(sql`
@@ -334,6 +339,7 @@ describe.skipIf(!runIntegration)('admin refund route authz (M7)', () => {
           status: 'confirmed',
           totalPaise,
           customerName: 'Attendee',
+          customerContact: '+919886120034',
           createdByUserId: userIds['owner']!,
         })
         .returning();
@@ -365,6 +371,7 @@ describe.skipIf(!runIntegration)('admin refund route authz (M7)', () => {
           status: 'completed',
           totalPaise: 50000,
           customerName: 'Player',
+          customerContact: 'player@x.com',
           createdByUserId: userIds['owner']!,
         })
         .returning();
@@ -467,8 +474,71 @@ describe.skipIf(!runIntegration)('admin refund route authz (M7)', () => {
       expect(noReason.statusCode).toBe(400);
       const res = await post(`/v1/admin/bookings/${bookingId}/refund`, 'padmin', { reason: 'goodwill' });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ status: 'cancelled', refundPaise: 50000 });
+      expect(res.json()).toMatchObject({
+        status: 'cancelled',
+        refundPaise: 50000,
+        refundStatus: 'processed',
+      });
       expect(await state(bookingId)).toEqual({ status: 'cancelled', refunded: [-50000] });
+    });
+
+    it('says so when the gateway refuses the refund', async () => {
+      const { bookingId, chargeId } = await seedEvent('paid');
+      await db.execute(sql`
+        update payments set provider = 'stripe', provider_payment_id = ${`pi_${bookingId}`}
+         where id = ${chargeId}
+      `);
+      const refused = vi
+        .spyOn(getGateway('stripe'), 'refundPayment')
+        .mockResolvedValue({ id: 're_1', status: 'failed', amountMinor: 50000 });
+      try {
+        const res = await post(`/v1/admin/bookings/${bookingId}/refund`, 'padmin', { reason: 'x' });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({ refundPaise: 50000, refundStatus: 'failed' });
+      } finally {
+        refused.mockRestore();
+      }
+    });
+
+    it('hides contact details from Circls staff, in the lists and the search', async () => {
+      const event = await seedEvent('paid');
+      const court = await seedCourt('paid');
+      const { planId } = await seedMembers('paid');
+      const eventUrl = `/v1/admin/events/${event.eventId}/bookings`;
+      const courtUrl = `/v1/admin/venues/${court.venueId}/bookings?${court.window}`;
+      const planUrl = `/v1/admin/memberships/${planId}/members`;
+      const first = async (url: string, token: string) => (await get(url, token)).json().rows[0];
+
+      expect(await first(eventUrl, 'padmin')).toMatchObject({ customerPhone: '+919886120034' });
+      expect(await first(courtUrl, 'padmin')).toMatchObject({ customerContact: 'player@x.com' });
+      expect(await first(planUrl, 'padmin')).toMatchObject({ buyerContact: 'ar_readonly@x.com' });
+
+      expect(await first(eventUrl, 'pstaff')).toMatchObject({
+        customerName: 'Attendee',
+        customerContact: null,
+        customerEmail: null,
+        customerPhone: null,
+        answers: [],
+      });
+      expect(await first(courtUrl, 'pstaff')).toMatchObject({ customerContact: null, note: null });
+      expect(await first(planUrl, 'pstaff')).toMatchObject({ buyerContact: null, note: null });
+
+      const found = async (url: string, q: string, token: string) =>
+        (await get(`${url}?${new URLSearchParams({ q })}`, token)).json().rows.length;
+      expect(await found(eventUrl, 'attend', 'pstaff')).toBe(1);
+      expect(await found(eventUrl, 'nobody', 'padmin')).toBe(0);
+      expect(await found(eventUrl, '%', 'padmin')).toBe(0);
+      expect(await found(eventUrl, '98861 20034', 'padmin')).toBe(1);
+      expect(await found(eventUrl, '98861 20034', 'pstaff')).toBe(0);
+      expect(await found(planUrl, 'ar_readonly@', 'padmin')).toBe(2);
+      expect(await found(planUrl, 'ar_readonly@', 'pstaff')).toBe(0);
+    });
+
+    it('gives each sale its own currency', async () => {
+      const { eventId, bookingId } = await seedEvent('paid');
+      await db.execute(sql`update bookings set currency = 'USD' where id = ${bookingId}`);
+      const list = await get(`/v1/admin/events/${eventId}/bookings`, 'padmin');
+      expect(list.json().rows[0]).toMatchObject({ currency: 'USD' });
     });
 
     it('keeps the admin refund to the Circls team', async () => {
@@ -563,6 +633,19 @@ describe.skipIf(!runIntegration)('admin refund route authz (M7)', () => {
       const res = await post(`/v1/admin/bookings/${bookingId}/refund`, 'padmin', { reason: 'x' });
       expect(res.statusCode).toBe(200);
       expect(await state(bookingId)).toEqual({ status: 'cancelled', refunded: [-50000] });
+    });
+
+    it('says how many other passes a refund ends, from an ended one too', async () => {
+      const { planId, passId } = await seedMembers('paid');
+      await db.execute(sql`update user_memberships set status = 'cancelled' where id = ${passId}`);
+      const rows = (await get(`/v1/admin/memberships/${planId}/members`, 'padmin')).json().rows as {
+        userMembershipId: string;
+        otherPasses: number;
+      }[];
+      const others = Object.fromEntries(
+        rows.map((r) => [r.userMembershipId === passId ? 'ended' : 'standing', r.otherPasses]),
+      );
+      expect(others).toEqual({ ended: 1, standing: 0 });
     });
 
     it('leaves a membership to the partner while the payout is pending', async () => {

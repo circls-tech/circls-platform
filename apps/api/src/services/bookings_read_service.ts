@@ -29,6 +29,8 @@ export interface BookingListItem {
   itemType: Booking['itemType'];
   paymentMethod: Booking['paymentMethod'];
   totalPaise: number;
+  /** ISO 4217; `totalPaise` is in its minor units. */
+  currency: string;
   /** What they paid has been sent on to the partner, so the partner can no
    *  longer refund it — only Circls can. False once it's fully refunded. */
   paidOut: boolean;
@@ -81,6 +83,7 @@ export async function listBookings(
       b.item_type                     as item_type,
       b.payment_method                as payment_method,
       b.total_paise                   as total_paise,
+      b.currency                      as currency,
       exists (
         select 1 from payments p
          where p.booking_id = b.id
@@ -118,6 +121,7 @@ export async function listBookings(
     itemType: row['item_type'] as Booking['itemType'],
     paymentMethod: row['payment_method'] as Booking['paymentMethod'],
     totalPaise: Number(row['total_paise']),
+    currency: row['currency'] as string,
     paidOut: row['paid_out'] === true,
     createdAt: new Date(row['created_at'] as string).toISOString(),
     arenaId: row['arena_id'] as string,

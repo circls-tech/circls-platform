@@ -31,7 +31,7 @@ import { bookings } from '../db/schema/bookings.js';
 import { payments } from '../db/schema/payments.js';
 import { tenants } from '../db/schema/tenants.js';
 import { writeAudit, type AuditCtx } from '../lib/audit.js';
-import { cancelPaidBooking } from './cancellation_service.js';
+import { cancelPaidBooking, type CancelResult } from './cancellation_service.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
 import { autoApproves, isSubmittable, latestRejection, type ListingRejection, submitForReview } from './listing_review.js';
 import { logger } from '../lib/logger.js';
@@ -42,6 +42,7 @@ import { publicKeyIdFor, type PaymentProviderId } from '../lib/gateway.js';
 import * as paymentsService from './payments_service.js';
 import { onBookingConfirmed } from './notification_hooks.js';
 import { paidOutPayment } from './settlement_credit.js';
+import { customerSearch, type CustomerSearch } from './customer_search.js';
 import {
   issueQrTicketsForUserMembership,
   qrTicketDataUrl,
@@ -172,6 +173,9 @@ export interface MembershipPurchaseRow {
    *  one, itself included. A refund returns the whole payment and ends them
    *  all. 1 for a pass bought on its own, or with no payment behind it. */
   purchasePasses: number;
+  /** Of those, the ones besides this pass: what a refund of it would also
+   *  end. Unlike `purchasePasses`, exact for a pass already cancelled. */
+  otherPasses: number;
   /** Bought on circls and not paid for yet: the checkout is still open. The
    *  pass holds its seat but has no QR and admits nobody. It becomes a member
    *  when the payment lands, or is cancelled when the checkout is abandoned. */
@@ -199,12 +203,14 @@ export const MEMBER_LIST_LIMIT = 500;
  * `status` narrows the list to one state. The filter is applied in SQL rather
  * than in the portal because the query is capped: on a plan that has churned
  * through hundreds of members, the newest 500 rows are mostly lapsed ones, and
- * filtering after the cap would hide active members the partner needs.
+ * filtering after the cap would hide active members the partner needs. `search`
+ * is applied there too, for the same reason.
  */
 export async function listMembershipPurchases(
   tenantId: string,
   membershipId: string,
   status?: MemberStatus,
+  search?: CustomerSearch,
 ): Promise<MembershipPurchaseRow[]> {
   const raw = await db.execute<Record<string, unknown>>(sql`
     select um.id, um.status, um.starts_at, um.ends_at, um.created_at,
@@ -216,6 +222,11 @@ export async function listMembershipPurchases(
              where um.payment_id is not null
                and x.payment_id = um.payment_id
                and x.status <> 'cancelled') as purchase_passes,
+           (select count(*)::int from user_memberships x
+             where um.payment_id is not null
+               and x.payment_id = um.payment_id
+               and x.id <> um.id
+               and x.status <> 'cancelled') as other_passes,
            (um.status = 'active' and b.status = 'pending') as awaiting_payment,
            b.status as booking_status, um.booking_id,
            pay.booking_id as paid_booking_id,
@@ -234,6 +245,10 @@ export async function listMembershipPurchases(
     left join membership_tiers mt on mt.id = um.membership_tier_id
     where m.tenant_id = ${tenantId} and um.membership_id = ${membershipId}
       ${status ? sql`and um.status = ${status}` : sql``}
+      ${customerSearch(search, {
+        names: [sql`u.display_name`, sql`um.external_name`],
+        contacts: [sql`u.phone_e164`, sql`u.email`, sql`um.external_contact`],
+      })}
     order by um.created_at desc
     limit ${MEMBER_LIST_LIMIT}
   `);
@@ -281,6 +296,7 @@ export async function listMembershipPurchases(
     visitsTotal: (r['pass_rules'] as PassRules | null)?.visits ?? null,
     visitsPerWeek: (r['pass_rules'] as PassRules | null)?.visitsPerWeek ?? null,
     purchasePasses: Math.max(1, Number(r['purchase_passes'] ?? 1)),
+    otherPasses: Number(r['other_passes'] ?? 0),
     awaitingPayment: r['awaiting_payment'] === true,
     createdAt: new Date(r['created_at'] as string).toISOString(),
   }));
@@ -885,15 +901,15 @@ async function assertNotAwaitingPayment(um: {
  * registration gets.
  *
  * Once the money has been paid out to the partner this is refused, unless it
- * is Circls refunding from the admin portal (`allowPaidOut`).
+ * is Circls refunding from the admin portal (`byCircls`).
  */
 export async function refundMember(
   ctx: AuditCtx,
   userMembershipId: string,
   membershipId: string,
   reason: string,
-  opts: { allowPaidOut?: boolean } = {},
-): Promise<{ refundPaise: number; refundId?: string; passesEnded: number }> {
+  opts: { byCircls?: boolean } = {},
+): Promise<Pick<CancelResult, 'refundPaise' | 'refundId' | 'refundStatus'> & { passesEnded: number }> {
   const [existing] = await db
     .select({ um: userMemberships, tenantId: memberships.tenantId })
     .from(userMemberships)
@@ -940,7 +956,7 @@ export async function refundMember(
     actorUserId: ctx.actorUserId,
     reason,
     bySelf: false,
-    allowPaidOut: opts.allowPaidOut,
+    byCircls: opts.byCircls,
   });
 
   // The refund hands back the whole payment, so every pass bought with it
@@ -988,6 +1004,7 @@ export async function refundMember(
     refundPaise: result.refundPaise,
     passesEnded,
     ...(result.refundId ? { refundId: result.refundId } : {}),
+    ...(result.refundStatus ? { refundStatus: result.refundStatus } : {}),
   };
 }
 

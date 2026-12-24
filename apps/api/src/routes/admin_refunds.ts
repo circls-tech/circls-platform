@@ -13,6 +13,7 @@ import { requireTenantMembership } from '../middleware/tenant_context.js';
 import { assertCap } from '../middleware/require_cap.js';
 import { listBookings } from '../services/bookings_read_service.js';
 import { cancelPaidBooking, previewCancellation } from '../services/cancellation_service.js';
+import type { CustomerSearch } from '../services/customer_search.js';
 import { getEventById, listEventBookings } from '../services/events_service.js';
 import { listMembershipPurchases, refundMember } from '../services/memberships_service.js';
 import { isPaidOutCharge, issueRefund, paidOutError } from '../services/refund_service.js';
@@ -35,12 +36,27 @@ const windowQuerySchema = z
     return ms > 0 && ms <= MAX_WINDOW_MS;
   }, 'Choose a range of up to 100 days');
 
-/** The signed-in Circls team member, holding `cap` on the platform tenant. */
-async function requirePlatformCap(req: FastifyRequest, cap: Capability): Promise<string> {
+const searchQuerySchema = z.object({ q: z.string().trim().max(100).optional() });
+
+/**
+ * The signed-in Circls team member, holding `cap` on the platform tenant.
+ * `seesContacts` = may see customers' contact details, which follow the user
+ * reports (`admin.users.read`) as they do in the audit log.
+ */
+async function requirePlatformCap(req: FastifyRequest, cap: Capability) {
   const user = await currentUser(req);
   const ctx = await requireTenantMembership(user.id, await getPlatformTenantId());
   assertCap(ctx, cap);
-  return user.id;
+  return { userId: user.id, seesContacts: can(ctx, 'admin.users.read') };
+}
+
+/** The list's `?q=`, matched against contact details only if they're shown. */
+function searchParam(req: FastifyRequest, seesContacts: boolean): CustomerSearch | undefined {
+  const parsed = searchQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    throw new BadRequest('Invalid search', 'bad_request', { issues: parsed.error.issues });
+  }
+  return parsed.data.q ? { q: parsed.data.q, contacts: seesContacts } : undefined;
 }
 
 function idParam(req: FastifyRequest): string {
@@ -73,11 +89,12 @@ async function membershipBoughtWith(bookingId: string) {
 /**
  * Refunding a partner's customers from the admin portal:
  *
- *   GET  /v1/admin/events/:id/bookings          — an event's registrations
+ *   GET  /v1/admin/events/:id/bookings?q        — an event's registrations
  *   GET  /v1/admin/venues/:id/bookings?from&to  — a venue's court bookings
- *   GET  /v1/admin/memberships/:id/members      — a plan's members
+ *   GET  /v1/admin/memberships/:id/members?q    — a plan's members
  *        each with whether its money has reached the partner
- *        (`admin.payouts.read`)
+ *        (`admin.payouts.read`; contact details, registration answers and
+ *        notes are blank without `admin.users.read`)
  *   GET  /v1/admin/bookings/:id/refund-preview  — what a refund would return
  *   POST /v1/admin/bookings/:id/refund          — cancel and refund in full
  *        (`admin.payouts.execute`), whichever of the three it is
@@ -104,14 +121,25 @@ async function membershipBoughtWith(bookingId: string) {
  */
 export const adminRefundRoutes: FastifyPluginAsync = async (app) => {
   app.get('/v1/admin/events/:id/bookings', { preHandler: requireAuth }, async (req) => {
-    await requirePlatformCap(req, 'admin.payouts.read');
+    const { seesContacts } = await requirePlatformCap(req, 'admin.payouts.read');
+    const search = searchParam(req, seesContacts);
     const event = await getEventById(idParam(req));
     if (!event) throw new NotFound('Event not found', 'event_not_found');
-    return { rows: await listEventBookings(event.tenantId, event.id) };
+    const rows = await listEventBookings(event.tenantId, event.id, search);
+    if (seesContacts) return { rows };
+    return {
+      rows: rows.map((r) => ({
+        ...r,
+        customerContact: null,
+        customerEmail: null,
+        customerPhone: null,
+        answers: [],
+      })),
+    };
   });
 
   app.get('/v1/admin/venues/:id/bookings', { preHandler: requireAuth }, async (req) => {
-    await requirePlatformCap(req, 'admin.payouts.read');
+    const { seesContacts } = await requirePlatformCap(req, 'admin.payouts.read');
     const id = idParam(req);
     const parsed = windowQuerySchema.safeParse(req.query);
     if (!parsed.success) {
@@ -119,22 +147,27 @@ export const adminRefundRoutes: FastifyPluginAsync = async (app) => {
     }
     const venue = await getVenueById(id);
     if (!venue) throw new NotFound('Venue not found', 'venue_not_found');
-    const rows = await listBookings(venue.tenantId, venue.id, {
+    const all = await listBookings(venue.tenantId, venue.id, {
       fromIso: parsed.data.from,
       toIso: parsed.data.to,
     });
-    return { rows: rows.filter((b) => b.itemType === 'slot') };
+    const rows = all.filter((b) => b.itemType === 'slot');
+    if (seesContacts) return { rows };
+    return { rows: rows.map((r) => ({ ...r, customerContact: null, note: null })) };
   });
 
   app.get('/v1/admin/memberships/:id/members', { preHandler: requireAuth }, async (req) => {
-    await requirePlatformCap(req, 'admin.payouts.read');
+    const { seesContacts } = await requirePlatformCap(req, 'admin.payouts.read');
+    const search = searchParam(req, seesContacts);
     const [plan] = await db
       .select({ id: memberships.id, tenantId: memberships.tenantId })
       .from(memberships)
       .where(eq(memberships.id, idParam(req)))
       .limit(1);
     if (!plan) throw new NotFound('Membership not found', 'membership_not_found');
-    return { rows: await listMembershipPurchases(plan.tenantId, plan.id) };
+    const rows = await listMembershipPurchases(plan.tenantId, plan.id, undefined, search);
+    if (seesContacts) return { rows };
+    return { rows: rows.map((r) => ({ ...r, buyerContact: null, note: null })) };
   });
 
   app.get('/v1/admin/bookings/:id/refund-preview', { preHandler: requireAuth }, async (req) => {
@@ -143,7 +176,7 @@ export const adminRefundRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/v1/admin/bookings/:id/refund', { preHandler: requireAuth }, async (req) => {
-    const actorUserId = await requirePlatformCap(req, 'admin.payouts.execute');
+    const { userId: actorUserId } = await requirePlatformCap(req, 'admin.payouts.execute');
     const id = idParam(req);
     const parsed = bookingRefundBodySchema.safeParse(req.body);
     if (!parsed.success) {
@@ -157,20 +190,21 @@ export const adminRefundRoutes: FastifyPluginAsync = async (app) => {
           pass.userMembershipId,
           pass.membershipId,
           reason,
-          { allowPaidOut: true },
+          { byCircls: true },
         )
       : await cancelPaidBooking({
           bookingId: id,
           actorUserId,
           reason,
           bySelf: false,
-          allowPaidOut: true,
+          byCircls: true,
         });
     return {
       bookingId: id,
       status: 'cancelled' as const,
       refundPaise: result.refundPaise,
       ...(result.refundId ? { refundId: result.refundId } : {}),
+      ...(result.refundStatus ? { refundStatus: result.refundStatus } : {}),
     };
   });
 

@@ -194,6 +194,6 @@ export async function searchCustomers(
 }
 
 /** A query is data, never a pattern: its `%` and `_` must match themselves. */
-function escapeLike(s: string): string {
+export function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (c) => '\\' + c);
 }

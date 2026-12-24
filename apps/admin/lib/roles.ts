@@ -64,6 +64,14 @@ export function canRefund(role: TenantRole | null | undefined): boolean {
   return role === 'owner' || role === 'manager';
 }
 
+/**
+ * Whether a platform role is given customers' contact details
+ * (admin.users.read in PLATFORM_CAPS); the API leaves them out otherwise.
+ */
+export function canSeeContacts(role: TenantRole | null | undefined): boolean {
+  return role === 'owner' || role === 'manager';
+}
+
 /** Label for a role value that may come back untyped from the API. */
 export function formatRole(role: string): string {
   return ROLE_LABELS[role as TenantRole] ?? role;

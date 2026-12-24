@@ -350,11 +350,7 @@ export function VenuesTab({ tenantId }: { tenantId: string }) {
                 {openId === v.id && (
                   <tr>
                     <td colSpan={8} className="p-0">
-                      <VenueBookings
-                        venueId={v.id}
-                        tz={v.tzName}
-                        currency={(money.get(v.id)?.[0]?.currency ?? 'INR') as CurrencyCode}
-                      />
+                      <VenueBookings venueId={v.id} tz={v.tzName} />
                     </td>
                   </tr>
                 )}
@@ -467,10 +463,7 @@ export function EventsTab({ tenantId }: { tenantId: string }) {
                 {openId === ev.id && (
                   <tr>
                     <td colSpan={7} className="p-0">
-                      <EventRegistrations
-                        eventId={ev.id}
-                        currency={(money.get(ev.id)?.[0]?.currency ?? 'INR') as CurrencyCode}
-                      />
+                      <EventRegistrations eventId={ev.id} />
                     </td>
                   </tr>
                 )}
@@ -592,10 +585,7 @@ export function MembershipsTab({ tenantId }: { tenantId: string }) {
                 {openId === m.id && (
                   <tr>
                     <td colSpan={7} className="p-0">
-                      <MembershipMembers
-                        membershipId={m.id}
-                        currency={(money.get(m.id)?.[0]?.currency ?? 'INR') as CurrencyCode}
-                      />
+                      <MembershipMembers membershipId={m.id} currency={m.currency} />
                     </td>
                   </tr>
                 )}

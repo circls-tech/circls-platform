@@ -301,13 +301,22 @@ export function useAdminTenantEvents(
   });
 }
 
-/** An event's registrations, with whether each one has been paid out. */
-export function useAdminEventBookings(eventId: string) {
+/** `?q=` for a list narrowed to one customer; nothing for an empty search. */
+function searchQuery(q: string): string {
+  return q.trim() ? `?${new URLSearchParams({ q: q.trim() }).toString()}` : '';
+}
+
+/** An event's registrations (those matching `q`), with whether each one has
+ *  been paid out. */
+export function useAdminEventBookings(eventId: string, q: string) {
   const { user } = useAuth();
   return useQuery({
-    queryKey: ['admin', 'event-bookings', eventId],
+    queryKey: ['admin', 'event-bookings', eventId, q.trim()],
     enabled: Boolean(user && eventId),
-    queryFn: () => apiFetch<{ rows: AdminEventBooking[] }>(`/v1/admin/events/${eventId}/bookings`),
+    queryFn: () =>
+      apiFetch<{ rows: AdminEventBooking[] }>(
+        `/v1/admin/events/${eventId}/bookings${searchQuery(q)}`,
+      ),
   });
 }
 
@@ -327,14 +336,17 @@ export function useAdminVenueBookings(
   });
 }
 
-/** A plan's members, with whether each one's payment has been paid out. */
-export function useAdminMembershipMembers(membershipId: string) {
+/** A plan's members (those matching `q`), with whether each one's payment has
+ *  been paid out. */
+export function useAdminMembershipMembers(membershipId: string, q: string) {
   const { user } = useAuth();
   return useQuery({
-    queryKey: ['admin', 'membership-members', membershipId],
+    queryKey: ['admin', 'membership-members', membershipId, q.trim()],
     enabled: Boolean(user && membershipId),
     queryFn: () =>
-      apiFetch<{ rows: AdminMember[] }>(`/v1/admin/memberships/${membershipId}/members`),
+      apiFetch<{ rows: AdminMember[] }>(
+        `/v1/admin/memberships/${membershipId}/members${searchQuery(q)}`,
+      ),
   });
 }
 

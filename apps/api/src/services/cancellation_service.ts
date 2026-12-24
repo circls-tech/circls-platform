@@ -58,9 +58,10 @@ export interface CancelInput {
   bySelf: boolean;
   /**
    * Circls refunding from the admin portal: allowed even once the money has
-   * been sent to the partner, which stops the partner's own refund.
+   * been sent to the partner, which stops the partner's own refund. The
+   * customer is told it was Circls, not the venue.
    */
-  allowPaidOut?: boolean | undefined;
+  byCircls?: boolean | undefined;
 }
 
 export interface CancelResult {
@@ -68,6 +69,9 @@ export interface CancelResult {
   status: 'cancelled';
   refundPaise: number;
   refundId?: string;
+  /** What the gateway answered. 'failed' = refused: the booking is cancelled
+   *  but no money went back. Absent when nothing was refunded. */
+  refundStatus?: 'pending' | 'processed' | 'failed';
   policy: RefundTier;
 }
 
@@ -253,7 +257,7 @@ export async function cancelPaidBooking(input: CancelInput): Promise<CancelResul
     const { booking, charge } = inputs;
     const decision = decide(inputs, input.bySelf);
     const paidOut = await refundsPaidOutMoney(tx as RefundExec, inputs, decision, input.bySelf);
-    if (paidOut && !input.allowPaidOut) throw paidOutError();
+    if (paidOut && !input.byCircls) throw paidOutError();
 
     // 1. Flip booking status. Use a status guard so concurrent cancels don't
     //    fire two refunds for the same booking.
@@ -341,6 +345,7 @@ export async function cancelPaidBooking(input: CancelInput): Promise<CancelResul
       status: 'cancelled' as const,
       refundPaise: decision.refundPaise,
       ...(refundId !== undefined ? { refundId } : {}),
+      ...(refundStatus !== undefined ? { refundStatus } : {}),
       policy: decision.tier,
     };
   });
@@ -368,7 +373,7 @@ export async function cancelPaidBooking(input: CancelInput): Promise<CancelResul
   // instead — see notifyBookingCancelled.)
   const refunded = result.refundId !== undefined && refundStatus !== undefined && refundStatus !== 'failed';
   await onBookingCancelled(input.bookingId, {
-    mode: input.bySelf ? 'customer' : 'venue',
+    mode: input.bySelf ? 'customer' : input.byCircls ? 'circls' : 'venue',
     refundPaise: refunded ? result.refundPaise : 0,
     ...(refunded
       ? {

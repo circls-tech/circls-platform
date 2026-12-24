@@ -1113,6 +1113,7 @@ export interface AdminEventBooking {
   customerPhone: string | null;
   status: string;
   totalPaise: number;
+  currency: 'INR' | 'USD';
   createdAt: string;
   /** 'external' = paid to the partner directly; circls holds no money for it. */
   paymentMethod: string;
@@ -1129,6 +1130,7 @@ export interface AdminVenueBooking {
   status: string;
   paymentMethod: string;
   totalPaise: number;
+  currency: 'INR' | 'USD';
   arenaName: string;
   firstStartAt: string;
   /** Its money has been sent to the partner, who can no longer refund it. */
@@ -1152,8 +1154,9 @@ export interface AdminMember {
   endsAt: string;
   createdAt: string;
   awaitingPayment: boolean;
-  /** Passes bought in the same payment, which a refund ends together. */
-  purchasePasses: number;
+  /** Passes still standing besides this one that were bought in the same
+   *  payment: a refund ends them too. */
+  otherPasses: number;
 }
 
 /** What refunding a customer now would return. */
@@ -1171,6 +1174,8 @@ export interface AdminRefundResult {
   status: 'cancelled';
   refundPaise: number;
   refundId?: string;
+  /** 'failed' = the gateway refused it: cancelled, but no money went back. */
+  refundStatus?: 'pending' | 'processed' | 'failed';
 }
 
 /** A slice belonging to one event, plan or venue. */

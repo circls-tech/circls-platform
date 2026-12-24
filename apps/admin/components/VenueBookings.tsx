@@ -1,11 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { RefundButton, RefundDialog } from '@/components/RefundDialog';
+import { RefundButton, RefundDialog, RefundNotice, type RefundOutcome } from '@/components/RefundDialog';
 import { useAdminVenueBookings, usePlatformRole } from '@/lib/api/queries';
 import type { AdminVenueBooking } from '@/lib/api/types';
-import { type CurrencyCode, formatPrice } from '@/lib/money';
-import { canRefund } from '@/lib/roles';
+import { formatPrice } from '@/lib/money';
+import { canRefund, canSeeContacts } from '@/lib/roles';
 import { addCalendarDays, calendarDateInTz, isCalendarDate, rangeBoundsInTz } from '@/lib/time';
 
 /** The API lists at most 100 days at once; 92 is any three months. */
@@ -19,11 +19,9 @@ const MAX_DAYS = 92;
 export function VenueBookings({
   venueId,
   tz,
-  currency,
 }: {
   venueId: string;
   tz: string;
-  currency: CurrencyCode;
 }) {
   // Paid-out bookings are past ones, so it opens on the last month.
   const [to, setTo] = useState(() => calendarDateInTz(new Date(), tz));
@@ -40,9 +38,10 @@ export function VenueBookings({
     venueId,
     rangeError ? null : rangeBoundsInTz(from, to, tz),
   );
-  const mayRefund = canRefund(usePlatformRole());
+  const role = usePlatformRole();
+  const mayRefund = canRefund(role);
   const [refunding, setRefunding] = useState<AdminVenueBooking | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<RefundOutcome | null>(null);
   const when = new Intl.DateTimeFormat('en-IN', {
     timeZone: tz,
     dateStyle: 'medium',
@@ -72,11 +71,7 @@ export function VenueBookings({
           />
         </label>
       </div>
-      {done && (
-        <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-          {done}
-        </p>
-      )}
+      <RefundNotice outcome={done} />
       {rangeError ? (
         <p className="text-sm text-red-600">{rangeError}</p>
       ) : isLoading ? (
@@ -106,9 +101,11 @@ export function VenueBookings({
                 <tr key={b.id}>
                   <td className="px-3 py-2">
                     <span className="font-medium text-slate-800">{b.customerName ?? '—'}</span>
-                    <span className="block text-xs text-slate-400">
-                      {b.customerContact ?? 'No contact on file'}
-                    </span>
+                    {canSeeContacts(role) && (
+                      <span className="block text-xs text-slate-400">
+                        {b.customerContact ?? 'No contact on file'}
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-xs text-slate-600">{b.arenaName}</td>
                   <td className="px-3 py-2 text-xs text-slate-600">
@@ -118,7 +115,7 @@ export function VenueBookings({
                   <td className="px-3 py-2 text-right text-xs tabular-nums text-slate-800">
                     {b.paymentMethod === 'external'
                       ? 'External'
-                      : formatPrice(b.totalPaise, currency)}
+                      : formatPrice(b.totalPaise, b.currency)}
                   </td>
                   <td className="px-3 py-2 text-xs text-slate-600">
                     {b.paidOut ? 'Paid out' : '—'}
@@ -149,10 +146,10 @@ export function VenueBookings({
           bookingId={refunding.id}
           who={refunding.customerName ?? 'this booking'}
           effect="Their booking is cancelled."
-          currency={currency}
+          currency={refunding.currency}
           onClose={() => setRefunding(null)}
-          onDone={(message) => {
-            setDone(message);
+          onDone={(outcome) => {
+            setDone(outcome);
             setRefunding(null);
           }}
         />
