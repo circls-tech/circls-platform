@@ -427,6 +427,8 @@ Every row in the **Registered** table has a **Refund** button for Owners, Manage
 - frees the seats — tier sold counts and any per-person ticket limits no longer count the cancelled registration;
 - moves the row to the **Cancelled** table.
 
+**After the payout, Refund is greyed out.** Once circls has sent you the money for a registration, its row reads **Paid out** and you can no longer refund it yourself. Contact circls and we'll refund the attendee; the refund is taken off a later payout. A payout that is still pending doesn't block refunds.
+
 Free registrations, registrations paid to you directly, and payments that were never completed are simply cancelled — there is nothing to refund. Either way, the confirmation shows exactly what will be refunded before you confirm. This can't be undone; the attendee has to register again if plans change.
 
 ## Customer questions

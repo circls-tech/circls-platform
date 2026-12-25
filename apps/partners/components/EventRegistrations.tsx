@@ -24,7 +24,7 @@ import {
 import { NO_PASS_DETAIL, NO_PASS_TITLE, OUTCOME_META } from '@/lib/checkin/candidates';
 import { AddRegistrationModal } from '@/components/AddRegistrationModal';
 import { ApiError } from '@/lib/api/client';
-import { refundSentence } from '@/lib/bookings/refund_copy';
+import { PAID_OUT_REFUND_COPY, refundSentence } from '@/lib/bookings/refund_copy';
 import { type CurrencyCode, currencySymbol, formatMoney } from '@/lib/currency';
 import { downloadCsv, toCsv } from '@/lib/csv';
 import { Badge, Button, Card, Input, StatusPill } from '@/lib/ui';
@@ -414,14 +414,16 @@ function RegistrationsTable({
                     // table's scroll box would otherwise clip.
                     <td className="py-2.5 pl-4 pr-1 text-right">
                       <Button
-                        variant="danger"
+                        variant={b.paidOut ? 'secondary' : 'danger'}
                         size="sm"
                         loading={cancellingId === b.id}
-                        disabled={cancellingId !== null && cancellingId !== undefined}
+                        disabled={b.paidOut || (cancellingId !== null && cancellingId !== undefined)}
+                        title={b.paidOut ? PAID_OUT_REFUND_COPY : undefined}
                         onClick={() => onCancel(b)}
                       >
                         Refund
                       </Button>
+                      {b.paidOut && <span className="mt-1 block text-xs text-slate-500">Paid out</span>}
                     </td>
                   )}
                 </tr>
@@ -606,11 +608,13 @@ export function EventRegistrations({
 
   const cancelError = cancel.error instanceof ApiError ? cancel.error.message : cancel.error ? 'Cancellation failed.' : null;
 
-  const refundText = refundPreview.data
-    ? refundSentence(refundPreview.data, (p) => formatMoney(p, currency, { decimals: 2 }), 'attendee')
-    : refundPreview.isError
-      ? 'Couldn’t work out the refund — circls decides it when you confirm.'
-      : 'Working out the refund…';
+  const refundText = refundPreview.data?.paidOut
+    ? PAID_OUT_REFUND_COPY
+    : refundPreview.data
+      ? refundSentence(refundPreview.data, (p) => formatMoney(p, currency, { decimals: 2 }), 'attendee')
+      : refundPreview.isError
+        ? 'Couldn’t work out the refund — circls decides it when you confirm.'
+        : 'Working out the refund…';
 
   function checkInAttendee(b: EventBooking) {
     setLastCheckIn(null);
@@ -710,6 +714,12 @@ export function EventRegistrations({
               : `Cancelled ${lastCancelled.name ?? 'registration'} — no refund due.`}
           </p>
         )}
+        {canCancel && registered.some((b) => b.paidOut) && (
+          <p className="mb-3 rounded-[var(--radius)] bg-slate-50 px-3 py-2 text-sm text-slate-600">
+            Registrations marked “Paid out” have already been paid out to you, so they can’t be
+            refunded here. Contact Circls to refund one.
+          </p>
+        )}
         {tiers.length > 0 && (
           <div className="mb-4 flex flex-col gap-1 rounded-[var(--radius)] border border-[#e5e7eb] bg-slate-50 p-3 text-sm">
             <div className="text-xs font-medium uppercase tracking-wide text-[#475569]">
@@ -763,7 +773,7 @@ export function EventRegistrations({
         message={`Cancel ${pendingCancel?.customerName ?? 'this registration'} and revoke their ticket? ${refundText}`}
         confirmLabel="Refund registration"
         danger
-        confirmDisabled={refundPreview.isLoading}
+        confirmDisabled={refundPreview.isLoading || refundPreview.data?.paidOut === true}
         onConfirm={() => pendingCancel && confirmCancel(pendingCancel)}
         onClose={() => setPendingCancel(null)}
       />

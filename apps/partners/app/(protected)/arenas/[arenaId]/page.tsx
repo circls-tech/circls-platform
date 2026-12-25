@@ -22,7 +22,7 @@ import {
   useVenues,
 } from '@/lib/api/queries';
 import type { QrTicketConfig } from '@/lib/api/types';
-import { refundSentence } from '@/lib/bookings/refund_copy';
+import { PAID_OUT_REFUND_COPY, refundSentence } from '@/lib/bookings/refund_copy';
 import { formatMoney, useCurrency } from '@/lib/currency';
 import { useOrg } from '@/lib/org_context';
 import { isArenaLive } from '@/lib/shelf';
@@ -156,11 +156,13 @@ export default function ArenaReceptionPage() {
   // Cancelling here is a staff cancel: a booking paid online is refunded in
   // full. Show the server's decision before the confirm, not after.
   const cancelRefund = useRefundPreview(confirmOpen ? cancelBookingId || null : null);
-  const cancelRefundText = cancelRefund.data
-    ? refundSentence(cancelRefund.data, (p) => formatMoney(p, currency, { decimals: 2 }), 'customer')
-    : cancelRefund.isError
-      ? 'Couldn’t work out whether a refund is due — circls decides it when you confirm.'
-      : 'Working out the refund…';
+  const cancelRefundText = cancelRefund.data?.paidOut
+    ? PAID_OUT_REFUND_COPY
+    : cancelRefund.data
+      ? refundSentence(cancelRefund.data, (p) => formatMoney(p, currency, { decimals: 2 }), 'customer')
+      : cancelRefund.isError
+        ? 'Couldn’t work out whether a refund is due — circls decides it when you confirm.'
+        : 'Working out the refund…';
   // Staff work the desk — booking and cancelling — but not the arena's setup
   // (prices, blocks, schedule, QR rules, closing it); Read-only does neither.
   // Decided by the arena's own organisation, which is what the API checks.
@@ -400,7 +402,7 @@ export default function ArenaReceptionPage() {
         message={`This frees the slot(s) and is logged. ${cancelRefundText}`}
         confirmLabel="Cancel booking"
         danger
-        confirmDisabled={cancelRefund.isLoading}
+        confirmDisabled={cancelRefund.isLoading || cancelRefund.data?.paidOut === true}
         onConfirm={() => {
           if (cancelBookingId) cancel.mutate(cancelBookingId);
         }}

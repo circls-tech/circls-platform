@@ -37,6 +37,11 @@ import type {
   AdminSupportIssue,
   AdminSupportIssueFilters,
   AdminEventBillingPatch,
+  AdminEventBooking,
+  AdminMember,
+  AdminVenueBooking,
+  AdminRefundPreview,
+  AdminRefundResult,
   AdminTenantBillingPatch,
   AdminTenantAutoApprove,
   AdminTenantDeletionCheck,
@@ -293,6 +298,87 @@ export function useAdminTenantEvents(
         `/v1/admin/tenants/${tenantId!}/events${qs({ limit: 50, cursor: pageParam, scope })}`,
       ),
     getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+}
+
+/** `?q=` for a list narrowed to one customer; nothing for an empty search. */
+function searchQuery(q: string): string {
+  return q.trim() ? `?${new URLSearchParams({ q: q.trim() }).toString()}` : '';
+}
+
+/** An event's registrations (those matching `q`), with whether each one has
+ *  been paid out. */
+export function useAdminEventBookings(eventId: string, q: string) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['admin', 'event-bookings', eventId, q.trim()],
+    enabled: Boolean(user && eventId),
+    queryFn: () =>
+      apiFetch<{ rows: AdminEventBooking[] }>(
+        `/v1/admin/events/${eventId}/bookings${searchQuery(q)}`,
+      ),
+  });
+}
+
+/** A venue's court bookings in a window of instants; null while none is chosen. */
+export function useAdminVenueBookings(
+  venueId: string,
+  window: { from: string; to: string } | null,
+) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['admin', 'venue-bookings', venueId, window?.from, window?.to],
+    enabled: Boolean(user && venueId && window),
+    queryFn: () =>
+      apiFetch<{ rows: AdminVenueBooking[] }>(
+        `/v1/admin/venues/${venueId}/bookings?${new URLSearchParams(window ?? {}).toString()}`,
+      ),
+  });
+}
+
+/** A plan's members (those matching `q`), with whether each one's payment has
+ *  been paid out. */
+export function useAdminMembershipMembers(membershipId: string, q: string) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['admin', 'membership-members', membershipId, q.trim()],
+    enabled: Boolean(user && membershipId),
+    queryFn: () =>
+      apiFetch<{ rows: AdminMember[] }>(
+        `/v1/admin/memberships/${membershipId}/members${searchQuery(q)}`,
+      ),
+  });
+}
+
+/** What refunding a customer would return right now; never cached. */
+export function useAdminRefundPreview(bookingId: string) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['admin', 'refund-preview', bookingId],
+    enabled: Boolean(user && bookingId),
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: () => apiFetch<AdminRefundPreview>(`/v1/admin/bookings/${bookingId}/refund-preview`),
+  });
+}
+
+/** Cancel and refund a customer in full, paid out to the partner or not. */
+export function useAdminRefundBooking() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { bookingId: string; reason: string }) =>
+      apiFetch<AdminRefundResult>(`/v1/admin/bookings/${args.bookingId}/refund`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: args.reason }),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'event-bookings'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'venue-bookings'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'membership-members'] });
+      // Sales, earnings and payout breakdowns all net the refund.
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenant'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'payouts'] });
+    },
   });
 }
 

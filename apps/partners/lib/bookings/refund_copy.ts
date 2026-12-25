@@ -30,6 +30,10 @@ export const REFUND_TIER_COPY: Record<RefundTier, { label: string; description: 
   },
 };
 
+/** Why Refund is greyed out once the money has reached the partner. */
+export const PAID_OUT_REFUND_COPY =
+  'This payment has already been paid out to you, so it can’t be refunded here. Contact Circls to refund this customer.';
+
 /** Copy for a tier, tolerating one this build doesn't know yet — the API and
  *  the portal deploy separately. */
 export function refundTierCopy(tier: string): { label: string; description: string } {

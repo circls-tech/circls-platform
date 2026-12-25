@@ -53,6 +53,9 @@ async function isCancellingOwnBooking(
  *
  * Either way `decideRefund()` bounds it by the money actually held: nothing for
  * a charge that was never captured, and no more than earlier refunds left.
+ * Once the money has been sent to the partner, a tenant member's refund of it
+ * is a 409 `already_paid_out`: only Circls can make it, from the admin
+ * portal (routes/admin_refunds.ts). The preview says so with `paidOut`.
  * Walk-in (paymentMethod='external') and free bookings get refundPaise=0;
  * the engine still flips the booking to 'cancelled' and frees the slots.
  *

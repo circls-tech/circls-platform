@@ -40,8 +40,10 @@ import {
 } from './cancellation_policy.js';
 import {
   type RefundExec,
+  isPaidOutCharge,
   issueRefund,
   lockBookingCharges,
+  paidOutError,
   selectRefundableCharge,
   sumPriorRefunds,
 } from './refund_service.js';
@@ -54,6 +56,12 @@ export interface CancelInput {
   reason: string;
   /** True when the actor is the customer themselves (vs. venue staff / admin). */
   bySelf: boolean;
+  /**
+   * Circls refunding from the admin portal: allowed even once the money has
+   * been sent to the partner, which stops the partner's own refund. The
+   * customer is told it was Circls, not the venue.
+   */
+  byCircls?: boolean | undefined;
 }
 
 export interface CancelResult {
@@ -61,6 +69,9 @@ export interface CancelResult {
   status: 'cancelled';
   refundPaise: number;
   refundId?: string;
+  /** What the gateway answered. 'failed' = refused: the booking is cancelled
+   *  but no money went back. Absent when nothing was refunded. */
+  refundStatus?: 'pending' | 'processed' | 'failed';
   policy: RefundTier;
 }
 
@@ -73,6 +84,11 @@ export interface RefundPreview {
   amountPaise: number;
   /** Already refunded against the booking before this cancel. */
   alreadyRefundedPaise: number;
+  /**
+   * Set when this refund is of money already paid out to the partner:
+   * only Circls can make it, and the partner's own attempt is a 409.
+   */
+  paidOut?: true;
 }
 
 /** Postgres tstzrange text form looks like `["2026-..","2026-..")`. */
@@ -194,6 +210,21 @@ function decide(inputs: CancellationInputs, bySelf: boolean): RefundDecision {
 }
 
 /**
+ * Whether a refund on someone else's behalf would return money the partner
+ * has already been sent. Only when money would actually move: a free,
+ * desk-paid or already-refunded booking can always be cancelled.
+ */
+async function refundsPaidOutMoney(
+  exec: RefundExec,
+  { charge }: CancellationInputs,
+  decision: RefundDecision,
+  bySelf: boolean,
+): Promise<boolean> {
+  if (bySelf || !charge || decision.refundPaise <= 0) return false;
+  return isPaidOutCharge(exec, charge.id);
+}
+
+/**
  * What cancelling `bookingId` right now would refund — the same inputs and the
  * same decision as {@link cancelPaidBooking}, read without locks or side
  * effects. Throws what the cancel would (already cancelled, no slot start).
@@ -204,12 +235,14 @@ export async function previewCancellation(
 ): Promise<RefundPreview> {
   const inputs = await loadCancellationInputs(db, bookingId, false);
   const decision = decide(inputs, bySelf);
+  const paidOut = await refundsPaidOutMoney(db, inputs, decision, bySelf);
   return {
     bookingId,
     tier: decision.tier,
     refundPaise: decision.refundPaise,
     amountPaise: decision.amountPaise,
     alreadyRefundedPaise: inputs.alreadyRefundedPaise,
+    ...(paidOut ? { paidOut } : {}),
   };
 }
 
@@ -223,6 +256,8 @@ export async function cancelPaidBooking(input: CancelInput): Promise<CancelResul
     const inputs = await loadCancellationInputs(tx as RefundExec, input.bookingId, true);
     const { booking, charge } = inputs;
     const decision = decide(inputs, input.bySelf);
+    const paidOut = await refundsPaidOutMoney(tx as RefundExec, inputs, decision, input.bySelf);
+    if (paidOut && !input.byCircls) throw paidOutError();
 
     // 1. Flip booking status. Use a status guard so concurrent cancels don't
     //    fire two refunds for the same booking.
@@ -302,6 +337,7 @@ export async function cancelPaidBooking(input: CancelInput): Promise<CancelResul
       alreadyRefundedPaise: inputs.alreadyRefundedPaise,
       paymentMethod: booking.paymentMethod,
       chargeNeverCaptured,
+      ...(paidOut ? { afterPayout: true } : {}),
     });
 
     return {
@@ -309,6 +345,7 @@ export async function cancelPaidBooking(input: CancelInput): Promise<CancelResul
       status: 'cancelled' as const,
       refundPaise: decision.refundPaise,
       ...(refundId !== undefined ? { refundId } : {}),
+      ...(refundStatus !== undefined ? { refundStatus } : {}),
       policy: decision.tier,
     };
   });
@@ -336,7 +373,7 @@ export async function cancelPaidBooking(input: CancelInput): Promise<CancelResul
   // instead — see notifyBookingCancelled.)
   const refunded = result.refundId !== undefined && refundStatus !== undefined && refundStatus !== 'failed';
   await onBookingCancelled(input.bookingId, {
-    mode: input.bySelf ? 'customer' : 'venue',
+    mode: input.bySelf ? 'customer' : input.byCircls ? 'circls' : 'venue',
     refundPaise: refunded ? result.refundPaise : 0,
     ...(refunded
       ? {
