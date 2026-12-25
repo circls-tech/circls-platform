@@ -289,6 +289,44 @@ async function issueForEventBooking(booking: Booking, dbx: Database): Promise<Qr
   return dbx.insert(qrTickets).values(values).returning();
 }
 
+/**
+ * Move a court pass onto the court and time its booking has now. Rescheduling
+ * replaces only live passes, so one that was spent when the booking moved
+ * still names the old court and time when undoCheckIn puts it back.
+ */
+async function moveSlotPassToBooking(tx: Database, bookingId: string, ticketId: string): Promise<void> {
+  const raw = await tx.execute<Record<string, unknown>>(sql`
+    select a.name                     as arena_name,
+           a.qr_ticket_config         as cfg,
+           min(lower(s.time_range))   as start_at,
+           max(upper(s.time_range))   as end_at
+    from slots s
+    join arenas a on a.id = s.arena_id
+    where s.booking_id = ${bookingId}
+      and s.deleted_at is null
+    group by a.id, a.name, a.qr_ticket_config
+  `);
+  // A rescheduled booking is on one court (reschedule_service).
+  const at = (raw as unknown as Record<string, unknown>[])[0];
+  if (!at) return;
+  const cfg = at['cfg'] as QrTicketConfig | null;
+  await tx
+    .update(qrTickets)
+    .set({
+      label: at['arena_name'] as string,
+      ...computeWindow(
+        // A court that hands out no passes has no rules to go by: good until
+        // the booking ends.
+        cfg?.enabled
+          ? cfg
+          : { enabled: true, multiUse: false, maxScans: null, validFromOffsetMin: null, validUntilOffsetMin: null },
+        asDate(at['start_at']),
+        asDate(at['end_at']),
+      ),
+    })
+    .where(eq(qrTickets.id, ticketId));
+}
+
 /** A timestamp column read through raw SQL: a Date, an ISO string, or null. */
 function asDate(v: unknown): Date | null {
   if (v == null) return null;
@@ -300,14 +338,13 @@ function asDate(v: unknown): Date | null {
  * event's and its tiers' current times, after an approved change moved them.
  * Each pass is re-timed by the rules it was issued under: its tier's QR
  * config, else the event's. Passes that predate the tier link (no
- * `event_tier_id`) follow the event's window. Spent and revoked passes keep
- * theirs; a spent one put back by undoCheckIn catches up then, which is what
- * `ticketId` (just that pass) is for.
+ * `event_tier_id`) follow the event's window. Spent passes move along with
+ * the live ones, so one that undoCheckIn puts back admits at the right time;
+ * only revoked passes keep theirs.
  */
 export async function rewindowEventPasses(
   tx: Database,
   eventId: string,
-  ticketId?: string,
 ): Promise<void> {
   const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).limit(1);
   if (!ev) return;
@@ -317,9 +354,8 @@ export async function rewindowEventPasses(
     join bookings b on b.id = q.booking_id
     left join event_ticket_tiers t on t.id = q.event_tier_id
     where q.item_type = 'event'
-      and q.status = 'active'
+      and q.status in ('active', 'used')
       and b.item_data->>'eventId' = ${eventId}
-      ${ticketId ? sql`and q.id = ${ticketId}` : sql``}
   `);
   for (const row of raw as unknown as Record<string, unknown>[]) {
     const cfg = (row['tier_cfg'] as QrTicketConfig | null) ?? ev.qrTicketConfig;
@@ -1104,8 +1140,18 @@ export async function undoCheckIn(
         status: 'active',
       })
       .where(eq(qrTickets.id, t.id));
-    // A spent pass sat out any change to the event's times.
-    if (t.status === 'used' && eventId) await rewindowEventPasses(tx, eventId, t.id);
+    // A spent court pass sat out a reschedule; an event's passes are kept in
+    // step as its times change (rewindowEventPasses).
+    const movedAt = (booking.itemData?.['lastReschedule'] as { at?: string } | undefined)?.at;
+    if (
+      booking.itemType === 'slot' &&
+      t.status === 'used' &&
+      movedAt &&
+      t.lastScannedAt &&
+      new Date(movedAt) > t.lastScannedAt
+    ) {
+      await moveSlotPassToBooking(tx, booking.id, t.id);
+    }
 
     await writeAudit(
       tx,

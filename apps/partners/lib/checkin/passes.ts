@@ -30,6 +30,15 @@ export function undoableCheckIn(result: QrScanResult): QrScanTicket | null {
   return t.scanCount > 0 ? t : null;
 }
 
+/**
+ * Whether the ticket behind "already used" is only one of several: a lookup by
+ * name answers for the whole booking, with its first ticket once all are in.
+ * That one need not be the mistake, so staff pick from the booking's list.
+ */
+export function undoIsForPicking(result: QrScanResult): boolean {
+  return result.outcome === 'already_used' && (result.ticket?.bookingPasses?.total ?? 0) > 1;
+}
+
 /** The passes ticked to start with: everyone who is still to come. */
 export function defaultSelection(passes: readonly BookingPass[]): string[] {
   return passes.filter(isWaiting).map((p) => p.id);

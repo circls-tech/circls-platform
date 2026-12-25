@@ -6,6 +6,7 @@ import {
   defaultSelection,
   isWaiting,
   passName,
+  undoIsForPicking,
   undoableCheckIn,
 } from './passes';
 
@@ -100,6 +101,15 @@ describe('which check-in can be taken back', () => {
   it('offers the one just made, and the one behind "already used"', () => {
     expect(undoableCheckIn(result('valid'))?.id).toBe('t1');
     expect(undoableCheckIn(result('already_used', { itemType: 'slot' }))?.id).toBe('t1');
+  });
+
+  it('leaves the choice to staff when a used-up booking holds several tickets', () => {
+    const party = { bookingPasses: { total: 3, waiting: 0 } };
+    expect(undoIsForPicking(result('already_used', party))).toBe(true);
+    // The ticket a check-in just used is the right one, party or not.
+    expect(undoIsForPicking(result('valid', party))).toBe(false);
+    expect(undoIsForPicking(result('already_used', { bookingPasses: { total: 1, waiting: 0 } }))).toBe(false);
+    expect(undoIsForPicking(result('already_used'))).toBe(false);
   });
 
   it('offers nothing for a refusal, a pass nobody scanned, or a member', () => {

@@ -22,9 +22,11 @@ import {
   listPassesForBooking,
   qrTicketDataUrl,
   revokeQrTicketsForBooking,
+  rewindowEventPasses,
   undoCheckIn,
   validateQrTicket,
 } from './qr_ticket_service.js';
+import { rescheduleBooking } from './reschedule_service.js';
 
 const runIntegration = Boolean(process.env.RUN_INTEGRATION);
 
@@ -808,7 +810,53 @@ describe.skipIf(!runIntegration)('qr_ticket_service', () => {
       await db.execute(sql`
         update events set starts_at = '2032-07-01T10:00:00Z', ends_at = '2032-07-01T14:00:00Z' where id = ${event.id}
       `);
+      await db.transaction((tx) => rewindowEventPasses(tx, event.id));
       expect((await undoCheckIn(ctx(), id, 1)).validUntil).toBe('2032-07-01T14:00:00.000Z');
+    });
+
+    it('keeps the window the pass was issued with when only the QR rules changed since', async () => {
+      const { event, passes } = await book(QR_ON);
+      const id = passes[0]!.id;
+      await validateQrTicket(ctx(), { ticketId: id });
+      await db
+        .update(events)
+        .set({ qrTicketConfig: { ...QR_ON, validFromOffsetMin: 15, validUntilOffsetMin: 60 } as never })
+        .where(sql`id = ${event.id}`);
+      expect(await undoCheckIn(ctx(), id, 1)).toMatchObject({
+        validFrom: null,
+        validUntil: '2032-06-01T14:00:00.000Z',
+      });
+    });
+
+    it('moves a court pass to the new court and time when the booking was rescheduled while it was spent', async () => {
+      const court = async (name: string) =>
+        (await db.insert(arenas).values({ venueId, name, qrTicketConfig: QR_ON as never }).returning())[0]!.id;
+      const slot = async (arenaId: string, from: string, to: string) => {
+        const [r] = await db.execute<{ id: string }>(sql`
+          insert into slots (tenant_id, arena_id, time_range, price_paise, status)
+          values (${tenantId}::uuid, ${arenaId}::uuid,
+            tstzrange(${from}::timestamptz, ${to}::timestamptz, '[)'), 0, 'open')
+          returning id`);
+        return (r as { id: string }).id;
+      };
+      const oldSlot = await slot(await court('Old Court'), '2032-08-01T05:00:00Z', '2032-08-01T06:00:00Z');
+      const newSlot = await slot(await court('New Court'), '2032-08-03T09:00:00Z', '2032-08-03T10:00:00Z');
+      const { bookingId } = await prepareOnlineBookingWithPayment(ctx(), venueId, {
+        slotIds: [oldSlot],
+        customerName: 'Moved Guest',
+        customerContact: '+15555550112',
+      });
+      const [pass] = await listPassesForBooking(tenantId, bookingId);
+      await validateQrTicket(ctx(), { ticketId: pass!.id });
+      await rescheduleBooking({ bookingId, slotIds: [newSlot], actorUserId: userId, reason: 'rain' });
+
+      expect(await undoCheckIn(ctx(), pass!.id, 1)).toMatchObject({
+        id: pass!.id,
+        status: 'active',
+        label: 'New Court',
+        validUntil: '2032-08-03T10:00:00.000Z',
+      });
+      expect(await listPassesForBooking(tenantId, bookingId)).toHaveLength(1);
     });
 
     it('never revives a pass of a cancelled booking or event', async () => {
