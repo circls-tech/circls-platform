@@ -3,9 +3,10 @@
 import { useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useEffect, useRef, useState } from 'react';
 import { useOrg } from '@/lib/org_context';
-import { useCheckInCandidates, useValidateQrTicket } from '@/lib/api/qr';
+import { useCheckInCandidates, useUndoCheckIn, useValidateQrTicket } from '@/lib/api/qr';
+import { undoableCheckIn } from '@/lib/checkin/passes';
 import { useMyRole } from '@/lib/api/queries';
-import type { QrScanResult } from '@/lib/api/types';
+import type { QrScanResult, QrScanTicket } from '@/lib/api/types';
 import {
   type CheckInCandidate,
   type CheckInCandidateKind,
@@ -75,7 +76,10 @@ function CheckInInner() {
   const codeParam = useSearchParams().get('code') ?? '';
   const validate = useValidateQrTicket(tenantId);
   // A suspended organisation can still look passes up, but not admit anyone.
-  const { suspended } = useMyRole(tenantId);
+  const { suspended, can } = useMyRole(tenantId);
+  const undo = useUndoCheckIn(tenantId);
+  /** Who was just un-checked-in, said above the scan card. */
+  const [undone, setUndone] = useState<string | null>(null);
   const { resolveTz } = useTimezone();
   const tz = resolveTz();
 
@@ -127,6 +131,8 @@ function CheckInInner() {
     const target: Subject = 'code' in of ? { code: of.code.trim() } : of;
     if ('code' in target && !target.code) return;
     setErr(null);
+    setUndone(null);
+    undo.reset();
     // A new scan or pick replaces a booking left open for picking: two
     // guests on the page at once is how the wrong one gets checked in.
     setParty(null);
@@ -155,7 +161,21 @@ function CheckInInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [codeParam, tenantId]);
 
+  function undoLast(ticket: QrScanTicket) {
+    undo.mutate(
+      { ticketId: ticket.id, scanCount: ticket.scanCount },
+      {
+        onSuccess: () => {
+          reset();
+          setUndone(ticket.customerName ?? ticket.label ?? 'that ticket');
+        },
+      },
+    );
+  }
+
   function reset() {
+    undo.reset();
+    setUndone(null);
     setResult(null);
     setParty(null);
     setPeeked(false);
@@ -176,6 +196,12 @@ function CheckInInner() {
 
   const meta = result ? OUTCOME_META[result.outcome] : null;
   const ticket = result?.ticket ?? null;
+  /** The check-in behind the result, when this person may take it back. */
+  // A peek that found a good pass checked nobody in, so it has nothing to undo.
+  const undoable =
+    result && can('events.write') && !(peeked && result.outcome === 'valid')
+      ? undoableCheckIn(result)
+      : null;
   /** The result is for a person picked by name, not a scanned or typed code. */
   const byName = subject !== null && !('code' in subject);
   const found = searchCandidates(candidates.data?.all ?? [], nameQuery);
@@ -189,6 +215,12 @@ function CheckInInner() {
           Validate passes at the door.
         </p>
       </div>
+
+      {undone && !result && (
+        <p role="status" className="rounded-[var(--radius)] bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+          Check-in undone for {undone}.
+        </p>
+      )}
 
       {!result && (
         <Card
@@ -447,7 +479,23 @@ function CheckInInner() {
               <p className="text-sm text-slate-500">{ADMIT_PAUSED}</p>
             )}
 
-            <div className="flex items-center justify-end gap-2 border-t border-[#f1f5f9] pt-4">
+            {undo.error && (
+              <p role="alert" className="text-sm text-red-600">
+                Couldn&apos;t undo the check-in: {(undo.error as Error).message}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#f1f5f9] pt-4">
+              {undoable && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={undo.isPending}
+                  onClick={() => undoLast(undoable)}
+                >
+                  Undo check-in
+                </Button>
+              )}
               {peeked && result.outcome === 'valid' && !suspended && (
                 <Button
                   variant="secondary"

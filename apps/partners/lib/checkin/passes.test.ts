@@ -6,6 +6,7 @@ import {
   defaultSelection,
   isWaiting,
   passName,
+  undoableCheckIn,
 } from './passes';
 
 const pass = (over: Partial<BookingPass> & { id: string }): BookingPass => ({
@@ -69,5 +70,44 @@ describe('picking which tickets of a booking to check in', () => {
       problems: ['Gold: Network error'],
     });
     expect(checkInSummary([], nameOf)).toEqual({ admitted: 0, problems: [] });
+  });
+});
+
+describe('which check-in can be taken back', () => {
+  const result = (
+    outcome: QrScanResult['outcome'],
+    over: Partial<NonNullable<QrScanResult['ticket']>> = {},
+  ): QrScanResult => ({
+    outcome,
+    ticket: {
+      id: 't1',
+      itemType: 'event',
+      label: 'General',
+      bookingId: 'b1',
+      customerName: 'Asha',
+      validFrom: null,
+      validUntil: null,
+      multiUse: false,
+      maxScans: null,
+      scanCount: 1,
+      firstScannedAt: null,
+      lastScannedAt: null,
+      status: 'used',
+      ...over,
+    },
+  });
+
+  it('offers the one just made, and the one behind "already used"', () => {
+    expect(undoableCheckIn(result('valid'))?.id).toBe('t1');
+    expect(undoableCheckIn(result('already_used', { itemType: 'slot' }))?.id).toBe('t1');
+  });
+
+  it('offers nothing for a refusal, a pass nobody scanned, or a member', () => {
+    expect(undoableCheckIn(result('expired'))).toBeNull();
+    expect(undoableCheckIn(result('revoked'))).toBeNull();
+    expect(undoableCheckIn({ outcome: 'not_found', ticket: null })).toBeNull();
+    expect(undoableCheckIn(result('valid', { scanCount: 0 }))).toBeNull();
+    expect(undoableCheckIn(result('valid', { itemType: 'membership' }))).toBeNull();
+    expect(undoableCheckIn(result('valid', { bookingId: null }))).toBeNull();
   });
 });

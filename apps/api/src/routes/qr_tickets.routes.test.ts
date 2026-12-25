@@ -107,6 +107,33 @@ describe.skipIf(!runIntegration)('GET /v1/tenants/:tenantId/bookings/:bookingId/
     });
   });
 
+  it('lets a Manager undo a check-in, but not the Read-only or Staff member who can make one', async () => {
+    const list = await app.inject({ method: 'GET', url: url(), headers: bearer('door') });
+    const inside = (list.json() as { rows: { id: string; scanCount: number }[] }).rows.find((r) => r.scanCount === 1)!;
+    const undo = (payload: Record<string, unknown>, token = 'door') =>
+      app.inject({
+        method: 'POST',
+        url: `/v1/tenants/${tenantId}/qr-tickets/${inside.id}/undo-check-in`,
+        headers: bearer(token),
+        payload,
+      });
+    const setRole = (role: string) =>
+      db.execute(sql`update tenant_members set role = ${role}::tenant_role where tenant_id = ${tenantId}::uuid`);
+
+    expect((await undo({ scanCount: 1 })).statusCode).toBe(403);
+    await setRole('staff');
+    expect((await undo({ scanCount: 1 })).statusCode).toBe(403);
+    expect((await undo({ scanCount: 1 }, 'outsider')).statusCode).toBe(403);
+    await setRole('manager');
+    expect((await undo({})).statusCode).toBe(400);
+    const ok = await undo({ scanCount: 1 });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ id: inside.id, scanCount: 0, status: 'active' });
+    expect(ok.body).not.toContain('secret-');
+    expect((await undo({ scanCount: 1 })).statusCode).toBe(409);
+    await setRole('readonly');
+  });
+
   it('refuses someone who is not in the organisation, and a caller with no token', async () => {
     const outsider = await app.inject({ method: 'GET', url: url(), headers: bearer('outsider') });
     expect(outsider.statusCode).toBe(403);
