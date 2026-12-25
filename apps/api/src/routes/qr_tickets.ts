@@ -3,11 +3,12 @@ import { z } from 'zod';
 import { BadRequest } from '../lib/errors.js';
 import { currentUser } from '../middleware/current_user.js';
 import { requireAuth } from '../middleware/require_auth.js';
-import { assertTenantActive } from '../middleware/require_cap.js';
+import { assertCap, assertTenantActive } from '../middleware/require_cap.js';
 import { requireTenantMembership } from '../middleware/tenant_context.js';
 import {
   type QrScanSubject,
   listPassesForBooking,
+  undoCheckIn,
   validateQrTicket,
 } from '../services/qr_ticket_service.js';
 
@@ -47,6 +48,13 @@ export function qrScanSubjectOf(body: z.infer<typeof qrValidateBodySchema>): QrS
  * ids from other tenants read as not_found, so the endpoint can't be used to
  * probe foreign tickets.
  */
+const undoParamsSchema = z.object({ tenantId: z.string().uuid(), ticketId: z.string().uuid() });
+
+const undoBodySchema = z.object({
+  /** The pass's scan count as the caller saw it; a pass that moved on is a 409. */
+  scanCount: z.number().int().min(1),
+});
+
 const bookingParamsSchema = z.object({ tenantId: z.string().uuid(), bookingId: z.string().uuid() });
 
 export const qrTicketRoutes: FastifyPluginAsync = async (app) => {
@@ -81,6 +89,25 @@ export const qrTicketRoutes: FastifyPluginAsync = async (app) => {
       return validateQrTicket({ tenantId, actorUserId: user.id }, qrScanSubjectOf(parsed.data), {
         consume: parsed.data.consume ?? true,
       });
+    },
+  );
+
+  // Take back a check-in made by mistake. It makes a spent pass good again, so
+  // unlike checking in it is for those who run the events: Owners and Managers.
+  app.post(
+    '/v1/tenants/:tenantId/qr-tickets/:ticketId/undo-check-in',
+    { preHandler: requireAuth },
+    async (req) => {
+      const params = undoParamsSchema.safeParse(req.params);
+      if (!params.success) throw new BadRequest('Invalid ticket id', 'bad_request');
+      const { tenantId, ticketId } = params.data;
+      const user = await currentUser(req);
+      const ctx = await requireTenantMembership(user.id, tenantId);
+      assertCap(ctx, 'events.write');
+      const body = undoBodySchema.safeParse(req.body);
+      if (!body.success)
+        throw new BadRequest('Invalid undo payload', 'bad_request', { issues: body.error.issues });
+      return undoCheckIn({ tenantId, actorUserId: user.id }, ticketId, body.data.scanCount);
     },
   );
 };

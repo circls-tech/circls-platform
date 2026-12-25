@@ -122,15 +122,40 @@ scan the same day lets them back in without using another.
 After scanning one ticket of a booking that has others still to come, **Others
 on this booking** opens them, so a party arriving together needs only one of
 them scanned. Once you have checked in some of a booking's tickets, the rest
-are left unticked: checking in someone else takes a deliberate tick, because a
-check-in can't be undone.
+are left unticked: checking in someone else takes a deliberate tick.
 
 Use **Peek** to look a pass up *without* spending a scan — handy for support
 questions ("how many scans do I have left?") or checking a pass before doors
 open.
 
+## Undoing a check-in
+
+If someone was checked in by mistake, an **Owner** or **Manager** can take it
+back:
+
+- **Straight away** — click **Undo check-in** on the result, or **Undo** in the
+  message above an event's **Registered** table.
+- **Later, for an event** — in the **Registered** table, click **Undo…** beside
+  the person (or **Check in…** when only part of the booking is in), then
+  **Undo** on the right ticket.
+- **When the real guest turns up** — scan their pass or find them by name. The
+  result says **Already used**, with **Undo check-in** below it. This works for
+  court bookings too. Undo it, then check them in as usual. If you found a
+  booking with several tickets by name, **Undo a check-in…** opens them, so you
+  can pick the right one.
+
+Undoing takes back the ticket's **last** check-in. A single-use ticket works
+again, a multi-use one gets that scan back, and the person counts as not
+checked in. If the event or court booking was moved in the
+meantime, the ticket follows the new time. The booking and its payment don't
+change, and the customer isn't told. If the ticket has been scanned again since, or someone else already undid
+it, nothing changes and you're asked to refresh.
+
+You can't undo the check-in of a **membership** pass, or of a booking or event
+that has been cancelled.
+
 Every consumed scan is recorded in your organisation's audit log with the staff
-member who scanned it.
+member who scanned it, and so is every undo.
 
 ## Where customers see their passes
 

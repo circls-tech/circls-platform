@@ -1,4 +1,4 @@
-import type { BookingPass, QrScanResult } from '@/lib/api/types';
+import type { BookingPass, QrScanResult, QrScanTicket } from '@/lib/api/types';
 import { OUTCOME_META } from './candidates';
 
 /**
@@ -15,6 +15,28 @@ export type PassCheckIn =
 /** Still to come: a live pass nobody has scanned. */
 export function isWaiting(p: BookingPass): boolean {
   return p.status === 'active' && p.scanCount === 0;
+}
+
+/**
+ * The check-in a result is about, if it can be taken back: the one a scan just
+ * made, or the earlier one behind "already used" — which is how a mistake is
+ * found later, when the real guest arrives. Event and court passes only: a
+ * member's check-in also counts a visit, and the server does not undo those.
+ */
+export function undoableCheckIn(result: QrScanResult): QrScanTicket | null {
+  const t = result.ticket;
+  if (result.outcome !== 'valid' && result.outcome !== 'already_used') return null;
+  if (!t || !t.bookingId || t.itemType === 'membership') return null;
+  return t.scanCount > 0 ? t : null;
+}
+
+/**
+ * Whether the ticket behind "already used" is only one of several: a lookup by
+ * name answers for the whole booking, with its first ticket once all are in.
+ * That one need not be the mistake, so staff pick from the booking's list.
+ */
+export function undoIsForPicking(result: QrScanResult): boolean {
+  return result.outcome === 'already_used' && (result.ticket?.bookingPasses?.total ?? 0) > 1;
 }
 
 /** The passes ticked to start with: everyone who is still to come. */

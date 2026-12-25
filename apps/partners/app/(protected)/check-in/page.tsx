@@ -1,11 +1,12 @@
 'use client';
 
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useEffect, useRef, useState } from 'react';
 import { useOrg } from '@/lib/org_context';
-import { useCheckInCandidates, useValidateQrTicket } from '@/lib/api/qr';
+import { useCheckInCandidates, useUndoCheckIn, useValidateQrTicket } from '@/lib/api/qr';
+import { undoIsForPicking, undoableCheckIn } from '@/lib/checkin/passes';
 import { useMyRole } from '@/lib/api/queries';
-import type { QrScanResult } from '@/lib/api/types';
+import type { QrScanResult, QrScanTicket } from '@/lib/api/types';
 import {
   type CheckInCandidate,
   type CheckInCandidateKind,
@@ -72,10 +73,14 @@ function holdingLine(c: CheckInCandidate, resolveTz: (natural?: string | null) =
 function CheckInInner() {
   const { activeTenantId } = useOrg();
   const tenantId = activeTenantId ?? '';
+  const router = useRouter();
   const codeParam = useSearchParams().get('code') ?? '';
   const validate = useValidateQrTicket(tenantId);
   // A suspended organisation can still look passes up, but not admit anyone.
-  const { suspended } = useMyRole(tenantId);
+  const { suspended, can } = useMyRole(tenantId);
+  const undo = useUndoCheckIn(tenantId);
+  /** Who was just un-checked-in, said above the scan card. */
+  const [undone, setUndone] = useState<string | null>(null);
   const { resolveTz } = useTimezone();
   const tz = resolveTz();
 
@@ -96,7 +101,9 @@ function CheckInInner() {
   /** The error came from a pick in Find by name, so it is shown there. */
   const [errByName, setErrByName] = useState(false);
   /** A booking with several tickets, open for picking who is here. */
-  const [party, setParty] = useState<{ bookingId: string; name: string } | null>(null);
+  const [party, setParty] = useState<{ bookingId: string; name: string; undoing?: boolean } | null>(
+    null,
+  );
 
   /** Asking again whether someone listed as still paying has paid by now. */
   const [asking, setAsking] = useState(false);
@@ -127,6 +134,8 @@ function CheckInInner() {
     const target: Subject = 'code' in of ? { code: of.code.trim() } : of;
     if ('code' in target && !target.code) return;
     setErr(null);
+    setUndone(null);
+    undo.reset();
     // A new scan or pick replaces a booking left open for picking: two
     // guests on the page at once is how the wrong one gets checked in.
     setParty(null);
@@ -155,7 +164,24 @@ function CheckInInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [codeParam, tenantId]);
 
+  function undoLast(ticket: QrScanTicket) {
+    // The address still holds the scanned code, and opening it checks the
+    // ticket in: a reload would quietly undo the undo.
+    if (codeParam) router.replace('/check-in');
+    undo.mutate(
+      { ticketId: ticket.id, scanCount: ticket.scanCount },
+      {
+        onSuccess: () => {
+          reset();
+          setUndone(ticket.customerName ?? ticket.label ?? 'that ticket');
+        },
+      },
+    );
+  }
+
   function reset() {
+    undo.reset();
+    setUndone(null);
     setResult(null);
     setParty(null);
     setPeeked(false);
@@ -176,8 +202,16 @@ function CheckInInner() {
 
   const meta = result ? OUTCOME_META[result.outcome] : null;
   const ticket = result?.ticket ?? null;
+  /** The check-in behind the result, when this person may take it back. */
+  // A peek that found a good pass checked nobody in, so it has nothing to undo.
+  const undoable =
+    result && can('events.write') && !(peeked && result.outcome === 'valid')
+      ? undoableCheckIn(result)
+      : null;
   /** The result is for a person picked by name, not a scanned or typed code. */
   const byName = subject !== null && !('code' in subject);
+  /** Which of the party's tickets was the mistake is for staff to say. */
+  const pickUndo = result !== null && byName && undoIsForPicking(result);
   const found = searchCandidates(candidates.data?.all ?? [], nameQuery);
   const failed = candidates.data?.failed ?? [];
 
@@ -189,6 +223,12 @@ function CheckInInner() {
           Validate passes at the door.
         </p>
       </div>
+
+      {undone && !result && (
+        <p role="status" className="rounded-[var(--radius)] bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+          Check-in undone for {undone}.
+        </p>
+      )}
 
       {!result && (
         <Card
@@ -231,8 +271,12 @@ function CheckInInner() {
 
       {party && (
         <Card
-          title={`Check in ${party.name}`}
-          subtitle="This booking has several tickets. Everyone still to come is ticked: check them all in, or untick whoever is not here yet."
+          title={party.undoing ? `Undo a check-in for ${party.name}` : `Check in ${party.name}`}
+          subtitle={
+            party.undoing
+              ? 'This booking has several tickets. Click Undo on the one that was checked in by mistake.'
+              : 'This booking has several tickets. Everyone still to come is ticked: check them all in, or untick whoever is not here yet.'
+          }
         >
           <BookingPassPicker
             tenantId={tenantId}
@@ -447,7 +491,34 @@ function CheckInInner() {
               <p className="text-sm text-slate-500">{ADMIT_PAUSED}</p>
             )}
 
-            <div className="flex items-center justify-end gap-2 border-t border-[#f1f5f9] pt-4">
+            {undo.error && (
+              <p role="alert" className="text-sm text-red-600">
+                Couldn&apos;t undo the check-in: {(undo.error as Error).message}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#f1f5f9] pt-4">
+              {undoable && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={undo.isPending}
+                  onClick={() => {
+                    if (pickUndo && undoable.bookingId) {
+                      setParty({
+                        bookingId: undoable.bookingId,
+                        name: undoable.customerName ?? 'this booking',
+                        undoing: true,
+                      });
+                      setResult(null);
+                    } else {
+                      undoLast(undoable);
+                    }
+                  }}
+                >
+                  {pickUndo ? 'Undo a check-in…' : 'Undo check-in'}
+                </Button>
+              )}
               {peeked && result.outcome === 'valid' && !suspended && (
                 <Button
                   variant="secondary"
@@ -464,6 +535,7 @@ function CheckInInner() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  disabled={undo.isPending}
                   onClick={() => {
                     const bookingId = ticket.bookingId;
                     if (!bookingId) return;
@@ -474,7 +546,8 @@ function CheckInInner() {
                   Others on this booking
                 </Button>
               )}
-              <Button size="sm" petal="#CDBBF7" onClick={reset}>
+              {/* Held while an undo is on its way, so its answer is seen. */}
+              <Button size="sm" petal="#CDBBF7" disabled={undo.isPending} onClick={reset}>
                 {byName ? 'Next guest' : 'Scan again'}
               </Button>
             </div>

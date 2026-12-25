@@ -8,10 +8,12 @@ import type {
   EventTier,
   MembershipTierGroup,
   QrScanResult,
+  QrScanTicket,
 } from '@/lib/api/types';
 import { tierDisplayName } from './EventTierList';
 import { useCancelBookingWithReason, useMyRole, useRefundPreview } from '@/lib/api/queries';
-import { useValidateQrTicket } from '@/lib/api/qr';
+import { useUndoCheckIn, useValidateQrTicket } from '@/lib/api/qr';
+import { undoableCheckIn } from '@/lib/checkin/passes';
 import {
   type CheckInFilter,
   checkInCount,
@@ -151,8 +153,10 @@ interface RegistrationsTableProps {
    *  offers Check in on each row (registered table only). */
   door?: {
     tenantId: string;
-    /** One click, for a registration with a single ticket. */
+    /** Asks to confirm, for a registration with a single ticket. */
     onCheckIn: (booking: EventBooking) => void;
+    /** This person may take a check-in back (Owners and Managers). */
+    canUndo: boolean;
     /** Booking id currently being checked in — its button shows a spinner. */
     checkingInId: string | null;
     /** Why nobody can be checked in right now (a suspended organisation). */
@@ -332,7 +336,7 @@ function RegistrationsTable({
                       <span className="flex items-center gap-2 whitespace-nowrap">
                         <CheckInBadge booking={b} tz={tz} />
                         {/* Several tickets: open them, to check in the whole party
-                            or whoever of it is here. One ticket: one click. */}
+                            or whoever of it is here. One ticket: asks first, then in. */}
                         {(checkInStateOf(b) === 'not_in' || checkInStateOf(b) === 'partial') &&
                           ((b.checkIn?.issued ?? 0) > 1 ? (
                             <Button
@@ -357,6 +361,19 @@ function RegistrationsTable({
                               Check in
                             </Button>
                           ))}
+                        {/* Everyone is in: open the tickets to take one back. */}
+                        {checkInStateOf(b) === 'in' && (door.canUndo || pickingId === b.id) && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            title="Undo a check-in made by mistake"
+                            aria-expanded={pickingId === b.id}
+                            disabled={door.checkingInId !== null}
+                            onClick={() => setPickingId(pickingId === b.id ? null : b.id)}
+                          >
+                            {pickingId === b.id ? 'Close' : 'Undo…'}
+                          </Button>
+                        )}
                       </span>
                     </td>
                   )}
@@ -431,11 +448,22 @@ function RegistrationsTable({
   );
 }
 
-/** What the last Check in on a row came to. */
+type LastCheckIn =
+  | { name: string | null; result: QrScanResult }
+  | { name: string | null; error: string }
+  | { name: string | null; undone: true }
+  | { name: string | null; undoError: string };
+
+/** What the last Check in (or its undo) on a row came to. */
 function CheckInNotice({
   last,
+  onUndo,
+  undoing,
 }: {
-  last: { name: string | null; result: QrScanResult } | { name: string | null; error: string };
+  last: LastCheckIn;
+  /** Take this check-in back; absent for someone who may not. */
+  onUndo?: ((ticket: QrScanTicket, name: string | null) => void) | undefined;
+  undoing: boolean;
 }) {
   const who = last.name ?? 'This attendee';
   if ('error' in last) {
@@ -445,13 +473,35 @@ function CheckInNotice({
       </p>
     );
   }
+  if ('undoError' in last) {
+    return (
+      <p role="alert" className="mb-3 rounded-[var(--radius)] bg-red-50 px-3 py-2 text-sm text-red-600">
+        Couldn&apos;t undo the check-in for {last.name ?? 'this attendee'}: {last.undoError}
+      </p>
+    );
+  }
+  if ('undone' in last) {
+    return (
+      <p role="status" className="mb-3 rounded-[var(--radius)] bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+        Check-in undone for {last.name ?? 'attendee'}.
+      </p>
+    );
+  }
   const { outcome, ticket } = last.result;
   if (outcome === 'valid') {
+    const undoable = undoableCheckIn(last.result);
     return (
-      <p className="mb-3 rounded-[var(--radius)] bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
-        Checked in {last.name ?? 'attendee'}
-        {ticket?.label ? ` — ${ticket.label}` : ''}.
-      </p>
+      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-[var(--radius)] bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+        <span>
+          Checked in {last.name ?? 'attendee'}
+          {ticket?.label ? ` — ${ticket.label}` : ''}.
+        </span>
+        {onUndo && undoable && (
+          <Button variant="secondary" size="sm" loading={undoing} onClick={() => onUndo(undoable, last.name)}>
+            Undo
+          </Button>
+        )}
+      </div>
     );
   }
   const meta = OUTCOME_META[outcome];
@@ -521,6 +571,8 @@ export function EventRegistrations({
     if (walkInOpen === undefined) setOwnWalkIn(open);
     onWalkInOpenChange?.(open);
   };
+  /** Whose Check in was clicked, while the page asks if it is the right person. */
+  const [pendingCheckIn, setPendingCheckIn] = useState<EventBooking | null>(null);
   const [pendingCancel, setPendingCancel] = useState<EventBooking | null>(null);
   const [lastCancelled, setLastCancelled] = useState<{ name: string | null; refundPaise: number } | null>(null);
   // The server's own decision for the registration being confirmed — a staff
@@ -533,9 +585,9 @@ export function EventRegistrations({
   // Checking in needs no capability — a Read-only door volunteer can — but a
   // suspended organisation admits nobody.
   const checkIn = useValidateQrTicket(tenantId);
-  const [lastCheckIn, setLastCheckIn] = useState<
-    { name: string | null; result: QrScanResult } | { name: string | null; error: string } | null
-  >(null);
+  const undo = useUndoCheckIn(tenantId);
+  const canUndo = can('events.write');
+  const [lastCheckIn, setLastCheckIn] = useState<LastCheckIn | null>(null);
   const canCancel = can('bookings.cancel');
   const canBook = can('bookings.create');
 
@@ -567,6 +619,16 @@ export function EventRegistrations({
       {
         onSuccess: (result) => setLastCheckIn({ name: b.customerName, result }),
         onError: (e) => setLastCheckIn({ name: b.customerName, error: (e as Error).message }),
+      },
+    );
+  }
+
+  function undoCheckIn(ticket: QrScanTicket, name: string | null) {
+    undo.mutate(
+      { ticketId: ticket.id, scanCount: ticket.scanCount },
+      {
+        onSuccess: () => setLastCheckIn({ name, undone: true }),
+        onError: (e) => setLastCheckIn({ name, undoError: (e as Error).message }),
       },
     );
   }
@@ -618,7 +680,8 @@ export function EventRegistrations({
         cancellingId={cancel.isPending ? cancel.variables?.bookingId ?? null : null}
         door={{
           tenantId,
-          onCheckIn: checkInAttendee,
+          onCheckIn: setPendingCheckIn,
+          canUndo,
           checkingInId:
             checkIn.isPending && checkIn.variables && 'bookingId' in checkIn.variables
               ? checkIn.variables.bookingId
@@ -628,7 +691,13 @@ export function EventRegistrations({
             : null,
         }}
       >
-        {lastCheckIn && <CheckInNotice last={lastCheckIn} />}
+        {lastCheckIn && (
+          <CheckInNotice
+            last={lastCheckIn}
+            onUndo={canUndo ? undoCheckIn : undefined}
+            undoing={undo.isPending}
+          />
+        )}
         {cancelError && (
           <p className="mb-3 rounded-[var(--radius)] bg-red-50 px-3 py-2 text-sm text-red-600">
             {cancelError}
@@ -667,6 +736,25 @@ export function EventRegistrations({
         csvName={`${slug}-cancelled`}
         labelTicket={labelTicket}
         showStatus={false}
+      />
+
+      <ConfirmDialog
+        open={pendingCheckIn !== null}
+        title={`Check in ${pendingCheckIn?.customerName ?? 'this attendee'}?`}
+        message={
+          pendingCheckIn
+            ? [
+                pendingCheckIn.customerEmail,
+                pendingCheckIn.customerPhone,
+                ...pendingCheckIn.tickets.map(labelTicket),
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'Make sure this is the right person.'
+            : ''
+        }
+        confirmLabel="Check in"
+        onConfirm={() => pendingCheckIn && checkInAttendee(pendingCheckIn)}
+        onClose={() => setPendingCheckIn(null)}
       />
 
       <ConfirmDialog

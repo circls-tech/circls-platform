@@ -101,6 +101,28 @@ export function useCheckInPasses(tenantId: string) {
   });
 }
 
+/**
+ * Take back a check-in made by mistake (Owners and Managers). `scanCount` is
+ * the count on screen: if the pass has been scanned or undone since, the
+ * server refuses rather than taking back a different check-in. The lists that
+ * show who is in are refreshed whatever happened.
+ */
+export function useUndoCheckIn(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ ticketId, scanCount }: { ticketId: string; scanCount: number }) =>
+      apiFetch<BookingPass>(`/v1/tenants/${tenantId}/qr-tickets/${ticketId}/undo-check-in`, {
+        method: 'POST',
+        body: JSON.stringify({ scanCount }),
+      }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['booking-passes', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['event-bookings', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['check-in-candidates', tenantId] });
+    },
+  });
+}
+
 /** Everyone the lookup can find, and the sources it could not load. */
 export interface CheckInCandidateIndex {
   all: CheckInCandidate[];

@@ -22,8 +22,11 @@ import {
   listPassesForBooking,
   qrTicketDataUrl,
   revokeQrTicketsForBooking,
+  rewindowEventPasses,
+  undoCheckIn,
   validateQrTicket,
 } from './qr_ticket_service.js';
+import { rescheduleBooking } from './reschedule_service.js';
 
 const runIntegration = Boolean(process.env.RUN_INTEGRATION);
 
@@ -739,5 +742,158 @@ describe.skipIf(!runIntegration)('qr_ticket_service', () => {
       .from(qrTickets)
       .where(sql`user_membership_id = ${res.userMembershipId}`);
     expect((await validateQrTicket(ctx, row!.code, { consume: false })).outcome).toBe('already_used');
+  });
+
+  describe('undoCheckIn', () => {
+    const ctx = () => ({ tenantId, actorUserId: userId });
+    const book = async (cfg: Record<string, unknown>, quantity = 1) => {
+      const { event, tier } = await makeEvent(cfg);
+      const res = await bookEvent(event.id, { userId, name: 'Undo Guest' }, null, [
+        { tierId: tier.id, quantity },
+      ]);
+      return { event, bookingId: res.booking.id, passes: await listPassesForBooking(tenantId, res.booking.id) };
+    };
+    const code = (c: string) => expect.objectContaining({ code: c });
+
+    it('makes a spent single-use pass good again, once, and audits it', async () => {
+      const { passes } = await book(QR_ON, 2);
+      const id = passes[0]!.id;
+      await validateQrTicket(ctx(), { ticketId: id });
+
+      const back = await undoCheckIn(ctx(), id, 1);
+      expect(back).toMatchObject({ id, status: 'active', scanCount: 0, lastScannedAt: null });
+      const [row] = await db.select().from(qrTickets).where(sql`id = ${id}`);
+      expect(row!.firstScannedAt).toBeNull();
+
+      await expect(undoCheckIn(ctx(), id, 1)).rejects.toEqual(code('not_checked_in'));
+      const audits = (await db.execute(sql`
+        select actor_user_id, before, after from audit_log
+         where entity_id = ${id} and action = 'qr_ticket.check_in_undone'
+      `)) as unknown as Record<string, unknown>[];
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({ actor_user_id: userId, before: { scanCount: 1 }, after: { scanCount: 0 } });
+
+      expect((await validateQrTicket(ctx(), { ticketId: id })).outcome).toBe('valid');
+    });
+
+    it('returns only the last scan of a multi-use pass, with the time of the one before', async () => {
+      const { passes } = await book({ ...QR_ON, multiUse: true, maxScans: 2 });
+      const id = passes[0]!.id;
+      const first = await validateQrTicket(ctx(), { ticketId: id });
+      await new Promise((r) => setTimeout(r, 30));
+      const second = await validateQrTicket(ctx(), { ticketId: id });
+      expect(second.ticket?.status).toBe('used');
+
+      // A stale count (another device scanned since) takes nothing back.
+      await expect(undoCheckIn(ctx(), id, 1)).rejects.toEqual(code('check_in_changed'));
+      const back = await undoCheckIn(ctx(), id, 2);
+      expect(back).toMatchObject({ status: 'active', scanCount: 1 });
+      const drift = Date.parse(back.lastScannedAt!) - Date.parse(first.ticket!.lastScannedAt!);
+      expect(Math.abs(drift)).toBeLessThan(25);
+    });
+
+    it('takes back one scan when two people undo at once', async () => {
+      const { passes } = await book({ ...QR_ON, multiUse: true, maxScans: null });
+      const id = passes[0]!.id;
+      await validateQrTicket(ctx(), { ticketId: id });
+      await validateQrTicket(ctx(), { ticketId: id });
+      const settled = await Promise.allSettled([undoCheckIn(ctx(), id, 2), undoCheckIn(ctx(), id, 2)]);
+      expect(settled.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+      const [row] = await db.select().from(qrTickets).where(sql`id = ${id}`);
+      expect(row!.scanCount).toBe(1);
+    });
+
+    it('gives the pass the event’s new times when they moved while it was spent', async () => {
+      const { event, passes } = await book(QR_ON);
+      const id = passes[0]!.id;
+      await validateQrTicket(ctx(), { ticketId: id });
+      await db.execute(sql`
+        update events set starts_at = '2032-07-01T10:00:00Z', ends_at = '2032-07-01T14:00:00Z' where id = ${event.id}
+      `);
+      await db.transaction((tx) => rewindowEventPasses(tx, event.id));
+      expect((await undoCheckIn(ctx(), id, 1)).validUntil).toBe('2032-07-01T14:00:00.000Z');
+    });
+
+    it('keeps the window the pass was issued with when only the QR rules changed since', async () => {
+      const { event, passes } = await book(QR_ON);
+      const id = passes[0]!.id;
+      await validateQrTicket(ctx(), { ticketId: id });
+      await db
+        .update(events)
+        .set({ qrTicketConfig: { ...QR_ON, validFromOffsetMin: 15, validUntilOffsetMin: 60 } as never })
+        .where(sql`id = ${event.id}`);
+      expect(await undoCheckIn(ctx(), id, 1)).toMatchObject({
+        validFrom: null,
+        validUntil: '2032-06-01T14:00:00.000Z',
+      });
+    });
+
+    it('moves a court pass to the new court and time when the booking was rescheduled while it was spent', async () => {
+      const court = async (name: string) =>
+        (await db.insert(arenas).values({ venueId, name, qrTicketConfig: QR_ON as never }).returning())[0]!.id;
+      const slot = async (arenaId: string, from: string, to: string) => {
+        const [r] = await db.execute<{ id: string }>(sql`
+          insert into slots (tenant_id, arena_id, time_range, price_paise, status)
+          values (${tenantId}::uuid, ${arenaId}::uuid,
+            tstzrange(${from}::timestamptz, ${to}::timestamptz, '[)'), 0, 'open')
+          returning id`);
+        return (r as { id: string }).id;
+      };
+      const oldSlot = await slot(await court('Old Court'), '2032-08-01T05:00:00Z', '2032-08-01T06:00:00Z');
+      const newSlot = await slot(await court('New Court'), '2032-08-03T09:00:00Z', '2032-08-03T10:00:00Z');
+      const { bookingId } = await prepareOnlineBookingWithPayment(ctx(), venueId, {
+        slotIds: [oldSlot],
+        customerName: 'Moved Guest',
+        customerContact: '+15555550112',
+      });
+      const [pass] = await listPassesForBooking(tenantId, bookingId);
+      await validateQrTicket(ctx(), { ticketId: pass!.id });
+      await rescheduleBooking({ bookingId, slotIds: [newSlot], actorUserId: userId, reason: 'rain' });
+
+      expect(await undoCheckIn(ctx(), pass!.id, 1)).toMatchObject({
+        id: pass!.id,
+        status: 'active',
+        label: 'New Court',
+        validUntil: '2032-08-03T10:00:00.000Z',
+      });
+      expect(await listPassesForBooking(tenantId, bookingId)).toHaveLength(1);
+    });
+
+    it('never revives a pass of a cancelled booking or event', async () => {
+      const a = await book(QR_ON);
+      await validateQrTicket(ctx(), { ticketId: a.passes[0]!.id });
+      await db.execute(sql`update bookings set status = 'cancelled' where id = ${a.bookingId}`);
+      await expect(undoCheckIn(ctx(), a.passes[0]!.id, 1)).rejects.toEqual(code('booking_cancelled'));
+
+      const b = await book(QR_ON);
+      await validateQrTicket(ctx(), { ticketId: b.passes[0]!.id });
+      await db.execute(sql`update events set status = 'cancelled' where id = ${b.event.id}`);
+      await expect(undoCheckIn(ctx(), b.passes[0]!.id, 1)).rejects.toEqual(code('event_cancelled'));
+      const [row] = await db.select().from(qrTickets).where(sql`id = ${b.passes[0]!.id}`);
+      expect(row!.status).toBe('used');
+    });
+
+    it('refuses a membership pass, and does not see another organisation’s', async () => {
+      const [m] = await db
+        .insert(memberships)
+        .values({
+          tenantId,
+          name: 'Undo Club',
+          pricePaise: 0,
+          durationDays: 30,
+          status: 'active',
+          qrTicketConfig: QR_ON as never,
+        })
+        .returning();
+      const res = await purchaseMembership({ membershipId: m!.id, userId });
+      const scan = await validateQrTicket(ctx(), { userMembershipId: res.userMembershipId });
+      await expect(undoCheckIn(ctx(), scan.ticket!.id, 1)).rejects.toEqual(code('check_in_undo_unsupported'));
+
+      const { passes } = await book(QR_ON);
+      await validateQrTicket(ctx(), { ticketId: passes[0]!.id });
+      await expect(
+        undoCheckIn({ tenantId: otherTenantId, actorUserId: userId }, passes[0]!.id, 1),
+      ).rejects.toEqual(code('qr_ticket_not_found'));
+    });
   });
 });
