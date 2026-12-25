@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ImageResponse } from 'next/og';
+import { createImageCache, type CardImage } from './image_cache';
 import type { ListingCard } from './listing_card';
+import { shrinkPhoto } from './shrink';
 
 /** The size WhatsApp, iMessage and the rest show as a large card (1.91:1). */
 export const OG_SIZE = { width: 1200, height: 630 };
@@ -16,6 +18,16 @@ const CORAL_SOFT = '#FBE3D6';
 
 const PHOTO_WIDTH = 480;
 
+/** Longest wait for a photo or a font. Cards are drawn one at a time, so one
+ *  that never arrived would hold up all the others. */
+const FETCH_MS = 4000;
+
+/** Partners can upload up to 10 MB. */
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
+/** About 100 KB each. */
+const cached = createImageCache({ max: 100, incompleteMs: 60_000 });
+
 type Font = { name: string; data: ArrayBuffer; weight: 600 | 800; style: 'normal' };
 
 /**
@@ -29,11 +41,13 @@ let fonts: Promise<Font[]> | null = null;
 async function googleFont(family: string, weight: 600 | 800): Promise<Font> {
   // Without a browser user agent Google serves TrueType rather than woff2.
   const css = await (
-    await fetch(`https://fonts.googleapis.com/css2?family=${family.replace(/ /g, '+')}:wght@${weight}`)
+    await fetch(`https://fonts.googleapis.com/css2?family=${family.replace(/ /g, '+')}:wght@${weight}`, {
+      signal: AbortSignal.timeout(FETCH_MS),
+    })
   ).text();
   const url = /src: url\(([^)]+)\) format\('(?:truetype|opentype)'\)/.exec(css)?.[1];
   if (!url) throw new Error(`no TrueType source for ${family}`);
-  const data = await (await fetch(url)).arrayBuffer();
+  const data = await (await fetch(url, { signal: AbortSignal.timeout(FETCH_MS) })).arrayBuffer();
   return { name: family, data, weight, style: 'normal' };
 }
 
@@ -45,43 +59,41 @@ function loadFonts(): Promise<Font[]> {
   return fonts;
 }
 
-/** What the image renderer can draw. Uploads may also be WebP, which it can't. */
-const DRAWABLE: Record<string, string> = { 'image/jpeg': 'jpeg', 'image/png': 'png', jpg: 'jpeg', jpeg: 'jpeg', png: 'png' };
+/** Picture types a listing may use; all are redrawn as small JPEGs. */
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
-/**
- * A picture as a data URL, or null when it can't be drawn: missing, slow,
- * too big, or in a format the renderer can't read. Site paths (the sport
- * photos, the logo) are read from the site's own `public/` folder rather
- * than fetched, so the server never depends on reaching its own public
- * address. Next runs the server from the app's folder, here and in the
- * standalone build.
- */
-async function loadPicture(src: string): Promise<string | null> {
+/** A file from the site's own `public/` folder, read from disk so the server
+ *  never depends on reaching its own public address. Next runs the server
+ *  from the app's folder, here and in the standalone build. */
+const publicFile = (path: string) => readFile(join(process.cwd(), 'public', path));
+
+/** The petal mark: a small PNG, drawn as it is to keep its transparency. */
+async function loadLogo(): Promise<string | null> {
   try {
-    if (src.startsWith('/')) {
-      const type = DRAWABLE[src.split('.').pop()?.toLowerCase() ?? ''];
-      if (!type) return null;
-      const data = await readFile(join(process.cwd(), 'public', src));
-      return `data:image/${type};base64,${data.toString('base64')}`;
-    }
-    const res = await fetch(src, { signal: AbortSignal.timeout(4000) });
-    const type = DRAWABLE[res.headers.get('content-type')?.split(';')[0]?.trim() ?? ''];
-    if (!res.ok || !type) return null;
-    const data = Buffer.from(await res.arrayBuffer());
-    if (data.length > 8_000_000) return null;
-    return `data:image/${type};base64,${data.toString('base64')}`;
+    return `data:image/png;base64,${(await publicFile('/email-logo.png')).toString('base64')}`;
   } catch {
     return null;
   }
 }
 
-/** The first of `sources` that can be drawn. */
-async function firstPicture(sources: string[]): Promise<string | null> {
-  for (const src of sources) {
-    const picture = await loadPicture(src);
-    if (picture) return picture;
+/**
+ * A listing's picture at the size it is drawn, as a data URL, or null when it
+ * can't be: missing, slow, too big, or not a photo. `src` is a URL, or a site
+ * path for the sport photos.
+ */
+async function loadPhoto(src: string): Promise<string | null> {
+  try {
+    if (src.startsWith('/')) return await shrinkPhoto(await publicFile(src), PHOTO_WIDTH, OG_SIZE.height);
+    const res = await fetch(src, { signal: AbortSignal.timeout(FETCH_MS) });
+    const type = res.headers.get('content-type')?.split(';')[0]?.trim() ?? '';
+    if (!res.ok || !PHOTO_TYPES.has(type)) return null;
+    if (Number(res.headers.get('content-length') ?? 0) > MAX_PHOTO_BYTES) return null;
+    const data = new Uint8Array(await res.arrayBuffer());
+    if (data.length > MAX_PHOTO_BYTES) return null;
+    return await shrinkPhoto(data, PHOTO_WIDTH, OG_SIZE.height);
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /**
@@ -90,15 +102,14 @@ async function firstPicture(sources: string[]): Promise<string | null> {
  * (~300 KB); the same card as a JPEG is a fraction of that. If sharp can't
  * load, the PNG goes out as it is.
  */
-async function asJpeg(png: ImageResponse): Promise<Response> {
+async function asJpeg(png: ImageResponse): Promise<Omit<CardImage, 'complete'>> {
   const bytes = Buffer.from(await png.arrayBuffer());
-  const headers = { 'Cache-Control': 'public, max-age=300' };
   try {
     const { default: sharp } = await import('sharp');
     const jpeg = await sharp(bytes).jpeg({ quality: 82, mozjpeg: true }).toBuffer();
-    return new Response(new Uint8Array(jpeg), { headers: { ...headers, 'Content-Type': 'image/jpeg' } });
+    return { bytes: new Uint8Array(jpeg), contentType: 'image/jpeg' };
   } catch {
-    return new Response(new Uint8Array(bytes), { headers: { ...headers, 'Content-Type': 'image/png' } });
+    return { bytes: new Uint8Array(bytes), contentType: 'image/png' };
   }
 }
 
@@ -115,14 +126,26 @@ function titleStyle(title: string): { text: string; fontSize: number } {
  * listing (a draft, a removed one) the card is the plain brand card.
  */
 export async function renderListingCard(card: ListingCard | null, origin: string): Promise<Response> {
-  const [loaded, logo, photo] = await Promise.all([
-    loadFonts(),
-    loadPicture('/email-logo.png'),
-    firstPicture(card?.pictures ?? []),
-  ]);
+  const host = new URL(origin).host;
+  // Everything the picture shows, so an edited listing is drawn afresh.
+  const key = JSON.stringify([host, card && [card.kind, card.title, card.lines, card.pictures]]);
+  const { bytes, contentType } = await cached(key, () => drawCard(card, host));
+  return new Response(bytes, { headers: { 'Content-Type': contentType, 'Cache-Control': 'public, max-age=300' } });
+}
+
+async function drawCard(card: ListingCard | null, host: string): Promise<CardImage> {
+  const [loaded, logo] = await Promise.all([loadFonts(), loadLogo()]);
+  // The first picture that can be drawn.
+  let photo: string | null = null;
+  let tried = 0;
+  for (const src of card?.pictures ?? []) {
+    tried++;
+    photo = await loadPhoto(src);
+    if (photo) break;
+  }
+  const complete = loaded.length > 0 && (tried === 0 || (tried === 1 && photo !== null));
   const display = loaded.length ? 'Bricolage Grotesque' : undefined;
   const body = loaded.length ? 'Plus Jakarta Sans' : undefined;
-  const host = new URL(origin).host;
   const title = titleStyle(card?.title ?? 'Find your circle. Book your spot.');
 
   const png = new ImageResponse(
@@ -199,5 +222,5 @@ export async function renderListingCard(card: ListingCard | null, origin: string
     ),
     { ...OG_SIZE, ...(loaded.length ? { fonts: loaded } : {}) },
   );
-  return asJpeg(png);
+  return { ...(await asJpeg(png)), complete };
 }

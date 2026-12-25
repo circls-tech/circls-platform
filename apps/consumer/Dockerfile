@@ -43,6 +43,10 @@ COPY --from=build /repo/apps/consumer/.next/static ./apps/consumer/.next/static
 # standalone output and must be copied in, same as .next/static above.
 COPY --from=build /repo/apps/consumer/public ./apps/consumer/public
 
+# Next writes its fetch cache here as the unprivileged user; without the folder
+# every cached read logs EACCES and is fetched again after a restart.
+RUN mkdir -p apps/consumer/.next/cache && chown node:node apps/consumer/.next/cache
+
 USER node
 EXPOSE 3003
 CMD ["node", "apps/consumer/server.js"]
