@@ -153,7 +153,7 @@ interface RegistrationsTableProps {
    *  offers Check in on each row (registered table only). */
   door?: {
     tenantId: string;
-    /** One click, for a registration with a single ticket. */
+    /** Asks to confirm, for a registration with a single ticket. */
     onCheckIn: (booking: EventBooking) => void;
     /** This person may take a check-in back (Owners and Managers). */
     canUndo: boolean;
@@ -336,7 +336,7 @@ function RegistrationsTable({
                       <span className="flex items-center gap-2 whitespace-nowrap">
                         <CheckInBadge booking={b} tz={tz} />
                         {/* Several tickets: open them, to check in the whole party
-                            or whoever of it is here. One ticket: one click. */}
+                            or whoever of it is here. One ticket: asks first, then in. */}
                         {(checkInStateOf(b) === 'not_in' || checkInStateOf(b) === 'partial') &&
                           ((b.checkIn?.issued ?? 0) > 1 ? (
                             <Button
@@ -571,6 +571,8 @@ export function EventRegistrations({
     if (walkInOpen === undefined) setOwnWalkIn(open);
     onWalkInOpenChange?.(open);
   };
+  /** Whose Check in was clicked, while the page asks if it is the right person. */
+  const [pendingCheckIn, setPendingCheckIn] = useState<EventBooking | null>(null);
   const [pendingCancel, setPendingCancel] = useState<EventBooking | null>(null);
   const [lastCancelled, setLastCancelled] = useState<{ name: string | null; refundPaise: number } | null>(null);
   // The server's own decision for the registration being confirmed — a staff
@@ -678,7 +680,7 @@ export function EventRegistrations({
         cancellingId={cancel.isPending ? cancel.variables?.bookingId ?? null : null}
         door={{
           tenantId,
-          onCheckIn: checkInAttendee,
+          onCheckIn: setPendingCheckIn,
           canUndo,
           checkingInId:
             checkIn.isPending && checkIn.variables && 'bookingId' in checkIn.variables
@@ -734,6 +736,25 @@ export function EventRegistrations({
         csvName={`${slug}-cancelled`}
         labelTicket={labelTicket}
         showStatus={false}
+      />
+
+      <ConfirmDialog
+        open={pendingCheckIn !== null}
+        title={`Check in ${pendingCheckIn?.customerName ?? 'this attendee'}?`}
+        message={
+          pendingCheckIn
+            ? [
+                pendingCheckIn.customerEmail,
+                pendingCheckIn.customerPhone,
+                ...pendingCheckIn.tickets.map(labelTicket),
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'Make sure this is the right person.'
+            : ''
+        }
+        confirmLabel="Check in"
+        onConfirm={() => pendingCheckIn && checkInAttendee(pendingCheckIn)}
+        onClose={() => setPendingCheckIn(null)}
       />
 
       <ConfirmDialog
