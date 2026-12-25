@@ -28,11 +28,13 @@ import {
   submitForReview,
   type SubmittableStatus,
 } from './listing_review.js';
+import { currentVenueId } from './current_venue.js';
 import type { PostBookingRedirect } from '../db/schema/post_booking_redirect.js';
 import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
 import { revokeQrTicketsForEvent, rewindowEventPasses } from './qr_ticket_service.js';
 import { reholdForEvent } from './settlement_hold_service.js';
 import { writeAudit, type AuditCtx } from '../lib/audit.js';
+import { hasStreetOrCity } from '../lib/listing_location.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
 import {
   getGeocoder,
@@ -339,17 +341,6 @@ export function toGeocodeQuery(addressJson: Record<string, unknown>): GeocodeQue
   };
 }
 
-/** The parts of an address that don't say where it is: what the place is
- *  called, and the country the portal's form starts on. */
-const NOT_AN_ADDRESS = ['placeName', 'country'];
-
-/** Whether an event's own address says where to go, beyond a name and a country. */
-function hasStreetOrCity(addressJson: Record<string, unknown> | null | undefined): boolean {
-  return Object.entries(addressJson ?? {}).some(
-    ([k, v]) => !NOT_AN_ADDRESS.includes(k) && v != null && v !== '',
-  );
-}
-
 /**
  * Derive lat/lng for standalone inputs whose caller left coordinates unset —
  * the events counterpart of the venue flow's applyAddressDerivation (organisers
@@ -506,7 +497,7 @@ async function insertEventTx(
     .insert(events)
     .values({
       tenantId: input.tenantId,
-      venueId: input.venueId ?? null,
+      venueId: await currentVenueId(tx, input.venueId ?? null),
       addressJson: isStandalone ? (input.addressJson ?? null) : null,
       lat: isStandalone ? (input.lat ?? null) : null,
       lng: isStandalone ? (input.lng ?? null) : null,
@@ -1093,7 +1084,7 @@ async function applyEventPatchTx(
 
   if (patch.venueId !== undefined && patch.venueId) {
     // Venue-scoped: location is read from the venue — clear standalone fields.
-    set.venueId = patch.venueId;
+    set.venueId = await currentVenueId(tx, patch.venueId);
     set.addressJson = null;
     set.lat = null;
     set.lng = null;

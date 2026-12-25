@@ -1,5 +1,14 @@
 import { sql } from 'drizzle-orm';
-import { doublePrecision, jsonb, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import {
+  type AnyPgColumn,
+  doublePrecision,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core';
 import { createdAt, updatedAt, uuidPk } from './_columns.js';
 import { tenants } from './tenants.js';
 
@@ -66,6 +75,12 @@ export const venues = pgTable('venues', {
    * before this was recorded — those reopen into review.
    */
   statusBeforeClose: venueStatus('status_before_close'),
+  /**
+   * Set when this record turned out to be the same place as another and was
+   * merged into it (services/venue_merge_service.ts). It stays closed for good,
+   * and public links to it open the venue named here. Null otherwise.
+   */
+  mergedIntoVenueId: uuid('merged_into_venue_id').references((): AnyPgColumn => venues.id),
   tags: text('tags').array().notNull().default(sql`'{}'::text[]`),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

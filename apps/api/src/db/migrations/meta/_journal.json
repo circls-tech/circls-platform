@@ -638,6 +638,13 @@
       "when": 1786186800000,
       "tag": "0092_event_applications",
       "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1786266800000,
+      "tag": "0093_venue_merged_into",
+      "breakpoints": true
     }
   ]
 }

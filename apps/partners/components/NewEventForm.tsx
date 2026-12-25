@@ -19,6 +19,8 @@ import {
   type CreateTenantEventInput,
 } from '@/lib/api/events';
 import { missingToSubmit, missingWords } from '@/lib/events/submit_readiness';
+import { missingCopy } from '@/lib/listings/missing';
+import { venueAddressMissing } from '@/lib/venues/new_venue';
 import { useCurrency } from '@/lib/currency';
 import { coordsProvenanceOf, type PinCoords } from '@/lib/map_view';
 import {
@@ -339,8 +341,8 @@ export function NewEventForm({
       setErr('Give the place a name to save it as one of your venues.');
       return;
     }
-    if (savingVenue && !hasLocation(address)) {
-      setErr('Add the address or a pin to save this place as one of your venues.');
+    if (savingVenue && venueAddressMissing(address).length > 0) {
+      setErr(`To save this place as one of your venues, add ${missingCopy(venueAddressMissing(address))}.`);
       return;
     }
     const namedTiers = tiers.filter((t) => t.name.trim());

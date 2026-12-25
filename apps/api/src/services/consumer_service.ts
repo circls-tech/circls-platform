@@ -187,16 +187,44 @@ export function likePattern(search: string): string {
 const likeCond = (col: SQL | AnyColumn, like: string): SQL =>
   sql`lower(${col}) like ${like} escape '\\'`;
 
-/** Approved + tenant-active venues that have ≥1 bookable arena; optional
- *  search on the venue name, its tags (sports) and the organiser's name. */
+/**
+ * Whether a venue has anything on its page to book or buy: a live arena, a
+ * live plan sold there (or across the whole organisation), or an upcoming
+ * event customers can find. A venue without an arena must also have a street
+ * address, so a card never leads to a place with no directions; one with an
+ * arena was listed before that was asked for, and stays.
+ */
+const hasSomethingOn = (): SQL => sql`(
+  exists (select 1 from ${arenas} a where a.venue_id = ${venues.id} and a.status = 'active')
+  or (
+    coalesce(nullif(btrim(${venues.addressLine1}), ''), nullif(btrim(${venues.addressJson}->>'line1'), '')) is not null
+    and (
+      exists (
+        select 1 from ${memberships} m
+         where m.status = 'active'
+           and (m.venue_id = ${venues.id} or (m.venue_id is null and m.tenant_id = ${venues.tenantId}))
+      )
+      or exists (
+        select 1 from ${events} e
+         where e.venue_id = ${venues.id}
+           and e.status = 'published'
+           and e.visibility <> 'unlisted'
+           and e.ends_at >= now()
+      )
+    )
+  )
+)`;
+
+/** Approved + tenant-active venues with something on (see hasSomethingOn);
+ *  optional search on the venue name, its tags (sports) and the organiser's name. */
 export async function listPublicVenues(opts: { search?: string; limit?: number }): Promise<PublicVenue[]> {
   const limit = Math.min(opts.limit ?? 50, 100);
   const conds = [
     eq(venues.status, 'active'),
     eq(tenants.status, 'active'),
     eq(tenants.hiddenFromCatalog, false),
-    // Only surface venues a consumer can actually book at (§12.1).
-    sql`exists (select 1 from ${arenas} a where a.venue_id = ${venues.id} and a.status = 'active')`,
+    // Only surface venues with something a customer can act on (§12.1).
+    hasSomethingOn(),
   ];
   if (opts.search?.trim()) {
     const like = likePattern(opts.search);
@@ -253,7 +281,7 @@ export async function getPublicVenueWithImages(
 }
 
 /** Visibility gate for a venue row joined to its tenant (the detail-page
- *  rule: no bookable-arena requirement). */
+ *  rule: it needn't have anything on). */
 const publicVenueConds = (): SQL[] => [
   eq(venues.status, 'active'),
   eq(tenants.status, 'active'),
@@ -281,7 +309,7 @@ export async function publicVenueIdsAmong(ids: string[]): Promise<Set<string>> {
  * The publicly visible venues among `ids`, in card shape (with images), in no
  * particular order. Ids that don't exist or fail the visibility gate are
  * simply absent. Same gate as {@link getPublicVenueWithImages} (the detail
- * page), so a venue without a bookable arena still resolves.
+ * page), so a venue with nothing on still resolves.
  */
 export async function listPublicVenuesByIds(ids: string[]): Promise<PublicVenue[]> {
   if (ids.length === 0) return [];

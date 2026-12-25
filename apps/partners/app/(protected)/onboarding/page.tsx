@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { useCreateArena, useCreateTenant, useCreateVenue } from '@/lib/api/queries';
+import { useCreateArena, useCreateTenant, useCreateVenue, useVenues } from '@/lib/api/queries';
 import { inferSport } from '@/lib/api/sport_inference';
 import { useOrg } from '@/lib/org_context';
 import { defaultTzForCountry } from '@/lib/countries';
@@ -17,6 +17,15 @@ import { CirclsHelp } from '@/components/CirclsHelp';
 import { NavIcon, type NavIconName } from '@/components/NavIcon';
 import { NewEventForm, type EventStartAt } from '@/components/NewEventForm';
 import { NewPlanForm } from '@/components/NewPlanForm';
+import { NewVenueFields } from '@/components/NewVenueFields';
+import {
+  blankAddress,
+  orgLocationStart,
+  venueInputFrom,
+  type AddressDraft,
+} from '@/lib/events/location';
+import { missingCopy } from '@/lib/listings/missing';
+import { venueAddressMissing } from '@/lib/venues/new_venue';
 import { FormAutosaveScope, useAutosave, useFormAutosave } from '@/lib/use_form_autosave';
 import { CURRENT_TERMS_VERSION, termsCountryFor, type TermsCountry } from '@/lib/terms/constants';
 
@@ -324,34 +333,35 @@ function Step2StartWith({ onChoose }: { onChoose: (path: StartWith) => void }) {
 
 function StepVenue({
   tenantId,
+  country,
   onDone,
   onBack,
 }: {
   tenantId: string;
+  /** The organisation's, which the venue's address starts in. */
+  country: string | null;
   onDone: (venueId: string) => void;
   onBack: () => void;
 }) {
   const autosave = useFormAutosave('onboarding-venue', [tenantId], () => ({
-    name: '',
+    address: blankAddress(orgLocationStart(country)),
     tags: [] as string[],
   }));
-  const [name, setName] = useState(autosave.initial.name);
+  const [address, setAddress] = useState<AddressDraft>(autosave.initial.address);
   const [tags, setTags] = useState<string[]>(autosave.initial.tags);
   const [error, setError] = useState<string | null>(null);
-  useAutosave(autosave, { name, tags });
+  useAutosave(autosave, { address, tags });
   const createVenue = useCreateVenue(tenantId);
-  const nameRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    nameRef.current?.focus();
-  }, []);
+  const { data: venues } = useVenues(tenantId);
+  const name = address.placeName.trim();
+  const stillNeeded = missingCopy(venueAddressMissing(address));
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!name.trim()) { setError('Venue name is required.'); return; }
+    if (!name) { setError('Venue name is required.'); return; }
     try {
-      const venue = await createVenue.mutateAsync({ name: name.trim(), tags });
+      const venue = await createVenue.mutateAsync({ ...venueInputFrom(address), tags });
       autosave.clear();
       onDone(venue.id);
     } catch (err) {
@@ -364,19 +374,18 @@ function StepVenue({
       <div className="flex flex-col gap-1">
         <h3 className="text-base font-semibold text-slate-900">Add your first venue</h3>
         <p className="text-sm text-slate-500">
-          A venue is a physical location that contains one or more arenas (courts, pitches, etc.).
+          A venue is the place itself. Name it after the place, not one thing in it: its arenas
+          (courts, pitches, etc.), events and memberships all go on its page.
         </p>
       </div>
 
       <RestoredFormNotice autosave={autosave} />
 
-      <Input
-        ref={nameRef}
-        label="Venue name"
-        placeholder="e.g. Greenfield Main Campus"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        error={error ?? undefined}
+      <NewVenueFields
+        address={address}
+        onChange={(patch) => setAddress((a) => ({ ...a, ...patch }))}
+        venues={venues}
+        tenantId={tenantId}
       />
 
       <TagsInput
@@ -386,17 +395,20 @@ function StepVenue({
         placeholder="e.g. indoor, premium…"
       />
 
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      {name && stillNeeded && (
+        <p className="text-sm text-slate-500">
+          Without {stillNeeded} it&apos;s saved as a draft. Add the rest later from its page, then
+          submit it for review.
+        </p>
+      )}
+
       <div className="flex items-center justify-between pt-2">
         <Button type="button" variant="ghost" onClick={onBack}>
           Back
         </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          loading={createVenue.isPending}
-          disabled={!name.trim()}
-        >
-          Add venue
+        <Button type="submit" variant="primary" loading={createVenue.isPending} disabled={!name}>
+          {stillNeeded ? 'Save as draft' : 'Add venue'}
         </Button>
       </div>
     </form>
@@ -842,7 +854,12 @@ function OnboardingWizard() {
               {step === 'start' && <Step2StartWith onChoose={handleChoose} />}
               {step === 'venue' && tenantId && (
                 <FormAutosaveScope>
-                  <StepVenue tenantId={tenantId} onDone={handleVenueDone} onBack={handleBackToStart} />
+                  <StepVenue
+                    tenantId={tenantId}
+                    country={country}
+                    onDone={handleVenueDone}
+                    onBack={handleBackToStart}
+                  />
                 </FormAutosaveScope>
               )}
               {step === 'arena' && venueId && (

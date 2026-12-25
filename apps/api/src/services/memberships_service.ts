@@ -32,6 +32,7 @@ import { payments } from '../db/schema/payments.js';
 import { tenants } from '../db/schema/tenants.js';
 import { writeAudit, type AuditCtx } from '../lib/audit.js';
 import { cancelPaidBooking } from './cancellation_service.js';
+import { currentVenueId } from './current_venue.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
 import { autoApproves, isSubmittable, latestRejection, type ListingRejection, submitForReview } from './listing_review.js';
 import { logger } from '../lib/logger.js';
@@ -354,7 +355,7 @@ export async function createMembership(
       .insert(memberships)
       .values({
         tenantId: input.tenantId,
-        venueId: input.venueId ?? null,
+        venueId: await currentVenueId(tx, input.venueId ?? null),
         name: input.name,
         description: input.description ?? null,
         // Legacy display fields, kept in sync with the cheapest tier.
@@ -508,7 +509,7 @@ export async function updateMembership(
     if (patch.description !== undefined) set.description = patch.description;
     if (patch.pricePaise !== undefined) set.pricePaise = patch.pricePaise;
     if (patch.durationDays !== undefined) set.durationDays = patch.durationDays;
-    if (patch.venueId !== undefined) set.venueId = patch.venueId;
+    if (patch.venueId !== undefined) set.venueId = await currentVenueId(tx, patch.venueId);
     if (patch.benefits !== undefined) set.benefits = patch.benefits;
     if (patch.terms !== undefined) set.terms = patch.terms;
     if (patch.qrTicketConfig !== undefined) set.qrTicketConfig = patch.qrTicketConfig;
@@ -1306,7 +1307,7 @@ export async function purchaseMembership(
       .insert(bookings)
       .values({
         tenantId: m.tenantId,
-        venueId: m.venueId,
+        venueId: await currentVenueId(tx, m.venueId),
         itemType: 'membership',
         channel: 'circls',
         paymentMethod: isFree ? 'free' : 'razorpay_route',

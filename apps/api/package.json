@@ -26,6 +26,7 @@
     "email:msg91-templates": "tsx scripts/msg91_email_templates.ts",
     "email:preview": "tsx scripts/email_previews.ts",
     "seed:sandbox": "tsx src/scripts/seed_sandbox.ts",
+    "merge:venues": "tsx src/scripts/merge_venues.ts",
     "bootstrap:circls": "tsx src/scripts/bootstrap_circls_tenant.ts",
     "bootstrap:circls:prod": "node dist/scripts/bootstrap_circls_tenant.js",
     "migrate:platform-admins": "tsx scripts/migrate_platform_admin_users.ts"
