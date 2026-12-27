@@ -51,7 +51,22 @@ function humanizeValue(key: string, v: unknown): string {
     }
     return v === '' ? 'blank' : v;
   }
+  if (isTierPrices(v)) {
+    return v.map((t) => `${t.name} ${humanizeValue('pricePaise', t.pricePaise)}`).join(', ');
+  }
   return JSON.stringify(v);
+}
+
+/** An event's ticket prices: `[{ name, pricePaise }]`. */
+function isTierPrices(v: unknown): v is { name: string; pricePaise: number }[] {
+  return (
+    Array.isArray(v) &&
+    v.length > 0 &&
+    v.every((t) => {
+      const r = asRecord(t);
+      return typeof r?.['name'] === 'string' && typeof r['pricePaise'] === 'number';
+    })
+  );
 }
 
 function asRecord(v: unknown): Record<string, unknown> | null {
