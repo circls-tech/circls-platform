@@ -557,7 +557,10 @@ async function insertEventTx(
     venueId: row.venueId,
     isStandalone,
     name: row.name,
-    pricePaise: row.pricePaise,
+    // `row` was read before its tiers were written, so its own price is still
+    // the column default; the tiers hold the real one.
+    pricePaise: createdTiers.length > 0 ? Math.min(...createdTiers.map((t) => t.pricePaise)) : row.pricePaise,
+    tiers: auditTierPrices(createdTiers),
     visibility: row.visibility,
     ...(seriesId ? { seriesId } : {}),
   });
@@ -846,6 +849,11 @@ function resolveVisibilityPatch(
     throw new BadRequest('Invite-only events need an access code', 'event_access_code_required');
   }
   return set;
+}
+
+/** Ticket prices as the audit log keeps them, in display order. */
+function auditTierPrices(tiers: readonly { name: string; pricePaise: number }[]): { name: string; pricePaise: number }[] {
+  return tiers.map(({ name, pricePaise }) => ({ name, pricePaise }));
 }
 
 /**
@@ -1210,6 +1218,14 @@ async function applyEventPatchTx(
     .where(eq(events.id, eventId))
     .limit(1);
 
+  // Prices live on the tiers, not in `set`, so a price change has to be added
+  // to the row explicitly. `existing` already carries the old lowest price.
+  const pricesBefore = patch.tiers !== undefined ? { tiers: auditTierPrices(currentTiers) } : {};
+  const pricesAfter =
+    patch.tiers !== undefined
+      ? { pricePaise: updated!.pricePaise, tiers: auditTierPrices(await listTiers(tx, eventId)) }
+      : {};
+
   await writeAudit(
     tx,
     ctx,
@@ -1218,11 +1234,17 @@ async function applyEventPatchTx(
     eventId,
     // Google's coordinates may only be kept 30 days; the audit log keeps
     // everything, so it records the place instead (lib/geocoding/provenance).
-    withoutAccessCode(withoutGoogleCoords(existing as unknown as Record<string, unknown>)),
-    withoutAccessCode(
-      withoutGoogleCoords(set as Record<string, unknown>, existing.coordsPlaceId),
-      'accessCode' in set && set.accessCode !== existing.accessCode,
-    ),
+    {
+      ...withoutAccessCode(withoutGoogleCoords(existing as unknown as Record<string, unknown>)),
+      ...pricesBefore,
+    },
+    {
+      ...withoutAccessCode(
+        withoutGoogleCoords(set as Record<string, unknown>, existing.coordsPlaceId),
+        'accessCode' in set && set.accessCode !== existing.accessCode,
+      ),
+      ...pricesAfter,
+    },
   );
 
   return updated!;
