@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useEffect, useRef, useState } from 'react';
 import { useOrg } from '@/lib/org_context';
 import { useCheckInCandidates, useUndoCheckIn, useValidateQrTicket } from '@/lib/api/qr';
-import { undoIsForPicking, undoableCheckIn } from '@/lib/checkin/passes';
+import { doorTime, passSummary, undoIsForPicking, undoableCheckIn } from '@/lib/checkin/passes';
 import { useMyRole } from '@/lib/api/queries';
 import type { QrScanResult, QrScanTicket } from '@/lib/api/types';
 import {
@@ -17,6 +17,7 @@ import {
   NO_PASS_TITLE,
   OUTCOME_META,
   searchCandidates,
+  ticketCount,
 } from '@/lib/checkin/candidates';
 import { useTimezone } from '@/lib/timezone_context';
 import { visitsLabel } from '@/lib/pass_rules';
@@ -53,21 +54,31 @@ const KIND_LABEL: Record<CheckInCandidateKind, string> = {
   membership: 'Membership',
 };
 
-function fmtTime(iso: string, tz: string) {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: tz,
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(iso));
-}
-
 /** What a candidate holds, in one line under their name. */
 function holdingLine(c: CheckInCandidate, resolveTz: (natural?: string | null) => string): string {
   const parts = [...c.contacts, c.holding];
-  if (c.startsAt) parts.push(fmtTime(c.startsAt, resolveTz(c.tz)));
-  if (c.progress) parts.push(`${c.progress.admitted} of ${c.progress.issued} checked in`);
+  if (c.tickets) parts.push(c.tickets);
+  if (c.startsAt) parts.push(doorTime(c.startsAt, resolveTz(c.tz), new Date()));
+  // Only an API too old to send the tickets themselves leaves this to say.
+  if (!c.passes && c.progress) parts.push(`${c.progress.admitted} of ${c.progress.issued} checked in`);
   return parts.join(' · ');
+}
+
+/** How many tickets a match holds, and which can be checked in right now. */
+function TicketsLine({ candidate: c, tz }: { candidate: CheckInCandidate; tz: string }) {
+  if (!c.passes) return null;
+  const { total, parts } = passSummary(c.passes, tz, new Date());
+  return (
+    <p className="mt-1 text-xs font-medium text-slate-700">
+      {total}
+      {parts.map((part) => (
+        <span key={part.text} className={part.state === 'ready' ? 'text-emerald-700' : 'text-slate-500'}>
+          {' · '}
+          {part.text}
+        </span>
+      ))}
+    </p>
+  );
 }
 
 function CheckInInner() {
@@ -101,12 +112,25 @@ function CheckInInner() {
   /** The error came from a pick in Find by name, so it is shown there. */
   const [errByName, setErrByName] = useState(false);
   /** A booking with several tickets, open for picking who is here. */
-  const [party, setParty] = useState<{ bookingId: string; name: string; undoing?: boolean } | null>(
-    null,
-  );
+  const [party, setParty] = useState<{
+    bookingId: string;
+    name: string;
+    /** The zone its times are shown in; the page's own when not known. */
+    tz?: string;
+    undoing?: boolean;
+  } | null>(null);
 
   /** Asking again whether someone listed as still paying has paid by now. */
   const [asking, setAsking] = useState(false);
+
+  /** Opens a booking with several tickets for picking; false when it has just one. */
+  function openParty(c: CheckInCandidate): boolean {
+    if (ticketCount(c) < 2 || !('bookingId' in c.subject)) return false;
+    setErr(null);
+    setUndone(null);
+    setParty({ bookingId: c.subject.bookingId, name: c.name, tz: resolveTz(c.tz) });
+    return true;
+  }
 
   async function pick(c: CheckInCandidate, consume: boolean) {
     setPickedName(c.name);
@@ -275,13 +299,13 @@ function CheckInInner() {
           subtitle={
             party.undoing
               ? 'This booking has several tickets. Click Undo on the one that was checked in by mistake.'
-              : 'This booking has several tickets. Everyone still to come is ticked: check them all in, or untick whoever is not here yet.'
+              : 'This booking has several tickets. The ones that can be checked in now are ticked: check them all in, or untick whoever is not here yet.'
           }
         >
           <BookingPassPicker
             tenantId={tenantId}
             bookingId={party.bookingId}
-            tz={tz}
+            tz={party.tz ?? tz}
             blocked={suspended ? ADMIT_PAUSED : null}
             onClose={reset}
           />
@@ -335,6 +359,7 @@ function CheckInInner() {
                         )}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500">{holdingLine(c, resolveTz)}</p>
+                      <TicketsLine candidate={c} tz={resolveTz(c.tz)} />
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <Button
@@ -342,7 +367,10 @@ function CheckInInner() {
                         variant="secondary"
                         size="sm"
                         disabled={validate.isPending || asking}
-                        onClick={() => void pick(c, false)}
+                        onClick={() => {
+                          // One ticket cannot answer for several: show them all.
+                          if (!openParty(c)) void pick(c, false);
+                        }}
                       >
                         Peek
                       </Button>
@@ -354,14 +382,10 @@ function CheckInInner() {
                         onClick={() => {
                           // Several tickets on one booking: open them, to check in
                           // the whole party or whoever of it is here.
-                          if (c.progress && c.progress.issued > 1 && 'bookingId' in c.subject) {
-                            setParty({ bookingId: c.subject.bookingId, name: c.name });
-                          } else {
-                            void pick(c, true);
-                          }
+                          if (!openParty(c)) void pick(c, true);
                         }}
                       >
-                        {c.progress && c.progress.issued > 1 ? 'Check in…' : 'Check in'}
+                        {ticketCount(c) > 1 ? 'Check in…' : 'Check in'}
                       </Button>
                     </div>
                   </li>

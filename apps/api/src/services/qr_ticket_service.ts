@@ -680,6 +680,37 @@ export async function listPassesForBooking(tenantId: string, bookingId: string):
   return rows.map(bookingPassView);
 }
 
+/**
+ * The same passes for many bookings at once, keyed by booking id, for the lists
+ * the desk searches by name: a row can then say how many tickets it holds and
+ * which are good right now. A booking with no live or spent pass has no entry.
+ */
+export async function listPassesForBookings(
+  tenantId: string,
+  bookingIds: readonly string[],
+): Promise<Map<string, BookingPass[]>> {
+  const out = new Map<string, BookingPass[]>();
+  if (bookingIds.length === 0) return out;
+  const rows = await db
+    .select()
+    .from(qrTickets)
+    .where(
+      and(
+        eq(qrTickets.tenantId, tenantId),
+        inArray(qrTickets.bookingId, [...bookingIds]),
+        sql`${qrTickets.status} <> 'revoked'`,
+      ),
+    )
+    .orderBy(qrTickets.createdAt, qrTickets.label);
+  for (const t of rows) {
+    if (!t.bookingId) continue;
+    const list = out.get(t.bookingId);
+    if (list) list.push(bookingPassView(t));
+    else out.set(t.bookingId, [bookingPassView(t)]);
+  }
+  return out;
+}
+
 function bookingPassView(t: QrTicket): BookingPass {
   return {
     id: t.id,
@@ -713,8 +744,9 @@ export type QrScanSubject =
 /**
  * Lock the ticket a subject refers to, tenant-scoped. A code is unique; a
  * booking may own several passes (one per seat / per arena), so it resolves to
- * the first still-active one — a party of three checks in with three picks of
- * the same name — and, once none is active, to any of them so the verdict reads
+ * the first still-active one that is inside its window — a party of three checks
+ * in with three picks of the same name, and a morning ticket that has run out
+ * does not hide the evening one — and, once none is active, to any of them so the verdict reads
  * `already_used` / `expired` / `revoked` rather than `not_found`. A user
  * membership owns at most one.
  */
@@ -747,11 +779,13 @@ async function lockTicketFor(
     .select()
     .from(qrTickets)
     .where(and(eq(qrTickets.tenantId, tenantId), bySubject))
-    // An active pass first and, among those, one nobody has scanned yet. A
+    // An active pass first; among those, one good right now, then one not open
+    // yet, then one run out; and then one nobody has scanned yet. A
     // multi-use pass stays active after its scan, so without the second key
     // every pick of a party of three would land on the same seat.
     .orderBy(
       sql`case when ${qrTickets.status} = 'active' then 0 else 1 end`,
+      sql`case when ${qrTickets.validUntil} < now() then 2 when ${qrTickets.validFrom} > now() then 1 else 0 end`,
       sql`case when ${qrTickets.scanCount} = 0 then 0 else 1 end`,
       qrTickets.createdAt,
     )

@@ -64,11 +64,19 @@ Open **Check-in** in the portal navigation. There are three ways to validate:
 
 A few things to know about **Find by name**:
 
+- Each booking has its own line, saying what was bought and **how its tickets
+  stand right now**: "3 tickets · 1 can be checked in now · 1 opens 6:00 pm ·
+  1 already in". Someone who booked twice is listed twice, once for each
+  booking.
 - A booking with **several tickets** shows **Check in…** instead: it opens the
-  tickets, with everyone still to come ticked. Check the whole party in at
-  once ("Check in all 3"), or untick whoever is not here yet and check in the
-  rest. Event matches show how many are in so far ("1 of 3 checked in"). A
-  booking with one ticket is checked in with one click, as before.
+  tickets, each marked **Ready**, **Opens** (with the time), **Expired** or
+  **In**. The ready ones are ticked: check them all in at once ("Check in all
+  3"), or untick whoever is not here yet. **Peek** opens the same list, and
+  nothing is spent until you check someone in. A booking with one ticket is
+  checked in with one click.
+- When a ticket opens comes from its **Valid from** setting. Left blank, a
+  ticket is good from the moment it is bought, so an evening ticket reads
+  **Ready** in the morning too.
 - Only **today** is searched for bookings and events — a pass for another day
   wouldn't be valid anyway. Members are found whenever their membership is
   active.
@@ -141,8 +149,8 @@ back:
 - **When the real guest turns up** — scan their pass or find them by name. The
   result says **Already used**, with **Undo check-in** below it. This works for
   court bookings too. Undo it, then check them in as usual. If you found a
-  booking with several tickets by name, **Undo a check-in…** opens them, so you
-  can pick the right one.
+  booking with several tickets by name, **Check in…** opens them, with **Undo**
+  beside each one that is in, so you can pick the right one.
 
 Undoing takes back the ticket's **last** check-in. A single-use ticket works
 again, a multi-use one gets that scan back, and the person counts as not

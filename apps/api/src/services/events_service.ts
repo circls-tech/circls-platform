@@ -30,7 +30,12 @@ import {
 } from './listing_review.js';
 import type { PostBookingRedirect } from '../db/schema/post_booking_redirect.js';
 import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
-import { revokeQrTicketsForEvent, rewindowEventPasses } from './qr_ticket_service.js';
+import {
+  type BookingPass,
+  listPassesForBookings,
+  revokeQrTicketsForEvent,
+  rewindowEventPasses,
+} from './qr_ticket_service.js';
 import { reholdForEvent } from './settlement_hold_service.js';
 import { writeAudit, type AuditCtx } from '../lib/audit.js';
 import { BadRequest, Conflict, NotFound } from '../lib/errors.js';
@@ -104,6 +109,8 @@ export interface EventBookingRow {
   addOns: { name: string; quantity: number }[];
   /** Door check-in progress across the booking's QR passes. */
   checkIn: EventBookingCheckIn;
+  /** Those passes, with when each is valid (never their codes). */
+  passes: BookingPass[];
 }
 
 /**
@@ -180,7 +187,11 @@ export async function listEventBookings(
     limit 500
   `);
   const rows = raw as unknown as Record<string, unknown>[];
-  const extras = await addOnsForBookings(db, rows.map((r) => r['id'] as string));
+  const ids = rows.map((r) => r['id'] as string);
+  const [extras, passes] = await Promise.all([
+    addOnsForBookings(db, ids),
+    listPassesForBookings(tenantId, ids),
+  ]);
   return rows.map((r) => {
     const contact = (r['customer_contact'] as string | null) ?? null;
     const contactIsEmail = contact !== null && contact.includes('@');
@@ -205,6 +216,7 @@ export async function listEventBookings(
           ? new Date(r['qr_last_scanned_at'] as string).toISOString()
           : null,
       },
+      passes: passes.get(r['id'] as string) ?? [],
     };
   });
 }

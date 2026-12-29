@@ -6,30 +6,31 @@ import { useBookingPasses, useCheckInPasses, useUndoCheckIn } from '@/lib/api/qr
 import type { BookingPass } from '@/lib/api/types';
 import {
   type PassCheckIn,
+  type PassState,
   checkInButtonLabel,
   checkInSummary,
   defaultSelection,
   isWaiting,
   passName,
+  passState,
+  passStateLabel,
 } from '@/lib/checkin/passes';
-import { Badge, Button } from '@/lib/ui';
+import { Badge, type BadgeTone, Button } from '@/lib/ui';
 
-function fmtTime(iso: string, tz: string) {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: tz,
-    day: '2-digit',
-    month: 'short',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  }).format(new Date(iso));
-}
+const STATE_TONE: Record<PassState, BadgeTone> = {
+  ready: 'open',
+  not_open: 'warning',
+  expired: 'danger',
+  in: 'success',
+};
 
 /**
  * The tickets one booking holds, to check in together or a few at a time: a
  * party of three may arrive as three, or as two with one still parking. Every
- * ticket still to come starts ticked, so the common case is one click
- * ("Check in all 3"); untick whoever is not here yet. After a round the rest
+ * ticket that is good right now starts ticked, so the common case is one click
+ * ("Check in all 3"); untick whoever is not here yet. One that is not open yet
+ * or has expired says so and starts unticked. It can still be ticked, since the
+ * server decides and this device's clock may be off. After a round the rest
  * are left unticked. An Owner or Manager can also undo a check-in made by
  * mistake here. Used on an event's Registered table and on the Check-in
  * page.
@@ -53,7 +54,7 @@ export function BookingPassPicker({
   const undo = useUndoCheckIn(tenantId);
   const { can } = useMyRole(tenantId);
   const canUndo = can('events.write');
-  /** null = the default: everyone still to come. */
+  /** null = the default: everyone who can be checked in now. */
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [last, setLast] = useState<PassCheckIn[] | null>(null);
   /** What the last undo came to. */
@@ -61,7 +62,9 @@ export function BookingPassPicker({
 
   const rows = passes.data ?? [];
   const waiting = rows.filter(isWaiting);
-  const selected = picked ?? new Set(defaultSelection(rows));
+  const now = new Date();
+  const selected = picked ?? new Set(defaultSelection(rows, now));
+  const noneReady = waiting.length > 0 && !waiting.some((p) => passState(p, now) === 'ready');
   const chosen = waiting.filter((p) => selected.has(p.id));
   const label = checkInButtonLabel(chosen.length, waiting.length);
   const nameOf = (ticketId: string) => {
@@ -136,14 +139,11 @@ export function BookingPassPicker({
                     onChange={() => toggle(p.id)}
                   />
                   <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{passName(p, i)}</span>
-                  {open ? (
-                    <Badge tone="neutral" label="Not yet" />
-                  ) : (
-                    <Badge
-                      tone="success"
-                      label={p.lastScannedAt ? `In · ${fmtTime(p.lastScannedAt, tz)}` : 'In'}
-                    />
-                  )}
+                  <Badge
+                    className="shrink-0"
+                    tone={STATE_TONE[passState(p, now)]}
+                    label={passStateLabel(p, tz, now)}
+                  />
                 </label>
                 {!open && canUndo && (
                   <span className="pr-3">
@@ -190,6 +190,9 @@ export function BookingPassPicker({
             ))}
           </ul>
         </div>
+      )}
+      {noneReady && (
+        <p className="text-sm text-slate-500">None of the tickets still to come can be checked in right now.</p>
       )}
       {blocked && <p className="text-sm text-slate-500">{blocked}</p>}
 

@@ -447,6 +447,9 @@ export interface BookingListItem {
   firstStartAt: string;
   lastEndAt: string;
   slotCount: number;
+  /** The booking's QR passes, one per court; [] when none was issued. Absent
+   *  from an older API. */
+  passes?: BookingPass[];
 }
 
 export interface BookingSlot {
@@ -976,6 +979,8 @@ export interface EventBooking {
   /** Door check-in progress across the booking's QR passes. Optional only so
    *  a portal deployed ahead of its API still renders the list. */
   checkIn?: EventBookingCheckIn;
+  /** Those passes, with when each is valid. Absent from an older API. */
+  passes?: BookingPass[];
 }
 
 /** How far a registration is through the door (revoked passes not counted). */
