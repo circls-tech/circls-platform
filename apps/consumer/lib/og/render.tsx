@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ImageResponse } from 'next/og';
-import { createImageCache, type CardImage } from './image_cache';
+import { cardHost, needsOtherFonts } from './card_text';
+import { CardUnavailable, createImageCache, type CardImage } from './image_cache';
 import type { ListingCard } from './listing_card';
 import { shrinkPhoto } from './shrink';
 
@@ -18,15 +19,17 @@ const CORAL_SOFT = '#FBE3D6';
 
 const PHOTO_WIDTH = 480;
 
-/** Longest wait for a photo or a font. Cards are drawn one at a time, so one
- *  that never arrived would hold up all the others. */
+/** Longest wait for a photo or a font. */
 const FETCH_MS = 4000;
 
 /** Partners can upload up to 10 MB. */
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 
+/** How long to go without the brand fonts before asking for them again. */
+const FONT_RETRY_MS = 60_000;
+
 /** About 100 KB each. */
-const cached = createImageCache({ max: 100, incompleteMs: 60_000 });
+const cached = createImageCache({ max: 100, incompleteMs: 60_000, maxPending: 20, drawMs: 8000 });
 
 type Font = { name: string; data: ArrayBuffer; weight: 600 | 800; style: 'normal' };
 
@@ -53,7 +56,8 @@ async function googleFont(family: string, weight: 600 | 800): Promise<Font> {
 
 function loadFonts(): Promise<Font[]> {
   fonts ??= Promise.all([googleFont('Bricolage Grotesque', 800), googleFont('Plus Jakarta Sans', 600)]).catch(() => {
-    fonts = null; // try again on the next card
+    // Try again later, not on the next card: each would wait for the timeout.
+    setTimeout(() => (fonts = null), FONT_RETRY_MS).unref();
     return [];
   });
   return fonts;
@@ -126,14 +130,22 @@ function titleStyle(title: string): { text: string; fontSize: number } {
  * listing (a draft, a removed one) the card is the plain brand card.
  */
 export async function renderListingCard(card: ListingCard | null, origin: string): Promise<Response> {
-  const host = new URL(origin).host;
+  const host = cardHost(origin);
   // Everything the picture shows, so an edited listing is drawn afresh.
   const key = JSON.stringify([host, card && [card.kind, card.title, card.lines, card.pictures]]);
-  const { bytes, contentType } = await cached(key, () => drawCard(card, host));
-  return new Response(bytes, { headers: { 'Content-Type': contentType, 'Cache-Control': 'public, max-age=300' } });
+  try {
+    const { bytes, contentType } = await cached(key, () => loadParts(card), (parts) => drawCard(card, host, parts));
+    return new Response(bytes, { headers: { 'Content-Type': contentType, 'Cache-Control': 'public, max-age=300' } });
+  } catch (err) {
+    if (!(err instanceof CardUnavailable)) throw err;
+    return new Response(null, { status: 503, headers: { 'Retry-After': '30', 'Cache-Control': 'no-store' } });
+  }
 }
 
-async function drawCard(card: ListingCard | null, host: string): Promise<CardImage> {
+type Parts = Awaited<ReturnType<typeof loadParts>>;
+
+/** What a card is drawn from. */
+async function loadParts(card: ListingCard | null) {
   const [loaded, logo] = await Promise.all([loadFonts(), loadLogo()]);
   // The first picture that can be drawn.
   let photo: string | null = null;
@@ -144,6 +156,11 @@ async function drawCard(card: ListingCard | null, host: string): Promise<CardIma
     if (photo) break;
   }
   const complete = loaded.length > 0 && (tried === 0 || (tried === 1 && photo !== null));
+  return { loaded, logo, photo, complete };
+}
+
+async function drawCard(card: ListingCard | null, host: string, parts: Parts): Promise<CardImage> {
+  const { loaded, logo, photo } = parts;
   const display = loaded.length ? 'Bricolage Grotesque' : undefined;
   const body = loaded.length ? 'Plus Jakarta Sans' : undefined;
   const title = titleStyle(card?.title ?? 'Find your circle. Book your spot.');
@@ -222,5 +239,10 @@ async function drawCard(card: ListingCard | null, host: string): Promise<CardIma
     ),
     { ...OG_SIZE, ...(loaded.length ? { fonts: loaded } : {}) },
   );
-  return { ...(await asJpeg(png)), complete };
+  const image = await asJpeg(png);
+  const complete =
+    parts.complete &&
+    image.contentType === 'image/jpeg' && // a PNG is too big for some previews
+    !needsOtherFonts([title.text, ...(card?.lines ?? [])].join(' '));
+  return { ...image, complete };
 }
