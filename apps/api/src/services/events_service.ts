@@ -63,6 +63,8 @@ import {
   type RegistrationQuestionInput,
 } from './event_registration_questions_service.js';
 import { applicationQuestionsFrom } from './event_applications_service.js';
+import { paidOutPayment } from './settlement_credit.js';
+import { customerSearch, type CustomerSearch } from './customer_search.js';
 
 export interface EventBookingTicketLine {
   tierId: string;
@@ -104,6 +106,11 @@ export interface EventBookingRow {
   addOns: { name: string; quantity: number }[];
   /** Door check-in progress across the booking's QR passes. */
   checkIn: EventBookingCheckIn;
+  /** ISO 4217; `totalPaise` is in its minor units. */
+  currency: string;
+  /** What they paid has been sent on to the partner, so the partner can no
+   *  longer refund it — only Circls can. False once it's fully refunded. */
+  paidOut: boolean;
 }
 
 /**
@@ -130,20 +137,31 @@ export interface EventBookingCheckIn {
  * Email/phone come from the linked user account when the booking has one;
  * otherwise the free-text `customer_contact` is classified into whichever
  * column it resembles so exports still carry the contact.
+ *
+ * Only the newest 500 come back; `search` narrows them before that cap, so an
+ * older registration can still be found.
  */
 export async function listEventBookings(
   tenantId: string,
   eventId: string,
+  search?: CustomerSearch,
 ): Promise<EventBookingRow[]> {
   const raw = await db.execute<Record<string, unknown>>(sql`
-    select b.id, b.customer_name, b.customer_contact, b.status, b.total_paise, b.created_at,
+    select b.id, b.customer_name, b.customer_contact, b.status, b.total_paise, b.currency, b.created_at,
            b.payment_method,
            u.display_name as user_display_name, u.email as user_email, u.phone_e164 as user_phone,
            coalesce(t.tickets, '[]'::json)::text as tickets,
            coalesce(ans.answers, '[]'::json)::text as answers,
            coalesce(qr.issued, 0) as qr_issued,
            coalesce(qr.admitted, 0) as qr_admitted,
-           qr.last_scanned_at as qr_last_scanned_at
+           qr.last_scanned_at as qr_last_scanned_at,
+           exists (
+             select 1 from payments p
+              where p.booking_id = b.id
+                and p.kind = 'charge'
+                and p.status in ('captured', 'partially_refunded')
+                and ${paidOutPayment('p')}
+           ) as paid_out
     from bookings b
     left join users u on u.id = b.customer_user_id
     left join (
@@ -176,6 +194,10 @@ export async function listEventBookings(
     where b.tenant_id = ${tenantId}
       and b.item_type = 'event'
       and b.item_data->>'eventId' = ${eventId}
+      ${customerSearch(search, {
+        names: [sql`b.customer_name`, sql`u.display_name`],
+        contacts: [sql`b.customer_contact`, sql`u.email`, sql`u.phone_e164`],
+      })}
     order by b.created_at desc
     limit 500
   `);
@@ -205,6 +227,8 @@ export async function listEventBookings(
           ? new Date(r['qr_last_scanned_at'] as string).toISOString()
           : null,
       },
+      currency: r['currency'] as string,
+      paidOut: r['paid_out'] === true,
     };
   });
 }

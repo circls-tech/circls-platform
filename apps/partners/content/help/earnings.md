@@ -52,7 +52,7 @@ This will usually be lower than the net payout beside it, and for a recent perio
 
 **Rows fill in one at a time, not all together.** A payout is sent as separate amounts for each event, plan and venue it covers, and they are not always sent at once. So you may see one event's row fill in while another from the same week is still showing a dash — that does not mean anything is wrong with the second one, only that it has not been sent yet. A row stops short of its net payout until every part of it has gone out.
 
-**Paid out can be higher than net payout, and that is not a mistake.** If you refund a customer after the payout covering their booking has already gone out, the refund lowers what the period is worth without taking back money that has already reached you. So Paid out stays where it is while Net payout drops. The difference is settled against a later payout, and the page says by how much.
+**Paid out can be higher than net payout, and that is not a mistake.** If a customer is refunded after the payout covering their booking has already gone out (only circls can do that — see [Refunding a booking](/help/bookings)), the refund lowers what the period is worth without taking back money that has already reached you. So Paid out stays where it is while Net payout drops. The difference is settled against a later payout, and the page says by how much.
 
 If you sell in more than one currency, each one gets its own set of figures. They are never added together.
 
@@ -81,7 +81,7 @@ So a sale you see on this page today is money owed to you now, and paid on the n
 
 A period can show a negative figure, and that is the truth about that period rather than an error.
 
-It happens when refunds in the period outweigh sales in it — most obviously if you refund a booking that was sold last month. The refund is dated when you made it, so this month carries it. The difference is settled against a later payout.
+It happens when refunds in the period outweigh sales in it — most obviously if a booking that was sold last month is refunded. The refund is dated when it was made, so this month carries it. The difference is settled against a later payout.
 
 One thing to know about refunds: **circls' commission on a sale is not returned when you refund the customer.** The customer gets their money back in full, and the commission on that original sale stays charged. So a sale that is later refunded in full leaves a small negative amount behind rather than netting to exactly zero.
 

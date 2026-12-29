@@ -1,7 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import { EventRegistrations } from '@/components/EventRegistrations';
 import { ListingName } from '@/components/ListingName';
+import { MembershipMembers } from '@/components/MembershipMembers';
+import { VenueBookings } from '@/components/VenueBookings';
 import {
   useAdminTenantEvents,
   useAdminTenantMemberships,
@@ -22,9 +25,10 @@ import type {
 import { type CurrencyCode, formatPrice, formatTotal } from '@/lib/money';
 
 /**
- * The tenant page's Venues, Events and Memberships tabs: read-only mirrors of
- * the partner portal's three listings, split into the same shelves the partner
- * sees so an admin looking at a support ticket sees what the partner sees.
+ * The tenant page's Venues, Events and Memberships tabs: mirrors of the
+ * partner portal's three listings, split into the same shelves the partner sees
+ * so an admin looking at a support ticket sees what the partner sees. Each row
+ * opens onto its customers, where Circls refunds them.
  */
 
 const IST_DATE = new Intl.DateTimeFormat('en-IN', {
@@ -252,6 +256,8 @@ export function VenuesTab({ tenantId }: { tenantId: string }) {
   const { data, isLoading, isError, error } = useAdminTenantVenues(tenantId, shelf);
   const rows: AdminTenantVenueItem[] = data ?? [];
   const { byItem: money, unattributed } = useRevenueByItem(tenantId, 'venue');
+  /** The row whose customers are open, if any. */
+  const [openId, setOpenId] = useState<string | null>(null);
 
   return (
     <section className="space-y-3">
@@ -295,43 +301,60 @@ export function VenuesTab({ tenantId }: { tenantId: string }) {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {rows.map((v) => (
-              <tr key={v.id}>
-                <td className="px-4 py-2.5 text-slate-800">
-                  <ListingName name={v.name} url={v.url} className="text-slate-800" />
-                  <span className="block font-mono text-[10px] text-slate-400">{v.id}</span>
-                </td>
-                <td className="px-4 py-2.5 text-xs text-slate-600">
-                  {[v.city, v.state].filter(Boolean).join(', ') || (
-                    <span className="text-slate-400">—</span>
-                  )}
-                  {v.lat != null && v.lng != null && (
-                    <span className="block font-mono text-[10px] text-slate-400">
-                      {v.lat.toFixed(4)}, {v.lng.toFixed(4)}
-                    </span>
-                  )}
-                </td>
-                <td className="px-4 py-2.5 font-mono text-xs text-slate-600">{v.tzName}</td>
-                <td className="px-4 py-2.5">
-                  {v.tags.length > 0 ? (
-                    <span className="flex flex-wrap gap-1">
-                      {v.tags.map((tag) => (
-                        <Tag key={tag}>{tag}</Tag>
-                      ))}
-                    </span>
-                  ) : (
-                    <span className="text-xs text-slate-400">—</span>
-                  )}
-                </td>
-                <td className="px-4 py-2.5">
-                  {/* A partner's own suspended venue is "Closed" on their portal. */}
-                  <ListingStatusPill
-                    status={v.status}
-                    {...(v.status === 'suspended' ? { label: 'Closed' } : {})}
-                  />
-                </td>
-                <td className="px-4 py-2.5 text-xs text-slate-500">{fmtDate(v.createdAt)}</td>
-                <SalesCells money={money.get(v.id)} />
-              </tr>
+              <Fragment key={v.id}>
+                <tr>
+                  <td className="px-4 py-2.5 text-slate-800">
+                    <ListingName name={v.name} url={v.url} className="text-slate-800" />
+                    <span className="block font-mono text-[10px] text-slate-400">{v.id}</span>
+                    <button
+                      type="button"
+                      aria-expanded={openId === v.id}
+                      onClick={() => setOpenId(openId === v.id ? null : v.id)}
+                      className="mt-1 text-xs font-medium text-slate-600 underline hover:text-slate-900"
+                    >
+                      {openId === v.id ? 'Hide court bookings' : 'Court bookings and refunds'}
+                    </button>
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-slate-600">
+                    {[v.city, v.state].filter(Boolean).join(', ') || (
+                      <span className="text-slate-400">—</span>
+                    )}
+                    {v.lat != null && v.lng != null && (
+                      <span className="block font-mono text-[10px] text-slate-400">
+                        {v.lat.toFixed(4)}, {v.lng.toFixed(4)}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-slate-600">{v.tzName}</td>
+                  <td className="px-4 py-2.5">
+                    {v.tags.length > 0 ? (
+                      <span className="flex flex-wrap gap-1">
+                        {v.tags.map((tag) => (
+                          <Tag key={tag}>{tag}</Tag>
+                        ))}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-400">—</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {/* A partner's own suspended venue is "Closed" on their portal. */}
+                    <ListingStatusPill
+                      status={v.status}
+                      {...(v.status === 'suspended' ? { label: 'Closed' } : {})}
+                    />
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-slate-500">{fmtDate(v.createdAt)}</td>
+                  <SalesCells money={money.get(v.id)} />
+                </tr>
+                {openId === v.id && (
+                  <tr>
+                    <td colSpan={8} className="p-0">
+                      <VenueBookings venueId={v.id} tz={v.tzName} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         </TableShell>
@@ -356,6 +379,8 @@ export function EventsTab({ tenantId }: { tenantId: string }) {
     useAdminTenantEvents(tenantId, scope);
   const rows: AdminTenantEventBillingItem[] = data?.pages.flatMap((p) => p.rows) ?? [];
   const { byItem: money, unattributed } = useRevenueByItem(tenantId, 'event');
+  /** The event whose registrations are open, if any. */
+  const [openId, setOpenId] = useState<string | null>(null);
 
   return (
     <section className="space-y-3">
@@ -395,37 +420,54 @@ export function EventsTab({ tenantId }: { tenantId: string }) {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {rows.map((ev) => (
-              <tr key={ev.id}>
-                <td className="px-4 py-2.5 text-slate-800">
-                  <ListingName name={ev.name} url={ev.url} className="text-slate-800" />
-                  <span className="block font-mono text-[10px] text-slate-400">{ev.id}</span>
-                </td>
-                <td className="px-4 py-2.5 text-xs text-slate-600">
-                  {ev.venueName ?? <span className="text-slate-500">Standalone</span>}
-                  {ev.seriesId && (
-                    <span className="ml-1">
-                      <Tag>Recurring</Tag>
+              <Fragment key={ev.id}>
+                <tr>
+                  <td className="px-4 py-2.5 text-slate-800">
+                    <ListingName name={ev.name} url={ev.url} className="text-slate-800" />
+                    <span className="block font-mono text-[10px] text-slate-400">{ev.id}</span>
+                    <button
+                      type="button"
+                      aria-expanded={openId === ev.id}
+                      onClick={() => setOpenId(openId === ev.id ? null : ev.id)}
+                      className="mt-1 text-xs font-medium text-slate-600 underline hover:text-slate-900"
+                    >
+                      {openId === ev.id ? 'Hide registrations' : 'Registrations and refunds'}
+                    </button>
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-slate-600">
+                    {ev.venueName ?? <span className="text-slate-500">Standalone</span>}
+                    {ev.seriesId && (
+                      <span className="ml-1">
+                        <Tag>Recurring</Tag>
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-slate-500">
+                    {fmtEventTime(ev.startsAt, ev.tzName)}
+                    {ev.tzName && (
+                      <span className="block font-mono text-[10px] text-slate-400">{ev.tzName}</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-slate-500">
+                    {fmtEventTime(ev.endsAt, ev.tzName)}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="inline-flex items-center gap-1">
+                      <ListingStatusPill status={ev.status} />
+                      {/* Only All mixes shelves; on Archived every row would carry it. */}
+                      {scope === 'all' && ev.archived && <Tag>Archived</Tag>}
                     </span>
-                  )}
-                </td>
-                <td className="px-4 py-2.5 text-xs text-slate-500">
-                  {fmtEventTime(ev.startsAt, ev.tzName)}
-                  {ev.tzName && (
-                    <span className="block font-mono text-[10px] text-slate-400">{ev.tzName}</span>
-                  )}
-                </td>
-                <td className="px-4 py-2.5 text-xs text-slate-500">
-                  {fmtEventTime(ev.endsAt, ev.tzName)}
-                </td>
-                <td className="px-4 py-2.5">
-                  <span className="inline-flex items-center gap-1">
-                    <ListingStatusPill status={ev.status} />
-                    {/* Only All mixes shelves; on Archived every row would carry it. */}
-                    {scope === 'all' && ev.archived && <Tag>Archived</Tag>}
-                  </span>
-                </td>
-                <SalesCells money={money.get(ev.id)} />
-              </tr>
+                  </td>
+                  <SalesCells money={money.get(ev.id)} />
+                </tr>
+                {openId === ev.id && (
+                  <tr>
+                    <td colSpan={7} className="p-0">
+                      <EventRegistrations eventId={ev.id} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         </TableShell>
@@ -458,6 +500,8 @@ export function MembershipsTab({ tenantId }: { tenantId: string }) {
   const { data, isLoading, isError, error } = useAdminTenantMemberships(tenantId, shelf);
   const rows: AdminTenantMembershipItem[] = data ?? [];
   const { byItem: money, unattributed } = useRevenueByItem(tenantId, 'membership');
+  /** The row whose customers are open, if any. */
+  const [openId, setOpenId] = useState<string | null>(null);
 
   return (
     <section className="space-y-3">
@@ -505,30 +549,47 @@ export function MembershipsTab({ tenantId }: { tenantId: string }) {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {rows.map((m) => (
-              <tr key={m.id}>
-                <td className="px-4 py-2.5 text-slate-800">
-                  <ListingName name={m.name} url={m.url} className="text-slate-800" />
-                  {m.description && (
-                    <span className="block text-xs text-slate-400">{m.description}</span>
-                  )}
-                  <span className="block font-mono text-[10px] text-slate-400">{m.id}</span>
-                </td>
-                <td className="px-4 py-2.5 text-xs text-slate-600">
-                  {m.venueId ? (
-                    (m.venueName ?? 'Venue')
-                  ) : (
-                    <span className="text-slate-500">Org-wide</span>
-                  )}
-                </td>
-                <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600">
-                  {tiersSummary(m)}
-                </td>
-                <td className="px-4 py-2.5">
-                  <ListingStatusPill status={m.status} />
-                </td>
-                <td className="px-4 py-2.5 text-xs text-slate-500">{fmtDate(m.createdAt)}</td>
-                <SalesCells money={money.get(m.id)} />
-              </tr>
+              <Fragment key={m.id}>
+                <tr>
+                  <td className="px-4 py-2.5 text-slate-800">
+                    <ListingName name={m.name} url={m.url} className="text-slate-800" />
+                    {m.description && (
+                      <span className="block text-xs text-slate-400">{m.description}</span>
+                    )}
+                    <span className="block font-mono text-[10px] text-slate-400">{m.id}</span>
+                    <button
+                      type="button"
+                      aria-expanded={openId === m.id}
+                      onClick={() => setOpenId(openId === m.id ? null : m.id)}
+                      className="mt-1 text-xs font-medium text-slate-600 underline hover:text-slate-900"
+                    >
+                      {openId === m.id ? 'Hide members' : 'Members and refunds'}
+                    </button>
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-slate-600">
+                    {m.venueId ? (
+                      (m.venueName ?? 'Venue')
+                    ) : (
+                      <span className="text-slate-500">Org-wide</span>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600">
+                    {tiersSummary(m)}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <ListingStatusPill status={m.status} />
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-slate-500">{fmtDate(m.createdAt)}</td>
+                  <SalesCells money={money.get(m.id)} />
+                </tr>
+                {openId === m.id && (
+                  <tr>
+                    <td colSpan={7} className="p-0">
+                      <MembershipMembers membershipId={m.id} currency={m.currency} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         </TableShell>

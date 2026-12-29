@@ -564,7 +564,7 @@ export async function partnerBookingPayload(ctx: BookingNotifyContext): Promise<
 }
 
 /** Who cancelled, for booking.cancelled. */
-export type CancellationMode = 'event' | 'customer' | 'venue';
+export type CancellationMode = 'event' | 'customer' | 'venue' | 'circls';
 
 /** booking.cancelled — to the customer. */
 export function cancelledPayload(
@@ -578,11 +578,13 @@ export function cancelledPayload(
   // "Bandra Sports Club has cancelled your booking at Bandra Sports Club" reads
   // badly when the org and the place share a name.
   const orgName =
-    ctx.tenantName && ctx.tenantName !== d.placeName
-      ? ctx.tenantName
-      : ctx.itemType === 'event'
-        ? 'The organizer'
-        : 'The venue';
+    opts.mode === 'circls'
+      ? 'Circls'
+      : ctx.tenantName && ctx.tenantName !== d.placeName
+        ? ctx.tenantName
+        : ctx.itemType === 'event'
+          ? 'The organizer'
+          : 'The venue';
   const heroValue =
     ctx.itemType === 'membership' && ctx.membershipStartsAt && ctx.membershipEndsAt
       ? membershipSpan(ctx.membershipStartsAt, ctx.membershipEndsAt, ctx.tz, formatDay)

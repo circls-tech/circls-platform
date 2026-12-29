@@ -740,6 +740,9 @@ export interface RefundPreview {
   amountPaise: number;
   /** Refunded against the booking before now (e.g. a goodwill refund). */
   alreadyRefundedPaise: number;
+  /** Set when the money has already been paid out to the partner: the refund
+   *  would be refused, and only Circls can make it. */
+  paidOut?: true;
 }
 
 export type PaymentKind = 'charge' | 'refund' | 'adjustment';
@@ -976,6 +979,9 @@ export interface EventBooking {
   /** Door check-in progress across the booking's QR passes. Optional only so
    *  a portal deployed ahead of its API still renders the list. */
   checkIn?: EventBookingCheckIn;
+  /** Circls has already sent this registration's money to the partner, so
+   *  only Circls can refund it. Absent from an older API. */
+  paidOut?: boolean;
 }
 
 /** How far a registration is through the door (revoked passes not counted). */
@@ -1139,6 +1145,9 @@ export interface MembershipPurchase {
   /** circls took money for this membership, so it can be refunded. False for
    *  hand-added and free memberships, which have nothing to give back. */
   refundable: boolean;
+  /** Circls has already sent this membership's money to the partner, so only
+   *  Circls can refund it. Absent from an older API. */
+  paidOut?: boolean;
 }
 
 // ── Phase 17: API keys + outbound webhooks ────────────────────────────────────

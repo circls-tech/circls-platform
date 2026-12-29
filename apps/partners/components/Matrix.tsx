@@ -4,7 +4,8 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Slot } from '@/lib/api/types';
 import { type CurrencyCode, currencySymbol, formatMoney } from '@/lib/currency';
 import { Badge, Button, Card, Input } from '@/lib/ui';
-import { useBookingDetail } from '@/lib/api/queries';
+import { useBookingDetail, useRefundPreview } from '@/lib/api/queries';
+import { PAID_OUT_REFUND_COPY } from '@/lib/bookings/refund_copy';
 import { fmtTimeKey, gridDayIndex, sortTimeKeys } from '@/lib/schedule/grid';
 import { useGridSelection } from './useGridSelection';
 
@@ -237,6 +238,9 @@ function Inspector({
       : null;
   const detailBookingId = singleBookedSlot?.bookingId ?? null;
   const { data: bookingDetail } = useBookingDetail(detailBookingId);
+  // Cancelling refunds the customer, which the partner can't do once the money
+  // has been paid out to them.
+  const paidOut = useRefundPreview(detailBookingId, Boolean(onCancel)).data?.paidOut === true;
 
   const hasLockedSlots = selectedSlots.some(
     (s) => s.status === 'booked' || s.status === 'held',
@@ -366,13 +370,17 @@ function Inspector({
           n === 1 &&
           selectedSlots[0]?.status === 'booked' &&
           selectedSlots[0]?.bookingId && (
-            <Button
-              size="sm"
-              variant="danger"
-              onClick={() => onCancel(selectedSlots[0]!.bookingId!)}
-            >
-              Cancel booking
-            </Button>
+            <>
+              <Button
+                size="sm"
+                variant={paidOut ? 'secondary' : 'danger'}
+                disabled={paidOut}
+                onClick={() => onCancel(selectedSlots[0]!.bookingId!)}
+              >
+                Cancel booking
+              </Button>
+              {paidOut && <p className="text-xs text-slate-500">{PAID_OUT_REFUND_COPY}</p>}
+            </>
           )}
       </div>
     </Card>
