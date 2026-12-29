@@ -204,6 +204,8 @@ Two actions end a membership, and which you want depends on the money:
 - **Refund** hands back what the member paid and ends the membership. If the pass was bought together with others in one payment (see **Several passes in one purchase** below), the whole payment goes back and all of them end — the button reads **Refund all 5** and asks you to confirm. It is offered only where circls actually took the money — a hand-added member paid you directly, a free plan has nothing to give back, and a pass still **Awaiting payment** has not been paid for, so none of them shows it. The refund is made in full regardless of how much of the membership has run, the same way a staff-cancelled event registration is, and it is recorded in the audit log. Read-only members don't see this button.
 - **Cancel** ends the membership and frees its seat on the tier, so someone else can take it, but returns no money. Use it when the refund happened elsewhere, or when there was nothing to refund.
 
+**After the payout, Refund is greyed out.** Once circls has sent you the money for a membership, it reads **Paid out** and you can no longer refund it yourself, even while the membership is still running. Contact circls and we'll refund the member; the refund is taken off a later payout. A payout that is still pending doesn't block refunds, and **Cancel** always works, since it returns no money.
+
 Either way, the member's QR pass stops working straight away — the door reads it as **revoked**. Editing a cancelled member's dates does not bring it back. If you reactivate a cancelled member, their pass works again.
 
 ## Several passes in one purchase

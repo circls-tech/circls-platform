@@ -214,6 +214,7 @@ How it works:
 - **Tier times** — a tier's own start and end are part of the tier and change through a request too. Once approved, QR passes already issued for it (and for the whole event, when its dates move) are re-timed to match, so the door admits people at the new time. Everyone whose booking now starts at a different time is sent the new time by SMS and email, and their reminders are re-queued for it.
 - **Sub-events and the order of tiers** don't go through a request: change them in the **Tier order and sub-events** card, which applies at once. A request you filed earlier won't undo those changes when it is approved — a tier only moves to another sub-event if you picked that in the request. If a sub-event the request names has been removed by then, the tier ends up under none.
 - **Tier safety rules** — a tier that already has registrations can't be removed, and a tier's capacity can't be set below the number of tickets already sold. Editing a tier keeps sold tickets attached to it (renames and price changes never affect tickets people already hold — new buyers pay the new price).
+- **Price history** — **Settings → Activity Log** records the ticket prices an event was created with (`event.created`) and the old and new prices each time its tiers are edited (`event.updated`).
 - If the event is **cancelled** while a request is pending, the request can no longer be approved.
 - **Moving the date moves the payout.** Money taken online for an event is held until shortly after the event ends, so refunds are always possible while it is still ahead. Rescheduling a live event re-times that hold for every ticket already sold: push the event later and its revenue is paid out later, bring it forward and the payout follows. Moving it to a date that has already passed doesn't release the money on the spot — it still waits out the usual short hold, counted from when the change is approved. Revenue already paid out in an earlier payout stays where it is.
 
@@ -426,6 +427,8 @@ Every row in the **Registered** table has a **Refund** button for Owners, Manage
 - revokes the attendee's QR entry passes so they can no longer check in;
 - frees the seats — tier sold counts and any per-person ticket limits no longer count the cancelled registration;
 - moves the row to the **Cancelled** table.
+
+**After the payout, Refund is greyed out.** Once circls has sent you the money for a registration, its row reads **Paid out** and you can no longer refund it yourself. Contact circls and we'll refund the attendee; the refund is taken off a later payout. A payout that is still pending doesn't block refunds.
 
 Free registrations, registrations paid to you directly, and payments that were never completed are simply cancelled — there is nothing to refund. Either way, the confirmation shows exactly what will be refunded before you confirm. This can't be undone; the attendee has to register again if plans change.
 

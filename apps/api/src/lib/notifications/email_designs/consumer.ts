@@ -71,7 +71,8 @@ export const bookingConfirmed: EmailDesign = {
 // drives the copy:
 //   eventCancelled — the organizer (or Circls) cancelled the whole event;
 //   byCustomer     — the customer cancelled their own booking;
-//   (neither)      — the venue/organizer cancelled this booking.
+//   (neither)      — the venue/organizer cancelled this booking, or Circls did
+//                    (orgName is then "Circls").
 // Variables: firstName, orgName, placeName, subjectName, shortDate, heroValue,
 // rows[], refundText? (a refund was issued with the cancellation),
 // refundAtVenue? (that refund is cash at the venue), organizerRefundPending?

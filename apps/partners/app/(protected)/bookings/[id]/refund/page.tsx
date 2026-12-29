@@ -10,7 +10,7 @@ import {
 } from '@/lib/api/queries';
 import { ApiError } from '@/lib/api/client';
 import type { CancelResult } from '@/lib/api/types';
-import { refundTierCopy } from '@/lib/bookings/refund_copy';
+import { PAID_OUT_REFUND_COPY, refundTierCopy } from '@/lib/bookings/refund_copy';
 import { formatMoney, useCurrency } from '@/lib/currency';
 import { RoleNotice } from '@/components/RoleNotice';
 import { BackLink, Badge, Button, Card, Input } from '@/lib/ui';
@@ -171,6 +171,11 @@ export default function RefundBookingPage() {
                     already refunded before now.
                   </p>
                 )}
+                {preview.data?.paidOut && (
+                  <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                    {PAID_OUT_REFUND_COPY}
+                  </p>
+                )}
                 <p className="text-xs text-slate-500">
                   Final refund amount is decided by the server at the moment you submit.
                 </p>
@@ -198,10 +203,10 @@ export default function RefundBookingPage() {
                   </Button>
                   <Button
                     type="submit"
-                    variant="danger"
+                    variant={preview.data?.paidOut ? 'secondary' : 'danger'}
                     size="sm"
                     loading={submitting}
-                    disabled={!reason.trim() || preview.isLoading}
+                    disabled={!reason.trim() || preview.isLoading || preview.data?.paidOut === true}
                   >
                     Refund booking
                   </Button>
