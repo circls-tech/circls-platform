@@ -13,7 +13,6 @@ import {
 } from '../db/schema/index.js';
 import { __resetNotificationsForTesting } from '../lib/notifications/index.js';
 import { formatWhen, noAutoLink } from '../lib/notifications/email_format.js';
-import { ticketForConfirmationEmail } from './qr_ticket_service.js';
 import { notifyBookingCancelled, notifyBookingConfirmed, notifyEventCancelled } from './notification_service.js';
 
 const runIntegration = Boolean(process.env.RUN_INTEGRATION);
@@ -128,6 +127,8 @@ describe.skipIf(!runIntegration)('event booking confirmation (integration)', () 
       code: `one-${b!.id}`,
       label: 'B',
       title: 'One of your 3 tickets',
+      // Nobody's account is behind this booking, so it has no page to open.
+      note: 'This QR lets in one person. For your other tickets, give your name at the venue.',
     });
     // No other message carries a ticket: whoever holds one gets in.
     for (const r of rows.filter((x) => x.id !== email!.id)) expect(r.payload['ticketQr']).toBeUndefined();
@@ -135,28 +136,6 @@ describe.skipIf(!runIntegration)('event booking confirmation (integration)', () 
     // The event's own start time now drives the SMS reminders too.
     const reminders = rows.filter((r) => r.templateKey.startsWith('booking.reminder_'));
     expect(reminders.length).toBeGreaterThan(0);
-  });
-
-  it('finds the ticket of a paid booking inside the transaction that confirms it', async () => {
-    const [b] = await db
-      .insert(bookings)
-      .values({
-        tenantId,
-        venueId,
-        itemType: 'event',
-        itemData: { eventId },
-        channel: 'circls',
-        paymentMethod: 'free',
-        status: 'confirmed',
-        customerName: 'Paid Guest',
-        totalPaise: 0,
-      })
-      .returning();
-    await db.transaction(async (tx) => {
-      await tx.insert(qrTickets).values({ tenantId, bookingId: b!.id, itemType: 'event', label: 'Solo', code: `tx-${b!.id}` });
-      expect(await ticketForConfirmationEmail(b!.id, tx)).toEqual({ code: `tx-${b!.id}`, label: 'Solo', total: 1 });
-      expect(await ticketForConfirmationEmail(b!.id)).toBeNull();
-    });
   });
 
   it('an event called off queues its holders’ messages; refunding one later sends only the receipt', async () => {

@@ -115,6 +115,7 @@ const TEMPLATES: Record<string, TemplateDef> = {
         'Your booking has been moved. Here are the new details.\n\n' +
         '{{details}}\n' +
         'Booking ref: {{bookingId}}\n\n' +
+        '{{passNote}}' +
         'If this time does not suit you, reply to the venue or cancel from your bookings.\n— Circls',
     },
     whatsapp: {

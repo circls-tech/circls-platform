@@ -48,6 +48,7 @@ import {
   payoutSentPayload,
   supportRequestedPayload,
   refundedPayload,
+  reissuedPassNote,
   type BookingNotifyContext,
   type CancellationMode,
   type ListingNotifyType,
@@ -208,12 +209,8 @@ async function notifyPartner(
 /** Called from booking confirmation flow. Phase-12/14 services call this after
  *  flipping a booking to `confirmed`. Tells the customer (SMS, WhatsApp,
  *  email), the org (email, unless the org entered it at the desk), and queues
- *  the reminders. `tx`: the transaction that issued the booking's tickets,
- *  when it hasn't committed yet. */
-export async function notifyBookingConfirmed(
-  bookingId: string,
-  tx?: Parameters<typeof ticketForConfirmationEmail>[1],
-): Promise<void> {
+ *  the reminders. Call it once the booking and its tickets are committed. */
+export async function notifyBookingConfirmed(bookingId: string): Promise<void> {
   const ctx = await loadBookingContext(bookingId);
   if (!ctx) {
     logger.warn({ bookingId }, 'notify_booking_confirmed_missing');
@@ -246,7 +243,7 @@ export async function notifyBookingConfirmed(
     await safeDispatch({
       ...common,
       // Only the customer's own email carries a ticket: whoever holds it gets in.
-      payload: customerConfirmedPayload(ctx, await ticketForConfirmationEmail(bookingId, tx)),
+      payload: customerConfirmedPayload(ctx, await ticketForConfirmationEmail(bookingId)),
       channel: 'email' as NotificationChannel,
       recipient: ctx.email,
       templateKey: 'booking.confirmed',
@@ -347,8 +344,12 @@ export async function notifyBookingRescheduled(bookingId: string): Promise<void>
     }
   }
   if (ctx.email) {
+    // Moving a court booking replaces its tickets, so the QR in the
+    // confirmation email is dead. An event's tickets keep their codes.
+    const reissued = ctx.itemType === 'slot' && (await ticketForConfirmationEmail(bookingId)) !== null;
     await safeDispatch({
       ...common,
+      payload: { ...payload, passNote: reissued ? reissuedPassNote(ctx) : '' },
       channel: 'email' as NotificationChannel,
       recipient: ctx.email,
       templateKey: 'booking.rescheduled',

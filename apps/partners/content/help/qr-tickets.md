@@ -181,6 +181,8 @@ app (and on their membership card for membership passes) as soon as the
 purchase is confirmed, together with the validity window and remaining scans.
 
 The booking confirmation email shows **one** ticket's QR too. When the booking
-has several tickets, the email says so and links to the booking for the rest.
+has several tickets, the email says so and points to the booking for the rest. A
+guest your team registered has no booking page, so they are told to give their
+name at the venue instead.
 One QR always checks in one ticket: to let the rest of a group in, open
 **Others on this booking** after scanning it.

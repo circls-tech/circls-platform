@@ -14,6 +14,18 @@ describe('GET /v1/ticket-qr/:file', () => {
     await app.close();
   });
 
+  it('keeps the ticket code out of the request log', async () => {
+    const lines: string[] = [];
+    const app = Fastify({ logger: { level: 'info', stream: { write: (l: string) => void lines.push(l) } } });
+    await app.register(ticketQrRoutes);
+    app.get('/other', async () => 'ok');
+    expect((await app.inject({ method: 'GET', url: '/v1/ticket-qr/5Gm2P9tXkQabcdefghij_-.png' })).statusCode).toBe(200);
+    await app.inject({ method: 'GET', url: '/other' });
+    expect(lines.join('')).toContain('/other');
+    expect(lines.join('')).not.toContain('5Gm2P9tXkQ');
+    await app.close();
+  });
+
   it('draws nothing for anything that is not a ticket code', async () => {
     const app = Fastify();
     await app.register(ticketQrRoutes);

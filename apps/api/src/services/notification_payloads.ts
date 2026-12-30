@@ -477,6 +477,18 @@ function bookingDisplay(ctx: BookingNotifyContext): BookingDisplay {
 const refRow = (ctx: BookingNotifyContext): DetailRow => ({ label: 'Booking ref', value: ctx.bookingRef, mono: true });
 const bookingUrl = (ctx: BookingNotifyContext): string => `${consumerUrl()}/me/bookings/${ctx.bookingId}`;
 
+/** For the "booking moved" email, when the move replaced the booking's tickets.
+ *  A booking with no account behind it has no page its customer can open. */
+export function reissuedPassNote(ctx: BookingNotifyContext): string {
+  return (
+    'Any entry QR we emailed you before no longer works. ' +
+    (ctx.customerUserId
+      ? `Your new one is in your booking: ${bookingUrl(ctx)}`
+      : 'Give your name at the venue to check in.') +
+    '\n\n'
+  );
+}
+
 /** booking.confirmed — to the customer. */
 export function customerConfirmedPayload(
   ctx: BookingNotifyContext,
@@ -505,7 +517,11 @@ export function customerConfirmedPayload(
             title: ticket.total > 1 ? `One of your ${ticket.total} tickets` : 'Your ticket',
             note:
               ticket.total > 1
-                ? 'This QR lets in one person. Your other tickets are in your booking, each with its own QR.'
+                ? `This QR lets in one person. ${
+                    ctx.customerUserId
+                      ? 'Your other tickets are in your booking, each with its own QR. If you share this one with a friend, use another yourself.'
+                      : 'For your other tickets, give your name at the venue.'
+                  }`
                 : 'Show this QR at the venue to check in.',
           },
         }

@@ -81,14 +81,10 @@ export interface EmailTicket {
  * The ticket whose QR goes in the booking confirmation: the first that can
  * still be used, soonest to open. Only one is sent, since a ticket admits one
  * person and the email may be passed around; the rest are on the booking page.
- * Null when the booking has no usable pass. `tx`: a paid booking is confirmed
- * inside a transaction that nothing outside it can see yet.
+ * Null when the booking has no usable pass.
  */
-export async function ticketForConfirmationEmail(
-  bookingId: string,
-  tx: Database = db,
-): Promise<EmailTicket | null> {
-  const rows = await tx
+export async function ticketForConfirmationEmail(bookingId: string): Promise<EmailTicket | null> {
+  const rows = await db
     .select({
       code: qrTickets.code,
       label: qrTickets.label,
