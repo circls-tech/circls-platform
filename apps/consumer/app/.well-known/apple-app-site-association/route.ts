@@ -6,8 +6,11 @@
  * website's half of the handshake behind the app's `applinks:circls.app`
  * entitlement (circls-flutter PR #97, `docs/STORE_RELEASE.md`).
  *
- * Scoped to a friend's ticket link, the one page the app opens from a link
- * (`/tickets/:token`); everything else on circls.app stays in the browser.
+ * Scoped to the two pages the app opens from a link: a friend's ticket
+ * (`/tickets/:token`) and a booking, as linked from its emails
+ * (`/me/bookings/:id`). Everything else on circls.app stays in the browser,
+ * the bookings list included: the app sends people there when a booking
+ * belongs to another sign-in.
  * Phones whose app has no such entitlement ignore this file.
  *
  * A route handler rather than a `public/` file, as in the partners app: the
@@ -25,7 +28,10 @@ export function GET(): Response {
       details: [
         {
           appIDs: [APP_ID],
-          components: [{ '/': '/tickets/*', comment: 'Shared ticket links open in the app' }],
+          components: [
+            { '/': '/tickets/*', comment: 'Shared ticket links open in the app' },
+            { '/': '/me/bookings/?*', comment: 'Booking links from emails open in the app' },
+          ],
         },
       ],
     },

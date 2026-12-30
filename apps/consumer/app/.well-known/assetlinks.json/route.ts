@@ -4,8 +4,8 @@
  * Served at https://circls.app/.well-known/assetlinks.json (no redirect).
  * Android reads it when the app is installed, and from then on opens the links
  * the app's manifest claims in the app instead of the browser. Which links
- * those are is set there, not here: only `/tickets/` (circls-flutter PR #97,
- * `docs/STORE_RELEASE.md`). The iOS half is `apple-app-site-association`.
+ * those are is set there, not here: only `/tickets/` and `/me/bookings/`
+ * (circls-flutter `docs/STORE_RELEASE.md`). The iOS half is `apple-app-site-association`.
  */
 
 export const dynamic = 'force-static';
