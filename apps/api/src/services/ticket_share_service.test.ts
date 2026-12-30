@@ -16,9 +16,12 @@ import {
   shareTicket,
   withdrawTicketShare,
 } from './ticket_share_service.js';
+import { listPassesForBooking } from './qr_ticket_service.js';
 
 const runIntegration = Boolean(process.env.RUN_INTEGRATION);
 const DAY = 24 * 60 * 60 * 1000;
+
+const rowsOfWindow = (r: unknown) => (r as { valid_until: string | null }[])[0]!.valid_until;
 
 afterAll(async () => {
   await closeDb();
@@ -185,6 +188,15 @@ describe.skipIf(!runIntegration)('share booking (ticket shares)', () => {
     expect(await claimTicketShare(priya, token)).toEqual({ bookingId });
     expect((await previewTicketShare(priya, token)).state).toBe('yours');
 
+    // The door sees whose ticket it is, by first name; nobody has the others.
+    const door = await listPassesForBooking(tenantId, bookingId);
+    expect(door).toHaveLength(3);
+    expect(Object.fromEntries(door.map((p) => [p.id, p.sharedWith]))).toEqual({
+      [tickets[0]!]: { name: 'Priya' },
+      [tickets[1]!]: null,
+      [tickets[2]!]: null,
+    });
+
     const row = (await listMyBookings(priya)).find((b) => b.id === bookingId)!;
     expect(row).toMatchObject({ sharedBy: 'Asha', totalPaise: 0, venueName: `TShare Arena ${tag}` });
 
@@ -232,6 +244,21 @@ describe.skipIf(!runIntegration)('share booking (ticket shares)', () => {
     // A fresh link can be made for it.
     const again = await shareTicket(asha, bookingId, tickets[2]!);
     expect(again.token).not.toBe(token);
+  });
+
+  it('a ticket whose own time is over can still be shared, and the link says when it ended', async () => {
+    const ended = new Date(Date.now() - 60 * 60 * 1000);
+    const before = rowsOfWindow(await db.execute(sql`select valid_until from qr_tickets where id = ${tickets[1]!}::uuid`));
+    await db.execute(sql`update qr_tickets set valid_until = ${ended.toISOString()}::timestamptz where id = ${tickets[1]!}::uuid`);
+    try {
+      const { token } = await shareTicket(asha, bookingId, tickets[1]!);
+      expect(await previewTicketShare(ravi, token)).toMatchObject({
+        state: 'available',
+        ticketValidUntil: ended.toISOString(),
+      });
+    } finally {
+      await db.execute(sql`update qr_tickets set valid_until = ${before}::timestamptz where id = ${tickets[1]!}::uuid`);
+    }
   });
 
   it('memberships, finished bookings and cancelled bookings can’t be shared', async () => {

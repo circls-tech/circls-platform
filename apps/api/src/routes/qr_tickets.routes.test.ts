@@ -82,6 +82,7 @@ describe.skipIf(!runIntegration)('GET /v1/tenants/:tenantId/bookings/:bookingId/
       'maxScans',
       'multiUse',
       'scanCount',
+      'sharedWith',
       'status',
       'validFrom',
       'validUntil',

@@ -742,7 +742,7 @@ export async function applyPaymentCaptured(args: CaptureArgs): Promise<void> {
       // call would not see the uncommitted status flip). Idempotent on replay.
       await issueQrTicketsForBooking(booking.id, tx);
       // Phase 13 wires the actual SMS/email; today this is a no-op stub.
-      await notifyBookingConfirmed(booking.id);
+      await notifyBookingConfirmed(booking.id, tx);
       return;
     }
 

@@ -131,9 +131,24 @@ export function undoIsForPicking(result: QrScanResult): boolean {
   return result.outcome === 'already_used' && (result.ticket?.bookingPasses?.total ?? 0) > 1;
 }
 
-/** The passes ticked to start with: everyone who can be checked in now. */
-export function defaultSelection(passes: readonly BookingPass[], now: Date): string[] {
-  return passes.filter((p) => passState(p, now) === 'ready').map((p) => p.id);
+/**
+ * The passes ticked to start with: everyone who can be checked in now. When
+ * staff looked up a friend holding one of the tickets, `only` narrows that to
+ * the friend's: the rest of the party may not be here.
+ */
+export function defaultSelection(
+  passes: readonly BookingPass[],
+  now: Date,
+  only: readonly string[] = [],
+): string[] {
+  return passes
+    .filter((p) => passState(p, now) === 'ready' && (only.length === 0 || only.includes(p.id)))
+    .map((p) => p.id);
+}
+
+/** "Shared with Ravi": whose ticket it is, once a friend accepted it; else null. */
+export function sharedWithLabel(p: BookingPass): string | null {
+  return p.sharedWith ? `Shared with ${p.sharedWith.name ?? 'a friend'}` : null;
 }
 
 /** What to call a pass: its label, or its place in the list when it has none. */

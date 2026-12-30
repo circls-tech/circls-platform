@@ -16,6 +16,8 @@ import {
   NO_PASS_DETAIL,
   NO_PASS_TITLE,
   OUTCOME_META,
+  foundByFriend,
+  friendNames,
   searchCandidates,
   ticketCount,
 } from '@/lib/checkin/candidates';
@@ -118,6 +120,8 @@ function CheckInInner() {
     /** The zone its times are shown in. */
     tz: string;
     undoing?: boolean;
+    /** Found through a friend: the friend's tickets, the only ones ticked. */
+    only?: string[];
   } | null>(null);
 
   /** Asking again whether someone listed as still paying has paid by now. */
@@ -128,7 +132,12 @@ function CheckInInner() {
     if (ticketCount(c) < 2 || !('bookingId' in c.subject)) return false;
     setErr(null);
     setUndone(null);
-    setParty({ bookingId: c.subject.bookingId, name: c.name, tz: resolveTz(c.tz) });
+    setParty({
+      bookingId: c.subject.bookingId,
+      name: c.name,
+      tz: resolveTz(c.tz),
+      only: foundByFriend(c, nameQuery),
+    });
     return true;
   }
 
@@ -299,7 +308,9 @@ function CheckInInner() {
           subtitle={
             party.undoing
               ? 'This booking has several tickets. Click Undo on the one that was checked in by mistake.'
-              : 'This booking has several tickets. The ones that can be checked in now are ticked: check them all in, or untick whoever is not here yet.'
+              : party.only?.length
+                ? 'This booking has several tickets. Only the friend you searched for is ticked, if their ticket can be used now. Tick anyone else who is here.'
+                : 'This booking has several tickets. The ones that can be checked in now are ticked: check them all in, or untick whoever is not here yet.'
           }
         >
           <BookingPassPicker
@@ -307,6 +318,7 @@ function CheckInInner() {
             bookingId={party.bookingId}
             tz={party.tz}
             blocked={suspended ? ADMIT_PAUSED : null}
+            only={party.only}
             onClose={reset}
           />
         </Card>
@@ -360,6 +372,9 @@ function CheckInInner() {
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500">{holdingLine(c, resolveTz)}</p>
                       <TicketsLine candidate={c} tz={resolveTz(c.tz)} />
+                      {friendNames(c).length > 0 && (
+                        <p className="mt-0.5 text-xs text-slate-500">Shared with {friendNames(c).join(', ')}</p>
+                      )}
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <Button

@@ -7,6 +7,7 @@ import { useClaimTicketShare, useTicketSharePreview } from '@/lib/api/consumer';
 import type { TicketSharePreview } from '@/lib/api/types';
 import { useAuth } from '@/lib/firebase/auth_context';
 import { formatDayAtTime } from '@/lib/format';
+import { pastValidUntil } from '@/lib/ticket_expiry';
 import { Button, Card } from '@/lib/ui';
 
 /** Why a link can't be added, in the words the person opening it needs. */
@@ -57,6 +58,8 @@ export default function SharedTicketPage({ params }: { params: Promise<{ token: 
 
   const s = previewQ.data;
   const blocked = s ? blockedMessage(s) : null;
+  // Its own time can be over while the event is still on; it can be added all the same.
+  const expired = (s?.state === 'available' || s?.state === 'yours') && pastValidUntil(s.ticketValidUntil);
 
   return (
     <div className="min-h-screen">
@@ -84,6 +87,13 @@ export default function SharedTicketPage({ params }: { params: Promise<{ token: 
               {s.place && <p>📍 {s.place}</p>}
               {s.ticketLabel && <p>🎟️ {s.ticketLabel}</p>}
             </div>
+
+            {expired && s.ticketValidUntil && (
+              <p className="mt-4 text-sm font-semibold text-petal-red">
+                This ticket expired on {formatDayAtTime(s.ticketValidUntil, s.timeZone)}, so it may not get you in.
+                Check with {s.sharedBy ?? 'your friend'} first.
+              </p>
+            )}
 
             {s.state === 'available' && (
               <>

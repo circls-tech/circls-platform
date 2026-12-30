@@ -289,6 +289,9 @@ export interface BookingPass {
   lastScannedAt: string | null;
   validFrom: string | null;
   validUntil: string | null;
+  /** The friend who accepted this ticket, by first name (null when they gave
+   *  none). Null = not shared or not accepted yet; absent from an older API. */
+  sharedWith?: { name: string | null } | null;
 }
 
 export interface QrScanResult {

@@ -11,6 +11,8 @@ import {
   matchesPerson,
   memberCandidates,
   overlapsDay,
+  foundByFriend,
+  friendNames,
   searchCandidates,
   slotCandidates,
   ticketCount,
@@ -231,5 +233,43 @@ describe('check-in candidates', () => {
     expect(overlapsDay(ev('2030-01-03T00:00:00Z', '2030-01-03T02:00:00Z'), day)).toBe(false);
     expect(overlapsDay(ev('2030-01-01T10:00:00Z', '2030-01-01T12:00:00Z'), day)).toBe(false);
     expect(overlapsDay(ev(null, null), day)).toBe(false);
+  });
+});
+
+describe('finding a booking by a friend holding one of its tickets', () => {
+  const ticket = (id: string, friend?: string) => ({
+    id,
+    label: null,
+    status: 'active' as const,
+    multiUse: false,
+    maxScans: null,
+    scanCount: 0,
+    lastScannedAt: null,
+    validFrom: null,
+    validUntil: null,
+    sharedWith: friend ? { name: friend } : null,
+  });
+  const c = {
+    key: 'event:1',
+    name: 'Asha',
+    contacts: ['+91 90000 22222'],
+    kind: 'event' as const,
+    holding: 'Mixer',
+    subject: { bookingId: '1' },
+    passes: [ticket('a'), ticket('b', 'Ravi'), ticket('c', 'Meera')],
+  };
+
+  it('finds it by the friend, and says which ticket is theirs', () => {
+    for (const q of ['ravi', 'RAV', 'Ravi Sample']) {
+      expect(searchCandidates([c], q).hits).toEqual([c]);
+      expect(foundByFriend(c, q)).toEqual(['b']);
+    }
+    expect(friendNames(c)).toEqual(['Ravi', 'Meera']);
+  });
+
+  it('is the whole booking when the booker is searched for', () => {
+    expect(foundByFriend(c, 'asha')).toEqual([]);
+    expect(searchCandidates([c], 'ravindra').hits).toEqual([]);
+    expect(searchCandidates([c], ' ').hits).toEqual([]);
   });
 });

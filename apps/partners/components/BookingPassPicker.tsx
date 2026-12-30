@@ -14,6 +14,7 @@ import {
   passName,
   passState,
   passStateLabel,
+  sharedWithLabel,
 } from '@/lib/checkin/passes';
 import { Badge, type BadgeTone, Button } from '@/lib/ui';
 
@@ -42,6 +43,7 @@ export function BookingPassPicker({
   bookingId,
   tz,
   blocked,
+  only,
   onClose,
 }: {
   tenantId: string;
@@ -49,6 +51,8 @@ export function BookingPassPicker({
   tz: string;
   /** Why nobody can be checked in right now (a suspended organisation). */
   blocked?: string | null;
+  /** Start with just these ticked: the tickets of the friend staff looked up. */
+  only?: string[];
   onClose: () => void;
 }) {
   const passes = useBookingPasses(tenantId, bookingId);
@@ -65,7 +69,7 @@ export function BookingPassPicker({
   const rows = passes.data ?? [];
   const waiting = rows.filter(isWaiting);
   const now = new Date();
-  const selected = picked ?? new Set(defaultSelection(rows, now));
+  const selected = picked ?? new Set(defaultSelection(rows, now, only));
   const noneReady = waiting.length > 0 && !waiting.some((p) => passState(p, now) === 'ready');
   const reentry = rows.filter((p) => passState(p, now) === 'reentry');
   const back = reentry.filter((p) => selected.has(p.id));
@@ -144,7 +148,12 @@ export function BookingPassPicker({
                     disabled={!canTick || Boolean(blocked) || checkIn.isPending || undo.isPending}
                     onChange={() => toggle(p.id)}
                   />
-                  <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{passName(p, i)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium text-slate-700">{passName(p, i)}</span>
+                    {sharedWithLabel(p) && (
+                      <span className="block truncate text-xs text-slate-500">{sharedWithLabel(p)}</span>
+                    )}
+                  </span>
                   <Badge
                     className="shrink-0"
                     tone={STATE_TONE[passState(p, now)]}

@@ -268,6 +268,31 @@ export function overlapsDay(
   return start < Date.parse(day.to) && end >= Date.parse(day.from);
 }
 
+/**
+ * The tickets on a booking held by a friend the query names. Only a friend's
+ * first name is known, so "ravi sample" finds "Ravi" too.
+ */
+export function friendTickets(c: CheckInCandidate, query: string): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  return (c.passes ?? [])
+    .filter((p) => {
+      const friend = p.sharedWith?.name?.toLowerCase();
+      return !!friend && (friend.includes(q) || q.startsWith(`${friend} `));
+    })
+    .map((p) => p.id);
+}
+
+/** The friend's tickets when the booking was found through them, not through its booker. */
+export function foundByFriend(c: CheckInCandidate, query: string): string[] {
+  return matchesPerson(query, c.name, c.contacts) ? [] : friendTickets(c, query);
+}
+
+/** The first names of the friends holding tickets on this booking, each once. */
+export function friendNames(c: CheckInCandidate): string[] {
+  return distinct((c.passes ?? []).map((p) => p.sharedWith?.name));
+}
+
 /** How many tickets a candidate's booking holds; 0 when it has none or that isn't known. */
 export function ticketCount(c: CheckInCandidate): number {
   return c.passes?.length ?? c.progress?.issued ?? 0;
@@ -280,7 +305,7 @@ export function searchCandidates(
   limit = 20,
 ): { hits: CheckInCandidate[]; more: number } {
   const hits = all
-    .filter((c) => matchesPerson(query, c.name, c.contacts))
+    .filter((c) => matchesPerson(query, c.name, c.contacts) || friendTickets(c, query).length > 0)
     .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   return { hits: hits.slice(0, limit), more: Math.max(0, hits.length - limit) };
 }

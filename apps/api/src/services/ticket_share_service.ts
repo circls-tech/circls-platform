@@ -224,6 +224,8 @@ export interface TicketSharePreview {
   timeZone: string;
   /** The ticket's door label ("General · 2 of 3", a court's name). */
   ticketLabel: string | null;
+  /** When the ticket itself stops working; can be before the event ends. Null = no end. */
+  ticketValidUntil: string | null;
 }
 
 async function loadShare(token: string, lock: boolean, tx: Executor = db) {
@@ -231,7 +233,7 @@ async function loadShare(token: string, lock: boolean, tx: Executor = db) {
     await tx.execute(sql`
       select s.id, s.booking_id, s.shared_by_user_id, s.claimed_by_user_id, s.withdrawn_at,
              b.item_type, b.status, ${bookingStillOnSql('b')} as still_on, b.customer_user_id,
-             t.status as ticket_status, t.label as ticket_label,
+             t.status as ticket_status, t.label as ticket_label, t.valid_until as ticket_valid_until,
              coalesce(ev.name, v.name, 'Booking') as title,
              case when ev.id is not null then v.name end as place,
              coalesce(ev.starts_at,
@@ -274,6 +276,7 @@ export async function previewTicketShare(userId: string, token: string): Promise
     startsAt: r['starts_at'] ? new Date(r['starts_at'] as string).toISOString() : null,
     timeZone: r['tz_name'] as string,
     ticketLabel: (r['ticket_label'] as string | null) ?? null,
+    ticketValidUntil: r['ticket_valid_until'] ? new Date(r['ticket_valid_until'] as string).toISOString() : null,
   };
 }
 

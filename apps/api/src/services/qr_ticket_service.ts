@@ -25,16 +25,18 @@
  * UPDATE, applies window/usage rules, and (by default) consumes a scan.
  */
 import { randomBytes } from 'node:crypto';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { env } from '../config/env.js';
 import { auditLog } from '../db/schema/audit_log.js';
+import { bookingTicketShares } from '../db/schema/booking_ticket_shares.js';
 import { bookings, type Booking } from '../db/schema/bookings.js';
 import { events } from '../db/schema/events.js';
 import { memberships, userMemberships } from '../db/schema/memberships.js';
 import { membershipTiers } from '../db/schema/membership_tiers.js';
 import { payments } from '../db/schema/payments.js';
 import { qrTickets, type NewQrTicket, type QrTicket } from '../db/schema/qr_tickets.js';
+import { users } from '../db/schema/users.js';
 import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
 import { type AuditCtx, writeAudit } from '../lib/audit.js';
 import { Conflict, NotFound } from '../lib/errors.js';
@@ -51,6 +53,7 @@ import {
   type PassRules,
   type PassState,
 } from '../lib/pass_rules.js';
+import { firstNameOf } from './ticket_share_service.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Database = typeof db | Tx;
@@ -60,6 +63,49 @@ type Database = typeof db | Tx;
  *  validation (manual code entry remains the fallback). */
 export function qrTicketDataUrl(code: string): string {
   return `${env.PARTNERS_BASE_URL}/check-in?code=${encodeURIComponent(code)}`;
+}
+
+/** The same QR as an image, for emails (routes/ticket_qr.ts). */
+export function qrTicketImageUrl(code: string): string {
+  return `${env.API_PUBLIC_BASE_URL.replace(/\/+$/, '')}/v1/ticket-qr/${encodeURIComponent(code)}.png`;
+}
+
+/** The one ticket a confirmation email shows, of the `total` on the booking. */
+export interface EmailTicket {
+  code: string;
+  label: string | null;
+  total: number;
+}
+
+/**
+ * The ticket whose QR goes in the booking confirmation: the first that can
+ * still be used, soonest to open. Only one is sent, since a ticket admits one
+ * person and the email may be passed around; the rest are on the booking page.
+ * Null when the booking has no usable pass. `tx`: a paid booking is confirmed
+ * inside a transaction that nothing outside it can see yet.
+ */
+export async function ticketForConfirmationEmail(
+  bookingId: string,
+  tx: Database = db,
+): Promise<EmailTicket | null> {
+  const rows = await tx
+    .select({
+      code: qrTickets.code,
+      label: qrTickets.label,
+      status: qrTickets.status,
+      validFrom: qrTickets.validFrom,
+      validUntil: qrTickets.validUntil,
+    })
+    .from(qrTickets)
+    .where(and(eq(qrTickets.bookingId, bookingId), sql`${qrTickets.status} <> 'revoked'`))
+    .orderBy(qrTickets.createdAt, qrTickets.label);
+  const now = Date.now();
+  const usable = rows
+    .filter((t) => t.status === 'active' && (!t.validUntil || t.validUntil.getTime() >= now))
+    // Stable, so equals keep the order they were issued in.
+    .sort((a, b) => Math.max(now, a.validFrom?.getTime() ?? 0) - Math.max(now, b.validFrom?.getTime() ?? 0));
+  const first = usable[0];
+  return first ? { code: first.code, label: first.label, total: rows.length } : null;
 }
 
 function newCode(): string {
@@ -657,6 +703,9 @@ export interface BookingPass {
   lastScannedAt: string | null;
   validFrom: string | null;
   validUntil: string | null;
+  /** The friend who accepted this ticket ("Share booking"), by first name only,
+   *  null when they gave none. Null = not shared, or not accepted yet. */
+  sharedWith: { name: string | null } | null;
 }
 
 /**
@@ -668,18 +717,7 @@ export interface BookingPass {
  * its id instead (`{ ticketId }`).
  */
 export async function listPassesForBooking(tenantId: string, bookingId: string): Promise<BookingPass[]> {
-  const rows = await db
-    .select()
-    .from(qrTickets)
-    .where(
-      and(
-        eq(qrTickets.tenantId, tenantId),
-        eq(qrTickets.bookingId, bookingId),
-        sql`${qrTickets.status} <> 'revoked'`,
-      ),
-    )
-    .orderBy(qrTickets.createdAt, qrTickets.label);
-  return rows.map(bookingPassView);
+  return (await listPassesForBookings(tenantId, [bookingId])).get(bookingId) ?? [];
 }
 
 /**
@@ -694,8 +732,14 @@ export async function listPassesForBookings(
   const out = new Map<string, BookingPass[]>();
   if (bookingIds.length === 0) return out;
   const rows = await db
-    .select()
+    .select({ ticket: qrTickets, friendId: users.id, friendName: users.displayName })
     .from(qrTickets)
+    // At most one share per ticket is not withdrawn, so this adds no rows.
+    .leftJoin(
+      bookingTicketShares,
+      and(eq(bookingTicketShares.qrTicketId, qrTickets.id), isNull(bookingTicketShares.withdrawnAt)),
+    )
+    .leftJoin(users, eq(users.id, bookingTicketShares.claimedByUserId))
     .where(
       and(
         eq(qrTickets.tenantId, tenantId),
@@ -704,16 +748,17 @@ export async function listPassesForBookings(
       ),
     )
     .orderBy(qrTickets.createdAt, qrTickets.label);
-  for (const t of rows) {
-    if (!t.bookingId) continue;
-    const list = out.get(t.bookingId);
-    if (list) list.push(bookingPassView(t));
-    else out.set(t.bookingId, [bookingPassView(t)]);
+  for (const { ticket, friendId, friendName } of rows) {
+    if (!ticket.bookingId) continue;
+    const view = bookingPassView(ticket, friendId ? { name: firstNameOf(friendName) } : null);
+    const list = out.get(ticket.bookingId);
+    if (list) list.push(view);
+    else out.set(ticket.bookingId, [view]);
   }
   return out;
 }
 
-function bookingPassView(t: QrTicket): BookingPass {
+function bookingPassView(t: QrTicket, sharedWith: BookingPass['sharedWith']): BookingPass {
   return {
     id: t.id,
     label: t.label,
@@ -724,6 +769,7 @@ function bookingPassView(t: QrTicket): BookingPass {
     lastScannedAt: t.lastScannedAt?.toISOString() ?? null,
     validFrom: t.validFrom?.toISOString() ?? null,
     validUntil: t.validUntil?.toISOString() ?? null,
+    sharedWith,
   };
 }
 
@@ -1215,6 +1261,12 @@ export async function undoCheckIn(
       { scanCount: nextCount, bookingId: t.bookingId },
     );
     const [after] = await tx.select().from(qrTickets).where(eq(qrTickets.id, t.id)).limit(1);
-    return bookingPassView(after!);
+    const [holder] = await tx
+      .select({ name: users.displayName })
+      .from(bookingTicketShares)
+      .innerJoin(users, eq(users.id, bookingTicketShares.claimedByUserId))
+      .where(and(eq(bookingTicketShares.qrTicketId, t.id), isNull(bookingTicketShares.withdrawnAt)))
+      .limit(1);
+    return bookingPassView(after!, holder ? { name: firstNameOf(holder.name) } : null);
   });
 }

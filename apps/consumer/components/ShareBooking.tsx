@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react';
 import type { MyBookingDetail, QrTicket } from '@/lib/api/types';
 import { useMyBooking, useShareTicket, useWithdrawTicketShare } from '@/lib/api/consumer';
 import { ticketShareNote } from '@/lib/booking_invite';
+import { formatDateTime } from '@/lib/format';
 import { shareLink, ticketLinkUrl } from '@/lib/share';
+import { ticketExpired } from '@/lib/ticket_expiry';
 import { Button, Modal } from '@/lib/ui';
 import { ManualCopy } from '@/components/InviteButton';
 
@@ -145,6 +147,11 @@ function ShareBookingModal({ booking, onClose }: { booking: MyBookingDetail; onC
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-ink">{t.label ?? `Ticket ${i + 1}`}</p>
                   <p className="text-xs text-text-secondary">{ticketHolder(t)}</p>
+                  {ticketExpired(t) && (
+                    <p className="text-xs font-semibold text-petal-red">
+                      Expired {formatDateTime(t.validUntil!)}. It may not get your friend in.
+                    </p>
+                  )}
                 </div>
                 {canSend && (
                   <div className="flex gap-2">
