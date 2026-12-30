@@ -79,8 +79,9 @@ A few things to know about **Find by name**:
   only the friend's ticket ticked, and each shared ticket says **Shared with**
   and their name. Before they accept, search for the person who booked. Part of
   a friend's number finds nobody, their number is never shown to you, and they
-  can't be found by email. A friend who hasn't added a name to their account
-  shows as **Shared with a friend**: use their number.
+  can't be found by email. The website asks friends for their name when
+  they accept; one without a name shows as **Shared with a friend**: use their
+  number.
 - A **multi-use** ticket that is in but has scans left reads **can re-enter**.
   It is never ticked for you: tick it to let that guest back in.
 - Tickets from a tier sold with QR passes turned off are counted too, as
