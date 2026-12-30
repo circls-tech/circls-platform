@@ -3,6 +3,7 @@ import { useAuth } from '@/lib/firebase/auth_context';
 import {
   type CheckInCandidate,
   type CheckInSubject,
+  type FriendsByPhone,
   eventCandidates,
   memberCandidates,
   overlapsDay,
@@ -121,6 +122,26 @@ export function useUndoCheckIn(tenantId: string) {
       void qc.invalidateQueries({ queryKey: ['event-bookings', tenantId] });
       void qc.invalidateQueries({ queryKey: ['check-in-candidates', tenantId] });
     },
+  });
+}
+
+/**
+ * The tickets held by the friend with this phone number. The server matches
+ * it: friends' numbers never reach the portal. `phone` null = nothing to ask.
+ */
+export function useFriendByPhone(tenantId: string, phone: string | null) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['check-in-friend', tenantId, phone],
+    queryFn: async (): Promise<FriendsByPhone> => {
+      const { rows } = await apiFetch<{ rows: { bookingId: string; ticketIds: string[] }[] }>(
+        `/v1/tenants/${tenantId}/qr-tickets/find-friend`,
+        { method: 'POST', body: JSON.stringify({ phone }) },
+      );
+      return new Map(rows.map((r) => [r.bookingId, r.ticketIds]));
+    },
+    enabled: Boolean(user) && Boolean(tenantId) && phone !== null,
+    retry: false,
   });
 }
 

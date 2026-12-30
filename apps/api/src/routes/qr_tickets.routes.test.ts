@@ -142,6 +142,17 @@ describe.skipIf(!runIntegration)('GET /v1/tenants/:tenantId/bookings/:bookingId/
     expect((await app.inject({ method: 'GET', url: url() })).statusCode).toBe(401);
   });
 
+  it('looks a friend up by phone for members only, and wants a whole number', async () => {
+    const find = (phone: string, headers: Record<string, string>) =>
+      app.inject({ method: 'POST', url: `/v1/tenants/${tenantId}/qr-tickets/find-friend`, headers, payload: { phone } });
+    const ok = await find('+91 90000 22222', bearer('door'));
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual({ rows: [] });
+    expect((await find('9000', bearer('door'))).statusCode).toBe(400);
+    expect((await find('+91 90000 22222', bearer('outsider'))).statusCode).toBe(403);
+    expect((await find('+91 90000 22222', {})).statusCode).toBe(401);
+  });
+
   it('answers 400 for an id that is not a uuid', async () => {
     const res = await app.inject({
       method: 'GET',

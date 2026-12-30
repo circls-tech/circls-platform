@@ -53,6 +53,7 @@ import {
   type PassRules,
   type PassState,
 } from '../lib/pass_rules.js';
+import { isWholeNumber } from '../lib/phone_match.js';
 import { firstNameOf } from './ticket_share_service.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -752,6 +753,47 @@ export async function listPassesForBookings(
     else out.set(ticket.bookingId, [view]);
   }
   return out;
+}
+
+/** A booking, and the tickets on it that the friend searched for holds. */
+export interface FriendTickets {
+  bookingId: string;
+  ticketIds: string[];
+}
+
+/**
+ * The tickets held by the friend with this phone number, for a friend at the
+ * door who isn't known by name. Only a whole number matches, and the number is
+ * never sent back: a friend didn't book here, so the organisation has only
+ * what the friend tells its staff. Tickets over for more than a day are left
+ * out, so this finds who is at the door and not where somebody has been.
+ */
+export async function findFriendTicketsByPhone(tenantId: string, phone: string): Promise<FriendTickets[]> {
+  const digits = phone.replace(/\D/g, '');
+  // The last digits are the same however the number was typed.
+  const tail = digits.slice(-7);
+  if (tail.length < 7) return [];
+  const rows = await db
+    .select({ id: qrTickets.id, bookingId: qrTickets.bookingId, phone: users.phoneE164 })
+    .from(bookingTicketShares)
+    .innerJoin(users, eq(users.id, bookingTicketShares.claimedByUserId))
+    .innerJoin(qrTickets, eq(qrTickets.id, bookingTicketShares.qrTicketId))
+    .where(
+      and(
+        eq(qrTickets.tenantId, tenantId),
+        isNull(bookingTicketShares.withdrawnAt),
+        sql`${qrTickets.status} <> 'revoked'`,
+        sql`(${qrTickets.validUntil} is null or ${qrTickets.validUntil} > now() - interval '1 day')`,
+        sql`right(${users.phoneE164}, 7) = ${tail}`,
+      ),
+    )
+    .orderBy(qrTickets.createdAt, qrTickets.label);
+  const out = new Map<string, string[]>();
+  for (const r of rows) {
+    if (!r.bookingId || !r.phone || !isWholeNumber(phone, r.phone)) continue;
+    out.set(r.bookingId, [...(out.get(r.bookingId) ?? []), r.id]);
+  }
+  return [...out].map(([bookingId, ticketIds]) => ({ bookingId, ticketIds }));
 }
 
 function bookingPassView(t: QrTicket, sharedWith: BookingPass['sharedWith']): BookingPass {

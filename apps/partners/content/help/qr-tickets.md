@@ -74,11 +74,13 @@ A few things to know about **Find by name**:
   3"), or untick whoever is not here yet. **Peek** opens the same list, and
   nothing is spent until you check someone in. A booking with one ticket is
   checked in with one click.
-- **A friend with a shared ticket** can be found by their own first name, once
-  they have accepted the ticket. You get the booking of whoever bought it, with
+- **A friend with a shared ticket** can be found by their own first name or
+  their **whole phone number**, once they have accepted the ticket. You get the booking of whoever bought it, with
   only the friend's ticket ticked, and each shared ticket says **Shared with**
-  and their name. Before they accept, search for the person who booked. Friends
-  can't be found by phone or email.
+  and their name. Before they accept, search for the person who booked. Part of
+  a friend's number finds nobody, their number is never shown to you, and they
+  can't be found by email. A friend who hasn't added a name to their account
+  shows as **Shared with a friend**: use their number.
 - A **multi-use** ticket that is in but has scans left reads **can re-enter**.
   It is never ticked for you: tick it to let that guest back in.
 - Tickets from a tier sold with QR passes turned off are counted too, as

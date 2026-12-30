@@ -16,7 +16,7 @@ import {
   shareTicket,
   withdrawTicketShare,
 } from './ticket_share_service.js';
-import { listPassesForBooking } from './qr_ticket_service.js';
+import { findFriendTicketsByPhone, listPassesForBooking } from './qr_ticket_service.js';
 
 const runIntegration = Boolean(process.env.RUN_INTEGRATION);
 const DAY = 24 * 60 * 60 * 1000;
@@ -196,6 +196,15 @@ describe.skipIf(!runIntegration)('share booking (ticket shares)', () => {
       [tickets[1]!]: null,
       [tickets[2]!]: null,
     });
+
+    // …and by their whole number, for a friend who never gave a name.
+    const national = String(Date.now()).slice(-9);
+    await db.execute(sql`update users set phone_e164 = ${`+919${national}`} where id = ${priya}::uuid`);
+    const held = [{ bookingId, ticketIds: [tickets[0]!] }];
+    expect(await findFriendTicketsByPhone(tenantId, `+91 9${national}`)).toEqual(held);
+    expect(await findFriendTicketsByPhone(tenantId, `9${national}`)).toEqual(held);
+    expect(await findFriendTicketsByPhone(tenantId, national)).toEqual([]);
+    expect(await findFriendTicketsByPhone('00000000-0000-7000-8000-000000000000', `9${national}`)).toEqual([]);
 
     const row = (await listMyBookings(priya)).find((b) => b.id === bookingId)!;
     expect(row).toMatchObject({ sharedBy: 'Asha', totalPaise: 0, venueName: `TShare Arena ${tag}` });

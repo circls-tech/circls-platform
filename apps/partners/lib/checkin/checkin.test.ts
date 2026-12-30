@@ -16,6 +16,7 @@ import {
   searchCandidates,
   slotCandidates,
   ticketCount,
+  wholePhoneQuery,
 } from './candidates';
 
 function booking(over: Partial<EventBooking>): EventBooking {
@@ -265,6 +266,20 @@ describe('finding a booking by a friend holding one of its tickets', () => {
       expect(foundByFriend(c, q)).toEqual(['b']);
     }
     expect(friendNames(c)).toEqual(['Ravi', 'Meera']);
+  });
+
+  it('finds it by the friend’s number, which only the server can match', () => {
+    const byPhone = new Map([['1', ['c']]]);
+    expect(searchCandidates([c], '98765 43210').hits).toEqual([]);
+    expect(searchCandidates([c], '98765 43210', 20, byPhone).hits).toEqual([c]);
+    expect(foundByFriend(c, '98765 43210', byPhone)).toEqual(['c']);
+    // The booker's own number is still the whole booking.
+    expect(foundByFriend(c, '90000 22222', byPhone)).toEqual([]);
+  });
+
+  it('asks the server only about what could be a whole number', () => {
+    expect(wholePhoneQuery(' +91 98765 43210 ')).toBe('+91 98765 43210');
+    for (const q of ['98765', 'ravi', 'asha9876543210', '']) expect(wholePhoneQuery(q)).toBeNull();
   });
 
   it('is the whole booking when the booker is searched for', () => {
