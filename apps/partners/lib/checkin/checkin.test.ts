@@ -183,6 +183,7 @@ describe('check-in candidates', () => {
     );
     expect(out.map((c) => c.tickets)).toEqual(['Morning · Adult ×2, Child ×1', 'Evening ×1']);
     expect(out.map(ticketCount)).toEqual([1, 3]);
+    expect(out.map((c) => c.bought)).toEqual([3, 1]);
     expect(out[0]).toMatchObject({ tz: 'Asia/Kolkata', passes: [{ id: 'p1' }] });
     expect(out[1]?.passes).toBeUndefined();
   });

@@ -49,6 +49,7 @@ export function useValidateQrTicket(tenantId: string) {
       }),
     onSuccess: (res, input) => {
       if (res.outcome !== 'valid' || input.consume === false) return;
+      void qc.invalidateQueries({ queryKey: ['booking-passes', tenantId] });
       void qc.invalidateQueries({ queryKey: ['event-bookings', tenantId] });
       void qc.invalidateQueries({ queryKey: ['check-in-candidates', tenantId] });
     },

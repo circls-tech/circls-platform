@@ -157,6 +157,27 @@ describe('how a booking’s tickets stand right now', () => {
     expect(passState(pass({ id: 'edge', validFrom: edge, validUntil: edge }), now)).toBe('ready');
   });
 
+  it('lets a multi-use ticket with scans left back in', () => {
+    const multi = pass({ id: 'm', multiUse: true, scanCount: 1, lastScannedAt: '2030-01-01T11:30:00Z' });
+    expect(passState(multi, now)).toBe('reentry');
+    expect(passStateLabel(multi, tz, now)).toBe('In · 5:00 pm · can re-enter');
+    expect(line([multi, used])).toBe('2 tickets · 1 already in, can re-enter · 1 already in');
+    // Never ticked to start with: they are in already.
+    expect(defaultSelection([multi], now)).toEqual([]);
+    // Out of scans, or outside its window, it is not.
+    expect(passState({ ...multi, status: 'used' }, now)).toBe('in');
+    expect(passState({ ...multi, validUntil: '2030-01-01T11:45:00Z' }, now)).toBe('in');
+  });
+
+  it('counts tickets sold without a QR pass', () => {
+    const { total, parts } = passSummary([ready], tz, now, 3);
+    expect([total, ...parts.map((p) => p.text)]).toEqual([
+      '3 tickets',
+      '1 can be checked in now',
+      '2 without a QR pass',
+    ]);
+  });
+
   it('labels each ticket, with the date only when it is not today', () => {
     expect([ready, expired, evening, tomorrow, used].map((p) => passStateLabel(p, tz, now))).toEqual([
       'Ready',

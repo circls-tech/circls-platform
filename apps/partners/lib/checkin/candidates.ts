@@ -36,6 +36,8 @@ export interface CheckInCandidate {
   /** Event registrations: the tickets bought, "Adult ×2, Child ×1", so two
    *  bookings under one name can be told apart. */
   tickets?: string;
+  /** …and how many that is, those sold without a QR pass included. */
+  bought?: number;
   /** Court bookings: when it starts (ISO-8601). */
   startsAt?: string;
   /** The venue's or the event's zone. */
@@ -211,7 +213,12 @@ export function eventCandidates(
       kind: 'event',
       holding: event.name,
       subject: { bookingId: r.id },
-      ...(r.tickets.length > 0 ? { tickets: r.tickets.map(label).join(', ') } : {}),
+      ...(r.tickets.length > 0
+        ? {
+            tickets: r.tickets.map(label).join(', '),
+            bought: r.tickets.reduce((sum, t) => sum + t.quantity, 0),
+          }
+        : {}),
       ...(event.tzName ? { tz: event.tzName } : {}),
       ...(r.passes ? { passes: r.passes } : {}),
       ...(r.checkIn && r.checkIn.issued > 0

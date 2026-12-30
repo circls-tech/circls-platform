@@ -67,7 +67,7 @@ function holdingLine(c: CheckInCandidate, resolveTz: (natural?: string | null) =
 /** How many tickets a match holds, and which can be checked in right now. */
 function TicketsLine({ candidate: c, tz }: { candidate: CheckInCandidate; tz: string }) {
   if (!c.passes) return null;
-  const { total, parts } = passSummary(c.passes, tz, new Date());
+  const { total, parts } = passSummary(c.passes, tz, new Date(), c.bought);
   return (
     <p className="mt-1 text-xs font-medium text-slate-700">
       {total}
@@ -115,8 +115,8 @@ function CheckInInner() {
   const [party, setParty] = useState<{
     bookingId: string;
     name: string;
-    /** The zone its times are shown in; the page's own when not known. */
-    tz?: string;
+    /** The zone its times are shown in. */
+    tz: string;
     undoing?: boolean;
   } | null>(null);
 
@@ -305,7 +305,7 @@ function CheckInInner() {
           <BookingPassPicker
             tenantId={tenantId}
             bookingId={party.bookingId}
-            tz={party.tz ?? tz}
+            tz={party.tz}
             blocked={suspended ? ADMIT_PAUSED : null}
             onClose={reset}
           />
@@ -532,6 +532,7 @@ function CheckInInner() {
                       setParty({
                         bookingId: undoable.bookingId,
                         name: undoable.customerName ?? 'this booking',
+                        tz: resolveTz(undoable.tz),
                         undoing: true,
                       });
                       setResult(null);
@@ -563,7 +564,11 @@ function CheckInInner() {
                   onClick={() => {
                     const bookingId = ticket.bookingId;
                     if (!bookingId) return;
-                    setParty({ bookingId, name: ticket.customerName ?? 'this booking' });
+                    setParty({
+                      bookingId,
+                      name: ticket.customerName ?? 'this booking',
+                      tz: resolveTz(ticket.tz),
+                    });
                     setResult(null);
                   }}
                 >

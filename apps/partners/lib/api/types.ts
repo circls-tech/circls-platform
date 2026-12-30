@@ -254,6 +254,8 @@ export interface QrScanTicket {
   /** For a booking's pass: how many passes the booking holds, and how many
    *  of them are still to come after this scan. Null for a membership pass. */
   bookingPasses?: { total: number; waiting: number } | null;
+  /** The event's or venue's zone, for a booking's pass. Absent from an older API. */
+  tz?: string | null;
   /** A member's pass with access rules: where it stands as of this scan. */
   pass?: QrScanPass | null;
 }

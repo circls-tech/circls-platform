@@ -22,6 +22,7 @@ const STATE_TONE: Record<PassState, BadgeTone> = {
   not_open: 'warning',
   expired: 'danger',
   in: 'success',
+  reentry: 'success',
 };
 
 /**
@@ -30,7 +31,8 @@ const STATE_TONE: Record<PassState, BadgeTone> = {
  * ticket that is good right now starts ticked, so the common case is one click
  * ("Check in all 3"); untick whoever is not here yet. One that is not open yet
  * or has expired says so and starts unticked. It can still be ticked, since the
- * server decides and this device's clock may be off. After a round the rest
+ * server decides and this device's clock may be off. So can a multi-use ticket
+ * that is in and has scans left, to let its guest back in. After a round the rest
  * are left unticked. An Owner or Manager can also undo a check-in made by
  * mistake here. Used on an event's Registered table and on the Check-in
  * page.
@@ -65,8 +67,11 @@ export function BookingPassPicker({
   const now = new Date();
   const selected = picked ?? new Set(defaultSelection(rows, now));
   const noneReady = waiting.length > 0 && !waiting.some((p) => passState(p, now) === 'ready');
-  const chosen = waiting.filter((p) => selected.has(p.id));
-  const label = checkInButtonLabel(chosen.length, waiting.length);
+  const reentry = rows.filter((p) => passState(p, now) === 'reentry');
+  const back = reentry.filter((p) => selected.has(p.id));
+  const chosen = [...waiting.filter((p) => selected.has(p.id)), ...back];
+  // "2 of 3" counts those still to come, so it can't include someone coming back.
+  const label = checkInButtonLabel(chosen.length, back.length > 0 ? 0 : waiting.length);
   const nameOf = (ticketId: string) => {
     const i = rows.findIndex((p) => p.id === ticketId);
     return i >= 0 ? passName(rows[i]!, i) : 'A ticket';
@@ -125,17 +130,18 @@ export function BookingPassPicker({
         <ul className="divide-y divide-[#f1f5f9] rounded-[var(--radius)] border border-[#e5e7eb] bg-white">
           {rows.map((p, i) => {
             const open = isWaiting(p);
+            const canTick = open || passState(p, now) === 'reentry';
             return (
               <li key={p.id} className="flex items-center">
                 <label
-                  className={`flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-sm ${open && !blocked ? 'cursor-pointer' : 'cursor-default'}`}
+                  className={`flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-sm ${canTick && !blocked ? 'cursor-pointer' : 'cursor-default'}`}
                 >
                   <input
                     type="checkbox"
                     className="h-4 w-4 accent-[#EE5C2B]"
                     aria-label={`Check in ${passName(p, i)}`}
-                    checked={open && selected.has(p.id)}
-                    disabled={!open || Boolean(blocked) || checkIn.isPending || undo.isPending}
+                    checked={canTick && selected.has(p.id)}
+                    disabled={!canTick || Boolean(blocked) || checkIn.isPending || undo.isPending}
                     onChange={() => toggle(p.id)}
                   />
                   <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{passName(p, i)}</span>
@@ -197,7 +203,7 @@ export function BookingPassPicker({
       {blocked && <p className="text-sm text-slate-500">{blocked}</p>}
 
       <div className="flex flex-wrap items-center gap-2">
-        {waiting.length > 0 && (
+        {waiting.length + reentry.length > 0 && (
           <Button
             type="button"
             size="sm"

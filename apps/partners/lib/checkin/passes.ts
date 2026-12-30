@@ -19,19 +19,22 @@ export function isWaiting(p: BookingPass): boolean {
 
 /**
  * Where a pass stands right now, by the same rules the server scans it with:
- * - `in`: it has been scanned;
+ * - `in`: it has been scanned, and is not good for another;
+ * - `reentry`: it has been scanned, and can be scanned again (multi-use);
  * - `ready`: it can be checked in now;
  * - `not_open`: its window has not started yet;
  * - `expired`: its window is over.
  * The server still has the last word when it is checked in.
  */
-export type PassState = 'ready' | 'not_open' | 'expired' | 'in';
+export type PassState = 'ready' | 'not_open' | 'expired' | 'in' | 'reentry';
 
 export function passState(p: BookingPass, now: Date): PassState {
-  if (!isWaiting(p)) return 'in';
-  if (p.validFrom && now.getTime() < Date.parse(p.validFrom)) return 'not_open';
-  if (p.validUntil && now.getTime() > Date.parse(p.validUntil)) return 'expired';
-  return 'ready';
+  const early = p.validFrom !== null && now.getTime() < Date.parse(p.validFrom);
+  const late = p.validUntil !== null && now.getTime() > Date.parse(p.validUntil);
+  // A multi-use pass stays active until its last scan is spent.
+  if (!isWaiting(p)) return p.status === 'active' && p.multiUse && !early && !late ? 'reentry' : 'in';
+  if (early) return 'not_open';
+  return late ? 'expired' : 'ready';
 }
 
 /** "6:00 pm", or "31 Dec, 6:00 pm" when that is not today in the zone. */
@@ -57,6 +60,10 @@ export function passStateLabel(p: BookingPass, tz: string, now: Date): string {
       return `Opens ${doorTime(p.validFrom!, tz, now)}`;
     case 'expired':
       return `Expired ${doorTime(p.validUntil!, tz, now)}`;
+    case 'reentry':
+      return p.lastScannedAt
+        ? `In · ${doorTime(p.lastScannedAt, tz, now)} · can re-enter`
+        : 'In · can re-enter';
     case 'in':
       return p.lastScannedAt ? `In · ${doorTime(p.lastScannedAt, tz, now)}` : 'In';
   }
@@ -65,19 +72,22 @@ export function passStateLabel(p: BookingPass, tz: string, now: Date): string {
 /**
  * How many tickets a booking holds and how they stand, for its line in Find by
  * name: "3 tickets", then "1 can be checked in now", "1 opens 6:00 pm",
- * "1 already in". States nobody is in are left out.
+ * "1 already in". States nobody is in are left out. `bought` is how many
+ * tickets were paid for: some tiers may sell without a QR pass, and those
+ * guests count too.
  */
 export function passSummary(
   passes: readonly BookingPass[],
   tz: string,
   now: Date,
-): { total: string; parts: { state: PassState; text: string }[] } {
-  const n = passes.length;
-  if (n === 0) return { total: 'No QR pass', parts: [] };
+  bought = 0,
+): { total: string; parts: { state: PassState | 'no_pass'; text: string }[] } {
+  const n = Math.max(passes.length, bought);
+  if (passes.length === 0) return { total: 'No QR pass', parts: [] };
   const by = (state: PassState) => passes.filter((p) => passState(p, now) === state);
-  const parts: { state: PassState; text: string }[] = [];
+  const parts: { state: PassState | 'no_pass'; text: string }[] = [];
   /** "1 already in"; the number says nothing when there is only one ticket. */
-  const add = (state: PassState, count: number, text: string) => {
+  const add = (state: PassState | 'no_pass', count: number, text: string) => {
     if (count > 0) parts.push({ state, text: n === 1 ? text : `${count === n ? 'all' : count} ${text}` });
   };
   add('ready', by('ready').length, 'can be checked in now');
@@ -93,7 +103,9 @@ export function passSummary(
     add('not_open', count, `${verb} ${doorTime(new Date(at).toISOString(), tz, now)}`);
   }
   add('expired', by('expired').length, 'expired');
+  add('reentry', by('reentry').length, 'already in, can re-enter');
   add('in', by('in').length, 'already in');
+  add('no_pass', n - passes.length, 'without a QR pass');
   return { total: `${n} ${n === 1 ? 'ticket' : 'tickets'}`, parts };
 }
 

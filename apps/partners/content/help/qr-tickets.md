@@ -74,6 +74,10 @@ A few things to know about **Find by name**:
   3"), or untick whoever is not here yet. **Peek** opens the same list, and
   nothing is spent until you check someone in. A booking with one ticket is
   checked in with one click.
+- A **multi-use** ticket that is in but has scans left reads **can re-enter**.
+  It is never ticked for you: tick it to let that guest back in.
+- Tickets from a tier sold with QR passes turned off are counted too, as
+  "2 **without a QR pass**". There is nothing to check in for those.
 - When a ticket opens comes from its **Valid from** setting. Left blank, a
   ticket is good from the moment it is bought, so an evening ticket reads
   **Ready** in the morning too.

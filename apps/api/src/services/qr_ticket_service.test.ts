@@ -702,6 +702,36 @@ describe.skipIf(!runIntegration)('qr_ticket_service', () => {
     expect((await listPassesForBookings(tenantId, [])).size).toBe(0);
   });
 
+  it('validating by bookingId does not let an early guest in on a pass already scanned', async () => {
+    const { event, tier } = await makeEvent({ ...QR_ON, multiUse: true, maxScans: null });
+    const res = await bookEvent(event.id, { userId, name: 'Early Guest' }, null, [
+      { tierId: tier.id, quantity: 2 },
+    ]);
+    const ctx = { tenantId, actorUserId: userId };
+    const subject = { bookingId: res.booking.id };
+    const [allDay, evening] = await listPassesForBooking(tenantId, res.booking.id);
+    await validateQrTicket(ctx, { ticketId: allDay!.id });
+    await db
+      .update(qrTickets)
+      .set({ validFrom: new Date(Date.now() + 3_600_000) })
+      .where(eq(qrTickets.id, evening!.id));
+
+    const early = await validateQrTicket(ctx, subject);
+    expect(early).toMatchObject({ outcome: 'not_yet_valid', ticket: { id: evening!.id } });
+    // The zone its times are read in.
+    expect(early.ticket?.tz).toBe('Asia/Kolkata');
+
+    // With the other one over instead, the scanned pass is still good for re-entry.
+    await db
+      .update(qrTickets)
+      .set({ validFrom: null, validUntil: new Date(Date.now() - 3_600_000) })
+      .where(eq(qrTickets.id, evening!.id));
+    expect(await validateQrTicket(ctx, subject)).toMatchObject({
+      outcome: 'valid',
+      ticket: { id: allDay!.id, scanCount: 2 },
+    });
+  });
+
   it('lists a booking’s passes and checks in the ones picked, by ticket id', async () => {
     const { event, tier } = await makeEvent(QR_ON);
     const res = await bookEvent(event.id, { userId, name: 'Party Of Three' }, null, [
