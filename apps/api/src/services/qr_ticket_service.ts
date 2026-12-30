@@ -616,6 +616,8 @@ export interface QrScanTicket {
    * offer the rest of a party. Null for a membership pass.
    */
   bookingPasses: { total: number; waiting: number } | null;
+  /** The zone a booking's pass is used in: its event's, else its venue's. */
+  tz: string | null;
   /** A member's pass with access rules: what door staff need to see. */
   pass: QrScanPass | null;
 }
@@ -680,6 +682,37 @@ export async function listPassesForBooking(tenantId: string, bookingId: string):
   return rows.map(bookingPassView);
 }
 
+/**
+ * The same passes for many bookings at once, keyed by booking id, for the lists
+ * the desk searches by name: a row can then say how many tickets it holds and
+ * which are good right now. A booking with no live or spent pass has no entry.
+ */
+export async function listPassesForBookings(
+  tenantId: string,
+  bookingIds: readonly string[],
+): Promise<Map<string, BookingPass[]>> {
+  const out = new Map<string, BookingPass[]>();
+  if (bookingIds.length === 0) return out;
+  const rows = await db
+    .select()
+    .from(qrTickets)
+    .where(
+      and(
+        eq(qrTickets.tenantId, tenantId),
+        inArray(qrTickets.bookingId, [...bookingIds]),
+        sql`${qrTickets.status} <> 'revoked'`,
+      ),
+    )
+    .orderBy(qrTickets.createdAt, qrTickets.label);
+  for (const t of rows) {
+    if (!t.bookingId) continue;
+    const list = out.get(t.bookingId);
+    if (list) list.push(bookingPassView(t));
+    else out.set(t.bookingId, [bookingPassView(t)]);
+  }
+  return out;
+}
+
 function bookingPassView(t: QrTicket): BookingPass {
   return {
     id: t.id,
@@ -713,8 +746,9 @@ export type QrScanSubject =
 /**
  * Lock the ticket a subject refers to, tenant-scoped. A code is unique; a
  * booking may own several passes (one per seat / per arena), so it resolves to
- * the first still-active one — a party of three checks in with three picks of
- * the same name — and, once none is active, to any of them so the verdict reads
+ * the first still-active one that is inside its window — a party of three checks
+ * in with three picks of the same name, and a morning ticket that has run out
+ * does not hide the evening one — and, once none is active, to any of them so the verdict reads
  * `already_used` / `expired` / `revoked` rather than `not_found`. A user
  * membership owns at most one.
  */
@@ -747,12 +781,20 @@ async function lockTicketFor(
     .select()
     .from(qrTickets)
     .where(and(eq(qrTickets.tenantId, tenantId), bySubject))
-    // An active pass first and, among those, one nobody has scanned yet. A
+    // An active pass first. Among those: one nobody has scanned that is good
+    // right now; then one nobody has scanned that opens later, so an early
+    // guest hears "not yet" instead of being let in on someone else's pass;
+    // then a scanned one still good (re-entry); then the rest. A
     // multi-use pass stays active after its scan, so without the second key
     // every pick of a party of three would land on the same seat.
     .orderBy(
       sql`case when ${qrTickets.status} = 'active' then 0 else 1 end`,
-      sql`case when ${qrTickets.scanCount} = 0 then 0 else 1 end`,
+      sql`case
+        when ${qrTickets.validUntil} < now() then 4
+        when ${qrTickets.validFrom} > now() then case when ${qrTickets.scanCount} = 0 then 1 else 3 end
+        when ${qrTickets.scanCount} = 0 then 0
+        else 2
+      end`,
       qrTickets.createdAt,
     )
     .limit(1)
@@ -1002,7 +1044,16 @@ export async function validateQrTicket(
     }
 
     let bookingPasses: { total: number; waiting: number } | null = null;
+    let tz: string | null = null;
     if (t.bookingId) {
+      const zone = await tx.execute<Record<string, unknown>>(sql`
+        select coalesce(e.tz_name, v.tz_name) as tz
+        from bookings b
+        left join events e on b.item_type = 'event' and e.id::text = b.item_data->>'eventId'
+        left join venues v on v.id = b.venue_id
+        where b.id = ${t.bookingId}
+      `);
+      tz = ((zone as unknown as Record<string, unknown>[])[0]?.['tz'] as string | null) ?? null;
       const [counts] = await tx
         .select({
           total: sql<number>`count(*)::int`,
@@ -1037,6 +1088,7 @@ export async function validateQrTicket(
         status: updated.status,
         pass: member ? passView(member, checked, consume, now) : null,
         bookingPasses,
+        tz,
       },
     };
   });

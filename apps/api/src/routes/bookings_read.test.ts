@@ -189,6 +189,8 @@ describe.skipIf(!runIntegration)('bookings read endpoints', () => {
     expect(typeof item!.totalPaise).toBe('number');
     expect(item!.arenaId).toBe(arenaId);
     expect(item!.arenaName).toBe(arenaName);
+    // The arena hands out no QR passes.
+    expect((item as unknown as { passes: unknown[] }).passes).toEqual([]);
     expect(typeof item!.createdAt).toBe('string');
     // createdAt is a valid ISO string.
     expect(new Date(item!.createdAt).toISOString()).toBe(item!.createdAt);

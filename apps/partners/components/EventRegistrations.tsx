@@ -3,7 +3,6 @@
 import { Fragment, useState } from 'react';
 import type {
   EventBooking,
-  EventBookingTicketLine,
   EventQuestion,
   EventTier,
   MembershipTierGroup,
@@ -24,6 +23,7 @@ import {
 import { NO_PASS_DETAIL, NO_PASS_TITLE, OUTCOME_META } from '@/lib/checkin/candidates';
 import { AddRegistrationModal } from '@/components/AddRegistrationModal';
 import { ApiError } from '@/lib/api/client';
+import { type TicketLabeler, plainTicket, ticketLabeler } from '@/lib/events/ticket_label';
 import { PAID_OUT_REFUND_COPY, refundSentence } from '@/lib/bookings/refund_copy';
 import { type CurrencyCode, currencySymbol, formatMoney } from '@/lib/currency';
 import { downloadCsv, toCsv } from '@/lib/csv';
@@ -42,24 +42,6 @@ function fmt(iso: string, tz: string) {
     minute: '2-digit',
     hour12: false,
   }).format(new Date(iso));
-}
-
-/** How one ticket line reads: "Singles ×2", or with its sub-event and own time. */
-type TicketLabeler = (t: EventBookingTicketLine) => string;
-
-const plainTicket: TicketLabeler = (t) => `${t.tierName} ×${t.quantity}`;
-
-/**
- * "Sub-event A · Singles ×2": a ticket line with the sub-event it is under,
- * so two sub-events' "Adult" tiers can be told apart. Its time is on the
- * event page, not repeated on every registration.
- */
-export function ticketLabeler(groups: readonly MembershipTierGroup[]): TicketLabeler {
-  const names = new Map(groups.map((g) => [g.key, g.name]));
-  return (t) => {
-    const sub = t.groupKey ? names.get(t.groupKey) : null;
-    return `${sub ? `${sub} · ` : ''}${t.tierName} ×${t.quantity}`;
-  };
 }
 
 /** "General ×2, VIP ×1" — one entry per ticket line of the booking. */

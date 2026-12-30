@@ -390,5 +390,12 @@ describe.skipIf(!runIntegration)('events_service — scoping', () => {
       admitted: 1,
       lastScannedAt: scannedAt.toISOString(),
     });
+    // The passes themselves, so the desk can see which are good right now.
+    expect(row?.passes.map((p) => [p.label, p.status, p.scanCount]).sort()).toEqual([
+      ['General', 'active', 0],
+      ['General', 'used', 1],
+    ]);
+    // The code is the credential: the list never carries it.
+    expect(row?.passes.every((p) => !('code' in p))).toBe(true);
   });
 });

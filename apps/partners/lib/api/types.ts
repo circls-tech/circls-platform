@@ -254,6 +254,8 @@ export interface QrScanTicket {
   /** For a booking's pass: how many passes the booking holds, and how many
    *  of them are still to come after this scan. Null for a membership pass. */
   bookingPasses?: { total: number; waiting: number } | null;
+  /** The event's or venue's zone, for a booking's pass. Absent from an older API. */
+  tz?: string | null;
   /** A member's pass with access rules: where it stands as of this scan. */
   pass?: QrScanPass | null;
 }
@@ -447,6 +449,9 @@ export interface BookingListItem {
   firstStartAt: string;
   lastEndAt: string;
   slotCount: number;
+  /** The booking's QR passes, one per court; [] when none was issued. Absent
+   *  from an older API. */
+  passes?: BookingPass[];
 }
 
 export interface BookingSlot {
@@ -979,6 +984,8 @@ export interface EventBooking {
   /** Door check-in progress across the booking's QR passes. Optional only so
    *  a portal deployed ahead of its API still renders the list. */
   checkIn?: EventBookingCheckIn;
+  /** Those passes, with when each is valid. Absent from an older API. */
+  passes?: BookingPass[];
   /** Circls has already sent this registration's money to the partner, so
    *  only Circls can refund it. Absent from an older API. */
   paidOut?: boolean;

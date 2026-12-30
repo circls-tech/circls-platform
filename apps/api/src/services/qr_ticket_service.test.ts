@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeDb, db, pingDb } from '../db/client.js';
 import {
@@ -20,6 +20,7 @@ import { purchaseMembership } from './memberships_service.js';
 import {
   issueQrTicketsForBooking,
   listPassesForBooking,
+  listPassesForBookings,
   qrTicketDataUrl,
   revokeQrTicketsForBooking,
   rewindowEventPasses,
@@ -663,6 +664,72 @@ describe.skipIf(!runIntegration)('qr_ticket_service', () => {
     // Everyone is in: one more pick re-scans a pass rather than failing.
     const again = await validateQrTicket(ctx, subject);
     expect(again).toMatchObject({ outcome: 'valid', ticket: { scanCount: 2 } });
+  });
+
+  it('validating by bookingId goes for a pass that is good right now', async () => {
+    const { event, tier } = await makeEvent(QR_ON);
+    const res = await bookEvent(event.id, { userId, name: 'All Day Guest' }, null, [
+      { tierId: tier.id, quantity: 3 },
+    ]);
+    const ctx = { tenantId, actorUserId: userId };
+    const subject = { bookingId: res.booking.id };
+    const [gone, early, good] = await listPassesForBooking(tenantId, res.booking.id);
+    const hour = 3_600_000;
+    await db
+      .update(qrTickets)
+      .set({ validUntil: new Date(Date.now() - hour) })
+      .where(eq(qrTickets.id, gone!.id));
+    await db
+      .update(qrTickets)
+      .set({ validFrom: new Date(Date.now() + hour) })
+      .where(eq(qrTickets.id, early!.id));
+
+    // Neither the one that has run out nor the one not open yet hides it.
+    expect(await validateQrTicket(ctx, subject)).toMatchObject({
+      outcome: 'valid',
+      ticket: { id: good!.id },
+    });
+    // With it spent, the one still to open says more than the one that is over.
+    expect(await validateQrTicket(ctx, subject)).toMatchObject({
+      outcome: 'not_yet_valid',
+      ticket: { id: early!.id },
+    });
+
+    // The same passes, for many bookings at once; tenant-scoped like the rest.
+    const many = await listPassesForBookings(tenantId, [res.booking.id]);
+    expect(many.get(res.booking.id)).toEqual(await listPassesForBooking(tenantId, res.booking.id));
+    expect((await listPassesForBookings(otherTenantId, [res.booking.id])).size).toBe(0);
+    expect((await listPassesForBookings(tenantId, [])).size).toBe(0);
+  });
+
+  it('validating by bookingId does not let an early guest in on a pass already scanned', async () => {
+    const { event, tier } = await makeEvent({ ...QR_ON, multiUse: true, maxScans: null });
+    const res = await bookEvent(event.id, { userId, name: 'Early Guest' }, null, [
+      { tierId: tier.id, quantity: 2 },
+    ]);
+    const ctx = { tenantId, actorUserId: userId };
+    const subject = { bookingId: res.booking.id };
+    const [allDay, evening] = await listPassesForBooking(tenantId, res.booking.id);
+    await validateQrTicket(ctx, { ticketId: allDay!.id });
+    await db
+      .update(qrTickets)
+      .set({ validFrom: new Date(Date.now() + 3_600_000) })
+      .where(eq(qrTickets.id, evening!.id));
+
+    const early = await validateQrTicket(ctx, subject);
+    expect(early).toMatchObject({ outcome: 'not_yet_valid', ticket: { id: evening!.id } });
+    // The zone its times are read in.
+    expect(early.ticket?.tz).toBe('Asia/Kolkata');
+
+    // With the other one over instead, the scanned pass is still good for re-entry.
+    await db
+      .update(qrTickets)
+      .set({ validFrom: null, validUntil: new Date(Date.now() - 3_600_000) })
+      .where(eq(qrTickets.id, evening!.id));
+    expect(await validateQrTicket(ctx, subject)).toMatchObject({
+      outcome: 'valid',
+      ticket: { id: allDay!.id, scanCount: 2 },
+    });
   });
 
   it('lists a booking’s passes and checks in the ones picked, by ticket id', async () => {

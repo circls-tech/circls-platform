@@ -1,5 +1,6 @@
 import type {
   BookingListItem,
+  BookingPass,
   EventBooking,
   Membership,
   MembershipPurchase,
@@ -7,6 +8,7 @@ import type {
   Venue,
   VenueEventSummary,
 } from '@/lib/api/types';
+import { plainTicket, ticketLabeler } from '@/lib/events/ticket_label';
 
 /**
  * The desk "Find by name" lookup: everyone with something to be admitted on
@@ -31,9 +33,18 @@ export interface CheckInCandidate {
   /** What they hold, in words: "Indiranagar · Court 1", the event, the plan. */
   holding: string;
   subject: CheckInSubject;
-  /** Court bookings: when it starts (ISO-8601) and the venue's zone. */
+  /** Event registrations: the tickets bought, "Adult ×2, Child ×1", so two
+   *  bookings under one name can be told apart. */
+  tickets?: string;
+  /** …and how many that is, those sold without a QR pass included. */
+  bought?: number;
+  /** Court bookings: when it starts (ISO-8601). */
   startsAt?: string;
+  /** The venue's or the event's zone. */
   tz?: string;
+  /** The QR passes on the booking; [] when none was issued. Left out for
+   *  memberships, and when the API is too old to say. */
+  passes?: BookingPass[];
   /** Event registrations: passes scanned so far, of those issued. */
   progress?: { issued: number; admitted: number };
   /** Memberships: the checkout was still open when the list was loaded, so
@@ -161,7 +172,7 @@ function distinct(values: (string | null | undefined)[]): string[] {
 }
 
 /** One candidate per court booking that is still standing. A booking across
- *  two courts is two rows, and two passes. */
+ *  two courts is one row ("Multiple courts") holding a pass for each. */
 export function slotCandidates(
   venue: Pick<Venue, 'name' | 'tzName'>,
   rows: BookingListItem[],
@@ -179,17 +190,18 @@ export function slotCandidates(
       subject: { bookingId: b.id },
       startsAt: b.firstStartAt,
       tz: venue.tzName,
+      ...(b.passes ? { passes: b.passes } : {}),
     });
   }
   return out;
 }
 
-/** One candidate per registration; the server admits one seat per pick, so a
- *  party of three is checked in with three picks of the same name. */
+/** One candidate per registration, with every ticket it holds. */
 export function eventCandidates(
-  event: Pick<VenueEventSummary, 'name'>,
+  event: Pick<VenueEventSummary, 'name' | 'tzName' | 'tierGroups'>,
   rows: EventBooking[],
 ): CheckInCandidate[] {
+  const label = event.tierGroups?.length ? ticketLabeler(event.tierGroups) : plainTicket;
   const out: CheckInCandidate[] = [];
   for (const r of rows) {
     const name = clean(r.customerName);
@@ -201,6 +213,14 @@ export function eventCandidates(
       kind: 'event',
       holding: event.name,
       subject: { bookingId: r.id },
+      ...(r.tickets.length > 0
+        ? {
+            tickets: r.tickets.map(label).join(', '),
+            bought: r.tickets.reduce((sum, t) => sum + t.quantity, 0),
+          }
+        : {}),
+      ...(event.tzName ? { tz: event.tzName } : {}),
+      ...(r.passes ? { passes: r.passes } : {}),
       ...(r.checkIn && r.checkIn.issued > 0
         ? { progress: { issued: r.checkIn.issued, admitted: r.checkIn.admitted } }
         : {}),
@@ -246,6 +266,11 @@ export function overlapsDay(
   const start = Date.parse(event.startsAt);
   const end = Date.parse(event.endsAt ?? event.startsAt);
   return start < Date.parse(day.to) && end >= Date.parse(day.from);
+}
+
+/** How many tickets a candidate's booking holds; 0 when it has none or that isn't known. */
+export function ticketCount(c: CheckInCandidate): number {
+  return c.passes?.length ?? c.progress?.issued ?? 0;
 }
 
 /** The matching candidates, by name, capped so a common name stays a short list. */

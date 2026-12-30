@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { NotFound } from '../lib/errors.js';
 import type { Booking } from '../db/schema/index.js';
+import { type BookingPass, listPassesForBookings } from './qr_ticket_service.js';
 import { paidOutPayment } from './settlement_credit.js';
 
 /**
@@ -40,6 +41,9 @@ export interface BookingListItem {
   firstStartAt: string;
   lastEndAt: string;
   slotCount: number;
+  /** The booking's QR passes, one per court (revoked ones left out, never
+   *  their codes). Empty when none was issued. */
+  passes: BookingPass[];
 }
 
 export interface ListBookingsFilters {
@@ -111,7 +115,10 @@ export async function listBookings(
     order by coalesce(min(lower(s.time_range)), lower(b.time_range))
   `);
 
-  return (rows as unknown as Record<string, unknown>[]).map((row) => ({
+  const list = rows as unknown as Record<string, unknown>[];
+  const passes = await listPassesForBookings(tenantId, list.map((r) => r['id'] as string));
+
+  return list.map((row) => ({
     id: row['id'] as string,
     customerName: (row['customer_name'] as string | null) ?? null,
     customerContact: (row['customer_contact'] as string | null) ?? null,
@@ -129,6 +136,7 @@ export async function listBookings(
     firstStartAt: new Date(row['first_start_at'] as string).toISOString(),
     lastEndAt: new Date(row['last_end_at'] as string).toISOString(),
     slotCount: Number(row['slot_count']),
+    passes: passes.get(row['id'] as string) ?? [],
   }));
 }
 
