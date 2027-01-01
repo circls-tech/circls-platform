@@ -2,8 +2,10 @@
 import { type FormEvent, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useSubmitSupportIssue } from '@/lib/api/queries';
+import { WhatsNewList } from '@/components/WhatsNew';
 import { HELP_ARTICLES } from '@/lib/help/articles';
 import { Button, Card } from '@/lib/ui';
+import { RELEASES } from '@/lib/whats_new';
 
 // ── Article data ──────────────────────────────────────────────────────────────
 // Article metadata lives in lib/help/articles.ts (single source of truth) and the
@@ -83,9 +85,11 @@ function RaiseIssueForm() {
 
 // ── Help Page ─────────────────────────────────────────────────────────────────
 
+const TABS = { articles: 'Articles', 'whats-new': 'What’s new', 'raise-issue': 'Raise an issue' } as const;
+
 export default function HelpPage() {
   const [search, setSearch] = useState('');
-  const [activeTab, setActiveTab] = useState<'articles' | 'raise-issue'>('articles');
+  const [activeTab, setActiveTab] = useState<keyof typeof TABS>('articles');
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -112,7 +116,7 @@ export default function HelpPage() {
 
       {/* Tabs */}
       <div className="flex gap-1 overflow-x-auto border-b-2 border-[#17151D] pb-2">
-        {(['articles', 'raise-issue'] as const).map((tab) => (
+        {(Object.keys(TABS) as (keyof typeof TABS)[]).map((tab) => (
           <button
             key={tab}
             type="button"
@@ -124,10 +128,16 @@ export default function HelpPage() {
                 : 'border-2 border-transparent text-slate-500 hover:text-slate-700',
             ].join(' ')}
           >
-            {tab === 'articles' ? 'Articles' : 'Raise an issue'}
+            {TABS[tab]}
           </button>
         ))}
       </div>
+
+      {activeTab === 'whats-new' && (
+        <Card>
+          <WhatsNewList releases={RELEASES} />
+        </Card>
+      )}
 
       {activeTab === 'articles' && (
         <div className="flex flex-col gap-6">

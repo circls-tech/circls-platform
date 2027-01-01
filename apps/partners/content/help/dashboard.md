@@ -47,6 +47,12 @@ These sections list what you are **currently running**, so anything withdrawn fr
 
 Each section has its own **add** button, so a new venue, event or plan is one click from here. Only the roles allowed to create them see those buttons.
 
+## What's new
+
+After an update that changes something for you, a **What's new** pop-up lists the changes the first time you open the portal. Each one has a **Learn more** link to its help article. It stays out of the way on **Check-in** and while you're creating an event or plan, and waits for the next page instead.
+
+Once you close it, it doesn't come back on that device; on another device you'll see it once there too. To read it again, open **Help** and choose the **What's new** tab. If you joined after an update, the pop-up skips it.
+
 ## How this compares with the Activity page
 
 The Activity feed lists every booking as it was made, with the amount you charged. The Dashboard totals the money that actually moved. They describe the same business, so they will usually agree — but they are answering slightly different questions, and there are two honest reasons a total might not match:
