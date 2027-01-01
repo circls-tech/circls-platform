@@ -3,7 +3,7 @@
 import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useEffect, useRef, useState } from 'react';
 import { useOrg } from '@/lib/org_context';
-import { useCheckInCandidates, useUndoCheckIn, useValidateQrTicket } from '@/lib/api/qr';
+import { useCheckInCandidates, useFriendByPhone, useUndoCheckIn, useValidateQrTicket } from '@/lib/api/qr';
 import { doorTime, passSummary, undoIsForPicking, undoableCheckIn } from '@/lib/checkin/passes';
 import { useMyRole } from '@/lib/api/queries';
 import type { QrScanResult, QrScanTicket } from '@/lib/api/types';
@@ -16,8 +16,11 @@ import {
   NO_PASS_DETAIL,
   NO_PASS_TITLE,
   OUTCOME_META,
+  foundByFriend,
+  friendNames,
   searchCandidates,
   ticketCount,
+  wholePhoneQuery,
 } from '@/lib/checkin/candidates';
 import { useTimezone } from '@/lib/timezone_context';
 import { visitsLabel } from '@/lib/pass_rules';
@@ -103,6 +106,16 @@ function CheckInInner() {
   const [nameQuery, setNameQuery] = useState('');
   const [lookupUsed, setLookupUsed] = useState(false);
   const candidates = useCheckInCandidates(tenantId, lookupUsed);
+  // A friend's number is looked up on the server, once typing pauses.
+  const phone = wholePhoneQuery(nameQuery);
+  const [askedPhone, setAskedPhone] = useState<string | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => setAskedPhone(phone), 400);
+    return () => clearTimeout(t);
+  }, [phone]);
+  const friend = useFriendByPhone(tenantId, askedPhone);
+  const friendsByPhone = phone !== null && phone === askedPhone ? friend.data : undefined;
+  const friendPending = phone !== null && (phone !== askedPhone || friend.isPending);
   /** Who was picked in Find by name — a pass-less pick has no ticket to name them. */
   const [pickedName, setPickedName] = useState<string | null>(null);
   const [result, setResult] = useState<QrScanResult | null>(null);
@@ -118,6 +131,8 @@ function CheckInInner() {
     /** The zone its times are shown in. */
     tz: string;
     undoing?: boolean;
+    /** Found through a friend: the friend's tickets, the only ones ticked. */
+    only?: string[];
   } | null>(null);
 
   /** Asking again whether someone listed as still paying has paid by now. */
@@ -128,7 +143,12 @@ function CheckInInner() {
     if (ticketCount(c) < 2 || !('bookingId' in c.subject)) return false;
     setErr(null);
     setUndone(null);
-    setParty({ bookingId: c.subject.bookingId, name: c.name, tz: resolveTz(c.tz) });
+    setParty({
+      bookingId: c.subject.bookingId,
+      name: c.name,
+      tz: resolveTz(c.tz),
+      only: foundByFriend(c, nameQuery, friendsByPhone),
+    });
     return true;
   }
 
@@ -236,7 +256,7 @@ function CheckInInner() {
   const byName = subject !== null && !('code' in subject);
   /** Which of the party's tickets was the mistake is for staff to say. */
   const pickUndo = result !== null && byName && undoIsForPicking(result);
-  const found = searchCandidates(candidates.data?.all ?? [], nameQuery);
+  const found = searchCandidates(candidates.data?.all ?? [], nameQuery, 20, friendsByPhone);
   const failed = candidates.data?.failed ?? [];
 
   return (
@@ -299,7 +319,9 @@ function CheckInInner() {
           subtitle={
             party.undoing
               ? 'This booking has several tickets. Click Undo on the one that was checked in by mistake.'
-              : 'This booking has several tickets. The ones that can be checked in now are ticked: check them all in, or untick whoever is not here yet.'
+              : party.only?.length
+                ? 'This booking has several tickets. Only the friend you searched for is ticked, if their ticket can be used now. Tick anyone else who is here.'
+                : 'This booking has several tickets. The ones that can be checked in now are ticked: check them all in, or untick whoever is not here yet.'
           }
         >
           <BookingPassPicker
@@ -307,6 +329,7 @@ function CheckInInner() {
             bookingId={party.bookingId}
             tz={party.tz}
             blocked={suspended ? ADMIT_PAUSED : null}
+            only={party.only}
             onClose={reset}
           />
         </Card>
@@ -337,9 +360,17 @@ function CheckInInner() {
                 Couldn&apos;t load today&apos;s bookings. Check your connection and try again.
               </p>
             )}
-            {nameQuery.trim() !== '' && candidates.data && found.hits.length === 0 && (
+            {phone !== null && phone === askedPhone && friend.isError && (
+              <p className="text-sm text-amber-700">
+                Couldn&apos;t check this number for friends with a shared ticket. Search for the person who booked.
+              </p>
+            )}
+            {nameQuery.trim() !== '' && candidates.data && found.hits.length === 0 && friendPending && (
+              <p className="text-sm text-slate-400">Searching…</p>
+            )}
+            {nameQuery.trim() !== '' && candidates.data && found.hits.length === 0 && !friendPending && (
               <p className="text-sm text-slate-500">
-                No one by that name has a booking today or an active membership.
+                No one by that name or number has a booking today or an active membership.
               </p>
             )}
             {found.hits.length > 0 && (
@@ -360,6 +391,14 @@ function CheckInInner() {
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500">{holdingLine(c, resolveTz)}</p>
                       <TicketsLine candidate={c} tz={resolveTz(c.tz)} />
+                      {'bookingId' in c.subject && friendsByPhone?.has(c.subject.bookingId) && (
+                        <p className="mt-0.5 text-xs font-medium text-slate-700">
+                          This number belongs to a friend with a shared ticket
+                        </p>
+                      )}
+                      {friendNames(c).length > 0 && (
+                        <p className="mt-0.5 text-xs text-slate-500">Shared with {friendNames(c).join(', ')}</p>
+                      )}
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <Button

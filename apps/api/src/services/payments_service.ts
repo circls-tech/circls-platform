@@ -65,8 +65,7 @@ import {
 } from '../lib/gateway.js';
 import { GatewayHttpError } from '../lib/gateway_http.js';
 import { isCashfreeFailoverActive, recordCashfreeOutage } from '../lib/inr_failover.js';
-import { notifyBookingConfirmed } from './notification_service.js';
-import { onBookingRefunded } from './notification_hooks.js';
+import { onBookingConfirmed, onBookingRefunded } from './notification_hooks.js';
 import type { BookingRefundedInput } from './notification_service.js';
 import { issueQrTicketsForBooking } from './qr_ticket_service.js';
 import { getInrPaymentGateway } from './payment_settings_service.js';
@@ -615,6 +614,9 @@ export async function applyPaymentCaptured(args: CaptureArgs): Promise<void> {
   // transaction commits: a rollback (and the gateway's redelivery) must not
   // leave them with a receipt for a refund that wasn't recorded.
   let refundNotice: { bookingId: string; refund: BookingRefundedInput } | null = null;
+  // Likewise the confirmation: its email carries a ticket's QR, which a
+  // rollback would take away.
+  let confirmedBookingId: string | null = null;
 
   await db.transaction(async (tx) => {
     const [pay] = await tx
@@ -741,8 +743,7 @@ export async function applyPaymentCaptured(args: CaptureArgs): Promise<void> {
       // Mint QR tickets inside this tx (atomic with the confirm; a plain `db`
       // call would not see the uncommitted status flip). Idempotent on replay.
       await issueQrTicketsForBooking(booking.id, tx);
-      // Phase 13 wires the actual SMS/email; today this is a no-op stub.
-      await notifyBookingConfirmed(booking.id);
+      confirmedBookingId = booking.id;
       return;
     }
 
@@ -866,6 +867,8 @@ export async function applyPaymentCaptured(args: CaptureArgs): Promise<void> {
   // assignments inside the transaction callback.
   const notice = refundNotice as { bookingId: string; refund: BookingRefundedInput } | null;
   if (notice) await onBookingRefunded(notice.bookingId, notice.refund);
+  const confirmed = confirmedBookingId as string | null;
+  if (confirmed) await onBookingConfirmed(confirmed);
 }
 
 interface FailureArgs {

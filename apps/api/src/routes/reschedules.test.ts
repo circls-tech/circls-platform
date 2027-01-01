@@ -272,6 +272,7 @@ describe.skipIf(!runIntegration)('POST /v1/bookings/:id/reschedule', () => {
     const bookingId = await seedBooking([oldSlot], arenaAId);
     const [oldPass] = await issueQrTicketsForBooking(bookingId);
     expect(oldPass?.status).toBe('active');
+    await db.update(bookings).set({ customerContactJson: { email: 'moved@x.com' } }).where(eq(bookings.id, bookingId));
     // A reminder still waiting for the old time, as confirmation would have queued it.
     const [oldReminder] = await db
       .insert(notifications)
@@ -304,6 +305,14 @@ describe.skipIf(!runIntegration)('POST /v1/bookings/:id/reschedule', () => {
     // Valid over the NEW span (offsets 0 / null above).
     expect(fresh[0]!.validFrom?.toISOString()).toBe(r.startAt);
     expect(fresh[0]!.validUntil?.toISOString()).toBe(r.endAt);
+
+    // The QR emailed before is dead now, and the customer is told so.
+    const [moved] = await db
+      .select({ payload: notifications.payload })
+      .from(notifications)
+      .where(sql`${notifications.templateKey} = 'booking.rescheduled' and ${notifications.channel} = 'email' and ${notifications.payload}->>'bookingId' = ${bookingId}`);
+    expect(moved?.payload['passNote']).toContain('no longer works');
+    expect(moved?.payload['passNote']).toContain(`/me/bookings/${bookingId}`);
 
     const [skipped] = await db.select({ status: notifications.status }).from(notifications).where(eq(notifications.id, oldReminder!.id));
     expect(skipped?.status).toBe('skipped');

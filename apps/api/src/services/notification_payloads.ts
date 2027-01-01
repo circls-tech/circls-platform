@@ -7,6 +7,7 @@
  * notification_service.ts decides who gets what; this module only answers
  * "what does it say".
  */
+import { type EmailTicket, qrTicketImageUrl } from './qr_ticket_service.js';
 import { addOnsForBookings, addOnsSummary } from './add_ons_service.js';
 import { sql } from 'drizzle-orm';
 import { purchaseEndsAtSql, purchaseTiersSql } from './membership_passes_sql.js';
@@ -476,8 +477,23 @@ function bookingDisplay(ctx: BookingNotifyContext): BookingDisplay {
 const refRow = (ctx: BookingNotifyContext): DetailRow => ({ label: 'Booking ref', value: ctx.bookingRef, mono: true });
 const bookingUrl = (ctx: BookingNotifyContext): string => `${consumerUrl()}/me/bookings/${ctx.bookingId}`;
 
+/** For the "booking moved" email, when the move replaced the booking's tickets.
+ *  A booking with no account behind it has no page its customer can open. */
+export function reissuedPassNote(ctx: BookingNotifyContext): string {
+  return (
+    'Any entry QR we emailed you before no longer works. ' +
+    (ctx.customerUserId
+      ? `Your new one is in your booking: ${bookingUrl(ctx)}`
+      : 'Give your name at the venue to check in.') +
+    '\n\n'
+  );
+}
+
 /** booking.confirmed — to the customer. */
-export function customerConfirmedPayload(ctx: BookingNotifyContext): Record<string, unknown> {
+export function customerConfirmedPayload(
+  ctx: BookingNotifyContext,
+  ticket: EmailTicket | null = null,
+): Record<string, unknown> {
   const d = bookingDisplay(ctx);
   return {
     ...basePayload(ctx),
@@ -492,6 +508,24 @@ export function customerConfirmedPayload(ctx: BookingNotifyContext): Record<stri
     totalLabel: 'Total paid',
     totalValue: ctx.totalPaise > 0 ? money(ctx, ctx.totalPaise) : 'Free',
     bookingUrl: bookingUrl(ctx),
+    ...(ticket
+      ? {
+          ticketQr: {
+            imageUrl: qrTicketImageUrl(ticket.code),
+            code: ticket.code,
+            label: ticket.label ?? '',
+            title: ticket.total > 1 ? `One of your ${ticket.total} tickets` : 'Your ticket',
+            note:
+              ticket.total > 1
+                ? `This QR lets in one person. ${
+                    ctx.customerUserId
+                      ? 'Your other tickets are in your booking, each with its own QR. If you share this one with a friend, use another yourself.'
+                      : 'For your other tickets, give your name at the venue.'
+                  }`
+                : 'Show this QR at the venue to check in.',
+          },
+        }
+      : {}),
   };
 }
 

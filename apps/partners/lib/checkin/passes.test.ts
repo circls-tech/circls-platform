@@ -3,6 +3,7 @@ import type { BookingPass, QrScanResult } from '@/lib/api/types';
 import {
   checkInButtonLabel,
   checkInSummary,
+  sharedWithLabel,
   defaultSelection,
   isWaiting,
   passName,
@@ -208,5 +209,24 @@ describe('how a booking’s tickets stand right now', () => {
     expect(line([ready, { ...ready, id: 'r2' }])).toBe('2 tickets · all can be checked in now');
     expect(line([used, { ...used, id: 'u2' }])).toBe('2 tickets · all already in');
     expect(line([])).toBe('No QR pass');
+  });
+});
+
+describe('tickets shared with a friend', () => {
+  const now = new Date('2026-12-30T12:00:00Z');
+  const rows = [
+    pass({ id: 'a' }),
+    pass({ id: 'b', sharedWith: { name: 'Ravi' } }),
+    pass({ id: 'c', sharedWith: { name: null }, validUntil: '2026-12-30T10:00:00Z' }),
+  ];
+
+  it('says whose ticket it is', () => {
+    expect(rows.map(sharedWithLabel)).toEqual([null, 'Shared with Ravi', 'Shared with a friend']);
+  });
+
+  it('ticks only the friend looked up, and only if they can come in now', () => {
+    expect(defaultSelection(rows, now)).toEqual(['a', 'b']);
+    expect(defaultSelection(rows, now, ['b'])).toEqual(['b']);
+    expect(defaultSelection(rows, now, ['c'])).toEqual([]);
   });
 });

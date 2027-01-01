@@ -7,6 +7,7 @@ import {
   eventTicketTiers,
   events,
   notifications,
+  qrTickets,
   tenants,
   venues,
 } from '../db/schema/index.js';
@@ -58,6 +59,7 @@ describe.skipIf(!runIntegration)('event booking confirmation (integration)', () 
 
   afterAll(async () => {
     await db.execute(sql`delete from notifications where tenant_id = ${tenantId}`);
+    await db.execute(sql`delete from qr_tickets where tenant_id = ${tenantId}`);
     await db.execute(sql`delete from event_booking_tickets where booking_id in (select id from bookings where tenant_id = ${tenantId})`);
     await db.execute(sql`delete from bookings where tenant_id = ${tenantId}`);
     await db.execute(sql`delete from event_ticket_tiers where event_id = ${eventId}`);
@@ -89,6 +91,14 @@ describe.skipIf(!runIntegration)('event booking confirmation (integration)', () 
       .returning();
     await db.insert(eventBookingTickets).values({ bookingId: b!.id, tierId: tier!.id, quantity: 2, unitPricePaise: 0 });
 
+    // One pass is over already: the email carries the first that still works.
+    const pass = { tenantId, bookingId: b!.id, itemType: 'event' as const };
+    await db.insert(qrTickets).values([
+      { ...pass, label: 'A · over', code: `over-${b!.id}`, validUntil: new Date(Date.now() - 60_000) },
+      { ...pass, label: 'B', code: `one-${b!.id}` },
+      { ...pass, label: 'C', code: `two-${b!.id}` },
+    ]);
+
     await notifyBookingConfirmed(b!.id);
 
     const rows = await db
@@ -112,6 +122,16 @@ describe.skipIf(!runIntegration)('event booking confirmation (integration)', () 
     const rowLabels = (email!.payload['rows'] as Array<{ label: string; value: string }>).map((r) => r.label);
     expect(rowLabels).toEqual(['Event', 'Where', 'Tickets', 'Booking ref']);
     expect(email!.payload['rows']).toContainEqual({ label: 'Tickets', value: '2 × General' });
+
+    expect(email!.payload['ticketQr']).toMatchObject({
+      code: `one-${b!.id}`,
+      label: 'B',
+      title: 'One of your 3 tickets',
+      // Nobody's account is behind this booking, so it has no page to open.
+      note: 'This QR lets in one person. For your other tickets, give your name at the venue.',
+    });
+    // No other message carries a ticket: whoever holds one gets in.
+    for (const r of rows.filter((x) => x.id !== email!.id)) expect(r.payload['ticketQr']).toBeUndefined();
 
     // The event's own start time now drives the SMS reminders too.
     const reminders = rows.filter((r) => r.templateKey.startsWith('booking.reminder_'));

@@ -239,6 +239,34 @@ describe.skipIf(!runIntegration)('payments_service integration', () => {
       expect(auditRows.length).toBe(1);
     });
 
+    it('emails the QR of a ticket that was saved', async () => {
+      const { bookingId, orderId } = await seedPendingBookingWithOrder('2031-10-03T05:00:00.000Z');
+      await db.execute(sql`update bookings set customer_contact_json = '{"email":"paid@x.com"}'::jsonb where id = ${bookingId}::uuid`);
+      await db.execute(sql`
+        update arenas set qr_ticket_config = '{"enabled":true,"multiUse":false,"maxScans":null,"validFromOffsetMin":null,"validUntilOffsetMin":null}'::jsonb
+        where id = ${arenaId}::uuid`);
+      try {
+        await handleRazorpayWebhook({
+          eventId: `evt_qr_${Date.now()}`,
+          event: 'payment.captured',
+          payload: {
+            payment: { entity: { id: 'pay_qr', order_id: orderId, amount: 50000, currency: 'INR' } },
+          },
+        });
+        const rows = (await db.execute(sql`
+          select t.code, n.payload->'ticketQr'->>'code' as emailed
+          from qr_tickets t
+          join notifications n on n.payload->>'bookingId' = t.booking_id::text
+            and n.template_key = 'booking.confirmed' and n.channel = 'email'
+          where t.booking_id = ${bookingId}::uuid`)) as unknown as { code: string; emailed: string }[];
+        expect(rows).toHaveLength(1);
+        expect(rows[0]!.emailed).toBe(rows[0]!.code);
+      } finally {
+        await db.execute(sql`update arenas set qr_ticket_config = null where id = ${arenaId}::uuid`);
+        await db.execute(sql`delete from qr_tickets where booking_id = ${bookingId}::uuid`);
+      }
+    });
+
     it('is idempotent — replay of the same eventId is a no-op', async () => {
       const dateIso = '2031-09-12T05:00:00.000Z';
       const { bookingId, orderId, paymentId } = await seedPendingBookingWithOrder(dateIso);

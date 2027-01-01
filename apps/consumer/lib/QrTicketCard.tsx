@@ -2,6 +2,7 @@
 import { QRCodeSVG } from 'qrcode.react';
 import type { QrTicket } from '@/lib/api/types';
 import { formatDateTime } from '@/lib/format';
+import { ticketExpired } from '@/lib/ticket_expiry';
 import { Badge, type BadgeTone } from '@/lib/ui';
 
 /** Human-readable scan status, e.g. "Single entry" or "Multi-entry · 2 of 5 scans used". */
@@ -52,8 +53,9 @@ function validityLabel(t: QrTicket): string | null {
  * status, and the short code as a fallback for manual check-in.
  */
 export function QrTicketCard({ ticket }: { ticket: QrTicket }) {
-  const inactive = ticket.status !== 'active';
-  const validity = validityLabel(ticket);
+  const expired = ticketExpired(ticket);
+  const inactive = ticket.status !== 'active' || expired;
+  const validity = expired ? `Expired ${formatDateTime(ticket.validUntil!)}` : validityLabel(ticket);
 
   return (
     <div className="flex flex-col items-center gap-3 rounded-card border-[2px] border-ink bg-white p-6 text-center">
@@ -61,7 +63,10 @@ export function QrTicketCard({ ticket }: { ticket: QrTicket }) {
         <QRCodeSVG value={ticket.qrData} size={192} includeMargin />
       </div>
       {ticket.label && <p className="text-sm font-medium text-ink">{ticket.label}</p>}
-      <Badge tone={STATUS_TONES[ticket.status]} label={scanStatusLabel(ticket)} />
+      <Badge
+        tone={expired ? 'danger' : STATUS_TONES[ticket.status]}
+        label={expired ? 'Expired' : scanStatusLabel(ticket)}
+      />
       {validity && <p className="text-sm text-text-secondary">{validity}</p>}
       <p className="text-xs text-text-secondary">
         Can&apos;t scan? Quote code{' '}

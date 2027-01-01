@@ -243,6 +243,10 @@ export const envSchema = z
   // Partner portal base URL (used to build invite acceptance links).
   PARTNERS_BASE_URL: z.string().url().default('https://partners.circls.app'),
 
+  // This API's own public URL. Emails load a ticket's QR image from it, so it
+  // must be reachable from the internet.
+  API_PUBLIC_BASE_URL: z.string().url().default('https://api.circls.app'),
+
   // Browser origins allowed to make credentialed CORS requests. Comma-separated;
   // trimmed and emptied entries dropped. Defaults to the production portals.
   CORS_ALLOWED_ORIGINS: z

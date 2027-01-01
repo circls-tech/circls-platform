@@ -34,6 +34,13 @@ describe('design content', () => {
     expect(out.html).toContain('BK-8F2K-9QD4');
     expect(out.html).toContain('₹1,200');
     expect(out.text).toContain('Arena: Turf 2 · 5-a-side');
+    expect(out.html).toContain('src="https://api.circls.app/v1/ticket-qr/sample-ticket-code.png"');
+    expect(out.text).toContain('Entry code: sample-ticket-code');
+
+    // A booking with no QR pass reads as it always did.
+    const none = renderDesign(d, { ...shared, ...d.sample, ticketQr: undefined });
+    expect(none.html).not.toContain('ticket-qr');
+    expect(none.text).toContain('Total paid: ₹1,200\n\nView or manage your booking');
   });
 
   it('cancellation: three wordings, and the refund boxes', () => {

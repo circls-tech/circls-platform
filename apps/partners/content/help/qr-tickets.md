@@ -74,6 +74,14 @@ A few things to know about **Find by name**:
   3"), or untick whoever is not here yet. **Peek** opens the same list, and
   nothing is spent until you check someone in. A booking with one ticket is
   checked in with one click.
+- **A friend with a shared ticket** can be found by their own first name or
+  their **whole phone number**, once they have accepted the ticket. You get the booking of whoever bought it, with
+  only the friend's ticket ticked, and each shared ticket says **Shared with**
+  and their name. Before they accept, search for the person who booked. Part of
+  a friend's number finds nobody, their number is never shown to you, and they
+  can't be found by email. The website asks friends for their name when
+  they accept; one without a name shows as **Shared with a friend**: use their
+  number.
 - A **multi-use** ticket that is in but has scans left reads **can re-enter**.
   It is never ticked for you: tick it to let that guest back in.
 - Tickets from a tier sold with QR passes turned off are counted too, as
@@ -174,3 +182,10 @@ member who scanned it, and so is every undo.
 Buyers find their QR passes on the booking's detail page in the Circls consumer
 app (and on their membership card for membership passes) as soon as the
 purchase is confirmed, together with the validity window and remaining scans.
+
+The booking confirmation email shows **one** ticket's QR too. When the booking
+has several tickets, the email says so and points to the booking for the rest. A
+guest your team registered has no booking page, so they are told to give their
+name at the venue instead.
+One QR always checks in one ticket: to let the rest of a group in, open
+**Others on this booking** after scanning it.
