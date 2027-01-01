@@ -43,6 +43,7 @@ import {
   SEARCH_TYPES,
   updateMyProfile,
 } from '../services/consumer_service.js';
+import { resolveMergedVenueId } from '../services/venue_merge_service.js';
 import {
   PREVIEW_HEADER,
   PREVIEW_TYPES,
@@ -256,8 +257,10 @@ export const consumerRoutes: FastifyPluginAsync = async (app) => {
     return org;
   });
 
+  // A link to a venue that was merged into another reads the surviving one;
+  // the payload carries that venue's own id.
   app.get('/v1/consumer/venues/:venueId', { config: publicLimit }, async (req) => {
-    const { venueId } = req.params as { venueId: string };
+    const venueId = await resolveMergedVenueId((req.params as { venueId: string }).venueId);
     const opts = { previewToken: previewTokenOf(req) };
     const venue = await getPublicVenueWithImages(venueId, opts);
     if (!venue) throw new NotFound('Venue not found', 'venue_not_found');
@@ -266,12 +269,12 @@ export const consumerRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/v1/consumer/venues/:venueId/events', { config: publicLimit }, async (req) => {
-    const { venueId } = req.params as { venueId: string };
+    const venueId = await resolveMergedVenueId((req.params as { venueId: string }).venueId);
     return { rows: await listPublicEvents(venueId, { previewToken: previewTokenOf(req) }) };
   });
 
   app.get('/v1/consumer/venues/:venueId/memberships', { config: publicLimit }, async (req) => {
-    const { venueId } = req.params as { venueId: string };
+    const venueId = await resolveMergedVenueId((req.params as { venueId: string }).venueId);
     return { rows: await listPublicMemberships(venueId, { previewToken: previewTokenOf(req) }) };
   });
 

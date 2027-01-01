@@ -183,6 +183,8 @@ export interface Venue {
   country?: string | null;
   /** GET /v1/venues/:id of a rejected venue: why. */
   rejection?: ListingRejection | null;
+  /** What its address still lacks before review (or, once live, for customers). */
+  missing?: ('street' | 'city')[];
 }
 
 // ── QR tickets ────────────────────────────────────────────────────────────────

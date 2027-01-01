@@ -244,6 +244,10 @@ export async function listListingsForReview(input: {
       ? sql`JOIN venues v ON v.id = l.venue_id JOIN tenants t ON t.id = v.tenant_id`
       : sql`JOIN tenants t ON t.id = l.tenant_id`;
   const tableName = sql.raw(`${type}s`); // venue→venues, arena→arenas, …
+  // An arena waits with its venue: until the partner submits a draft venue,
+  // its arenas are not in the queue either. They join it when the venue does.
+  const venueSubmitted =
+    type === 'arena' && status === 'pending_review' ? sql`AND v.status <> 'draft'` : sql``;
   // Has Circls rejected it before? (audit_log_listing_rejected_idx)
   const everRejected = sql`EXISTS (
     SELECT 1 FROM audit_log a
@@ -273,7 +277,7 @@ export async function listListingsForReview(input: {
             ${everRejected}
           FROM ${tableName} l
           ${tenantJoin}
-          WHERE l.status = ${status} AND t.deleted_at IS NULL
+          WHERE l.status = ${status} AND t.deleted_at IS NULL ${venueSubmitted}
           ORDER BY l.created_at DESC, l.id DESC
           LIMIT ${limit}
         `);

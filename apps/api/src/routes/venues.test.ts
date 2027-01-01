@@ -15,6 +15,7 @@ vi.mock('../lib/firebase_admin.js', () => ({
 
 const { closeDb, db } = await import('../db/client.js');
 const { buildServer } = await import('../server.js');
+const { mergeVenues } = await import('../services/venue_merge_service.js');
 const { sql } = await import('drizzle-orm');
 
 const runIntegration = Boolean(process.env.RUN_INTEGRATION);
@@ -46,7 +47,7 @@ describe.skipIf(!runIntegration)('venues', () => {
       method: 'POST',
       url: `/v1/tenants/${tenantId}/venues`,
       headers: bearer('owner'),
-      payload: { name: 'Court House', lat: 21.1458, lng: 79.0882 },
+      payload: { name: 'Court House', lat: 21.1458, lng: 79.0882, addressLine1: '1 Court Rd', city: 'Nagpur' },
     });
     expect(res.statusCode).toBe(200);
     const v = res.json();
@@ -55,6 +56,60 @@ describe.skipIf(!runIntegration)('venues', () => {
     expect(v.tzName).toBe('Asia/Kolkata');
     // New venues await Circls review before going live (subproject B).
     expect(v.status).toBe('pending_review');
+    expect(v.missing).toEqual([]);
+  });
+
+  // The partner app's signup sends only a name, so this is saved, not refused.
+  it('keeps a venue added without an address as a draft until it has one', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: `/v1/tenants/${tenantId}/venues`,
+      headers: bearer('owner'),
+      payload: { name: 'Somewhere', city: 'Nagpur' },
+    });
+    expect(created.statusCode).toBe(200);
+    expect(created.json()).toMatchObject({ status: 'draft', missing: ['street'] });
+    const id = created.json().id as string;
+
+    const submit = () => app.inject({ method: 'POST', url: `/v1/venues/${id}/submit`, headers: bearer('owner') });
+    const refused = await submit();
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toMatchObject({ code: 'venue_incomplete', details: { missing: ['street'] } });
+
+    await app.inject({
+      method: 'PATCH',
+      url: `/v1/venues/${id}`,
+      headers: bearer('owner'),
+      payload: { addressLine1: '15N Ambazari Road' },
+    });
+    const read = await app.inject({ method: 'GET', url: `/v1/venues/${id}`, headers: bearer('owner') });
+    expect(read.json().missing).toEqual([]);
+    const sent = await submit();
+    expect(sent.statusCode).toBe(200);
+    expect(sent.json().status).toBe('pending_review');
+  });
+
+  it('a public link to a merged venue opens the surviving one', async () => {
+    const add = async (name: string) =>
+      (
+        await app.inject({
+          method: 'POST',
+          url: `/v1/tenants/${tenantId}/venues`,
+          headers: bearer('owner'),
+          payload: { name, addressLine1: '15N Ambazari Road', city: 'Nagpur', country: 'India' },
+        })
+      ).json().id as string;
+    const keep = await add('Merge Courts');
+    const retire = await add('Merge Climbing');
+    await db.execute(sql`update venues set status = 'active' where id in (${keep}::uuid, ${retire}::uuid)`);
+    await mergeVenues({ fromId: retire, intoId: keep });
+
+    const page = await app.inject({ method: 'GET', url: `/v1/consumer/venues/${retire}` });
+    expect(page.statusCode).toBe(200);
+    expect(page.json().venue).toMatchObject({ id: keep, name: 'Merge Courts' });
+    for (const part of ['events', 'memberships']) {
+      expect((await app.inject({ method: 'GET', url: `/v1/consumer/venues/${retire}/${part}` })).statusCode, part).toBe(200);
+    }
   });
 
   it('blocks a non-member from creating or reading venues', async () => {

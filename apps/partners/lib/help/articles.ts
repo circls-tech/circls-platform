@@ -43,7 +43,7 @@ export const HELP_ARTICLES: HelpArticleMeta[] = [
     title: 'Managing venues and arenas',
     category: 'Venues',
     summary:
-      'How to add, edit and update your venues and arenas, upload photos (choosing the cover and its listing crop), manage their listing status, and fix and resubmit one Circls rejected.',
+      'How to add, edit and update your venues and arenas, upload photos (choosing the cover and its listing crop), manage their listing status, fix and resubmit one Circls rejected, and what to do when two venues are one place.',
     order: 2,
   },
   {

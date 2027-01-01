@@ -8,7 +8,7 @@ import { CloseReopenControl } from '@/components/CloseReopenControl';
 import { ListingPreviewModal } from '@/components/ListingPreviewModal';
 import { RejectionNotice } from '@/components/RejectionNotice';
 import { useArenas, useCreateArena, useSetVenueOpen, useSubmitVenue, useVenue } from '@/lib/api/queries';
-import { describeRefusal } from '@/lib/listings/missing';
+import { describeRefusal, missingCopy } from '@/lib/listings/missing';
 import { inferSport } from '@/lib/api/sport_inference';
 import type { QrTicketConfig } from '@/lib/api/types';
 import { isArenaOnShelf } from '@/lib/shelf';
@@ -61,6 +61,7 @@ export default function VenuePage() {
   // back once the partner has fixed it (Edit details, then Submit again).
   const submittable = venue?.status === 'draft' || venue?.status === 'rejected';
   const submitLabel = venue?.status === 'rejected' ? 'Submit again' : 'Submit for review';
+  const stillNeeded = missingCopy(venue?.missing);
   const [shelf, setShelf] = useState<ArenaShelf>('open');
 
   const inferredSport = !sport ? inferSport(tags) : null;
@@ -118,7 +119,14 @@ export default function VenuePage() {
               is a venue Circls rejected until it is sent again; the
               customer-site preview opens first, with the submission inside. */}
           {canEditVenue && submittable && (
-            <Button petal="#A7E3BF" size="sm" loading={submitVenue.isPending} onClick={() => setPreview('submit')}>
+            <Button
+              petal="#A7E3BF"
+              size="sm"
+              loading={submitVenue.isPending}
+              disabled={stillNeeded !== ''}
+              title={stillNeeded ? `Still needed: ${stillNeeded}` : undefined}
+              onClick={() => setPreview('submit')}
+            >
               {submitLabel}
             </Button>
           )}
@@ -146,6 +154,21 @@ export default function VenuePage() {
               : {})}
           />
           {submitError && <p className="w-full text-sm text-red-600">{submitError}</p>}
+          {stillNeeded && venue.status !== 'suspended' && (
+            <p role="status" className="w-full text-sm text-amber-800">
+              {submittable
+                ? `Still needed before review: ${stillNeeded}.`
+                : `Customers can’t tell where this venue is: it needs ${stillNeeded}.`}{' '}
+              {canEditVenue && (
+                <Link
+                  href={`/venues/${venue.id}/details${tenantId ? `?tenantId=${tenantId}` : ''}`}
+                  className="font-medium underline underline-offset-2 hover:no-underline"
+                >
+                  Add it
+                </Link>
+              )}
+            </p>
+          )}
           {venue.status === 'rejected' && (
             <div className="w-full">
               <RejectionNotice rejection={venue.rejection} noun="venue" canWrite={canEditVenue} />

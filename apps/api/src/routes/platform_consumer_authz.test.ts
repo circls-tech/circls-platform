@@ -60,7 +60,7 @@ describe.skipIf(!runIntegration)('platform, consumer and cross-tenant authorizat
   }
 
   async function createVenue(token: string, tenant: string, name: string): Promise<string> {
-    const res = await call(token, 'POST', `/v1/tenants/${tenant}/venues`, { name });
+    const res = await call(token, 'POST', `/v1/tenants/${tenant}/venues`, { name, addressLine1: '1 Court Rd', city: 'Pune' });
     expect(res.statusCode).toBe(200);
     return (res.json() as { id: string }).id;
   }

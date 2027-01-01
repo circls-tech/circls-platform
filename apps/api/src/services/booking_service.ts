@@ -15,6 +15,7 @@ import {
 import { type AuditCtx, writeAudit } from '../lib/audit.js';
 import { publicKeyIdFor, type PaymentProviderId } from '../lib/gateway.js';
 import { createPaymentOrder, resolvePaymentContext } from './payments_service.js';
+import { currentVenueId } from './current_venue.js';
 import * as paymentsService from './payments_service.js';
 import { onBookingConfirmed } from './notification_hooks.js';
 import { revokeQrTicketsForBooking } from './qr_ticket_service.js';
@@ -130,7 +131,7 @@ export async function bookSlots(
       .insert(bookings)
       .values({
         tenantId: ctx.tenantId,
-        venueId,
+        venueId: await currentVenueId(tx, venueId),
         itemType: 'slot',
         channel: 'walkin',
         paymentMethod: 'external',
@@ -349,7 +350,7 @@ export async function prepareOnlineBookingWithPayment(
       .insert(bookings)
       .values({
         tenantId: ctx.tenantId,
-        venueId,
+        venueId: await currentVenueId(tx, venueId),
         itemType: 'slot',
         channel: 'circls',
         paymentMethod: free ? 'free' : 'razorpay_route',
@@ -637,7 +638,7 @@ export async function addExternalEventRegistration(
       .insert(bookings)
       .values({
         tenantId: ev.tenantId,
-        venueId: ev.venueId,
+        venueId: await currentVenueId(tx, ev.venueId),
         itemType: 'event',
         channel: 'walkin',
         paymentMethod: 'external',
@@ -921,7 +922,7 @@ export async function bookEvent(
       .insert(bookings)
       .values({
         tenantId: ev.tenantId,
-        venueId: ev.venueId,
+        venueId: await currentVenueId(tx, ev.venueId),
         itemType: 'event',
         channel: 'circls',
         paymentMethod: isFree ? 'free' : 'razorpay_route',

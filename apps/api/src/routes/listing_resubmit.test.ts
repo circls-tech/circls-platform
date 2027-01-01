@@ -60,7 +60,7 @@ describe.skipIf(!runIntegration)('resubmitting rejected listings', () => {
     });
     expect(t.statusCode).toBe(200);
     tenantId = t.json().id;
-    const v = await call('owner', 'POST', `/v1/tenants/${tenantId}/venues`, { name: 'Resubmit Venue' });
+    const v = await call('owner', 'POST', `/v1/tenants/${tenantId}/venues`, { name: 'Resubmit Venue', addressLine1: '1 Court Rd', city: 'Pune' });
     expect(v.statusCode).toBe(200);
     venueId = v.json().id;
     // The venue other listings hang off is live, so only the listing under
@@ -238,7 +238,7 @@ describe.skipIf(!runIntegration)('resubmitting rejected listings', () => {
   });
 
   it('a rejected venue is sent again; reopening still does not get round review', async () => {
-    const created = await call('owner', 'POST', `/v1/tenants/${tenantId}/venues`, { name: 'Rejected Rink' });
+    const created = await call('owner', 'POST', `/v1/tenants/${tenantId}/venues`, { name: 'Rejected Rink', addressLine1: 'Rink', city: 'Pune' });
     const id = (created.json() as { id: string }).id;
     await reject('venue', id, 'Add the street address.');
 

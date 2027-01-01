@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { type Venue, type VenueOpeningHours, venues } from '../db/schema/index.js';
 import { Conflict, NotFound } from '../lib/errors.js';
@@ -7,6 +7,7 @@ import { type AuditCtx, writeAudit } from '../lib/audit.js';
 import { getGeocoder, hasGeocodableAddress } from '../lib/geocoding/index.js';
 import { coordsProvenance, sentCoordsProvenance } from '../lib/geocoding/provenance.js';
 import { canonicalizeCity } from '../lib/geocoding/gazetteer.js';
+import { venueMissing } from '../lib/listing_location.js';
 import { onListingSubmitted } from './notification_hooks.js';
 
 /** Trust-metadata fields shared by create + update (PR #109). */
@@ -25,7 +26,8 @@ export interface VenueMetadataInput {
 }
 
 export interface CreateVenueInput extends VenueMetadataInput {
-  /** Save as a draft — the partner's own, not yet in review. Default: straight to review. */
+  /** Save as a draft — the partner's own, not yet in review. Default: straight
+   *  to review, unless it has no address yet (see createVenue). */
   draft?: boolean | undefined;
   name: string;
   tzName?: string;
@@ -123,6 +125,12 @@ async function applyAddressDerivation(
   }
 }
 
+/**
+ * Add a venue. It goes straight to Circls review, or stays the partner's own
+ * draft when they ask for that or it has no address yet: customers have to be
+ * told where a venue is. Saved rather than refused, so the partner app's
+ * name-only form still works; the address is then added and the draft submitted.
+ */
 export async function createVenue(tenantId: string, input: CreateVenueInput): Promise<Venue> {
   // Fold alias/case variants of known cities to the canonical spelling
   // ("bangalore" → "Bengaluru") so one city never splits into several in the
@@ -142,11 +150,13 @@ export async function createVenue(tenantId: string, input: CreateVenueInput): Pr
     }),
     addressJson: input.addressJson ?? null,
     tags: input.tags ?? [],
-    // New listings await Circls review before going live (subproject B) —
-    // unless the partner wants a draft to come back to first.
-    status: input.draft ? 'draft' : (await autoApproves(db, tenantId, 'venues') ? 'active' : 'pending_review'),
+    // New listings await Circls review before going live (subproject B).
+    status: 'draft',
   };
   applyMetadata(values, input);
+  if (!input.draft && venueMissing(values).length === 0) {
+    values.status = (await autoApproves(db, tenantId, 'venues')) ? 'active' : 'pending_review';
+  }
   // Derive coordinates + mirror address_json from whatever address was supplied.
   await applyAddressDerivation(
     values,
@@ -167,8 +177,12 @@ export async function createVenue(tenantId: string, input: CreateVenueInput): Pr
   return v;
 }
 
+/** The organisation's venues, leaving out any merged into another. */
 export async function listVenues(tenantId: string): Promise<Venue[]> {
-  return db.select().from(venues).where(eq(venues.tenantId, tenantId));
+  return db
+    .select()
+    .from(venues)
+    .where(and(eq(venues.tenantId, tenantId), isNull(venues.mergedIntoVenueId)));
 }
 
 /** Unscoped lookup — callers must then assert tenant membership on venue.tenantId. */
@@ -266,9 +280,8 @@ export async function updateVenue(
  */
 /**
  * Send a venue to Circls review: draft → pending_review, or rejected →
- * pending_review once the partner has fixed what Circls asked for. A venue
- * needs only its name to be reviewed (the address and photos can follow while
- * it waits, as they always could), so there is nothing else to check here.
+ * pending_review once the partner has fixed what Circls asked for. It needs a
+ * street address and a city first; photos and the rest can follow while it waits.
  */
 export async function submitVenueForReview(ctx: AuditCtx, venueId: string): Promise<Venue> {
   const submitted = await db.transaction(async (tx) => {
@@ -283,6 +296,16 @@ export async function submitVenueForReview(ctx: AuditCtx, venueId: string): Prom
       throw new Conflict('Only a draft or rejected venue can be submitted for review', 'venue_not_draft', {
         status: existing.status,
       });
+    }
+    // Said in full, not left to `missing`: installed partner apps show only
+    // the message, and don't know a venue can be incomplete.
+    const missing = venueMissing(existing);
+    if (missing.length > 0) {
+      throw new Conflict(
+        'A venue needs a street address and a city before Circls can review it',
+        'venue_incomplete',
+        { missing },
+      );
     }
     return submitForReview(tx, ctx, 'venue', venueId, existing.status, []);
   });
@@ -342,6 +365,11 @@ export async function reopenVenue(ctx: AuditCtx, venueId: string): Promise<Venue
     if (existing.status !== 'suspended') {
       throw new Conflict('Only a closed venue can be reopened', 'venue_not_closed', {
         status: existing.status,
+      });
+    }
+    if (existing.mergedIntoVenueId) {
+      throw new Conflict('This venue was merged into another and can’t be reopened', 'venue_merged', {
+        mergedIntoVenueId: existing.mergedIntoVenueId,
       });
     }
 

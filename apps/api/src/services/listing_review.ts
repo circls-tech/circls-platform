@@ -5,9 +5,9 @@
  * `rejected` (fixed in place after Circls asked for changes, and sent again).
  * Each type still loads and locks its own row (with its own not-found and
  * wrong-status codes) and decides what "missing" means — events need dates, a
- * location and a tier; plans a tier; venues and arenas nothing beyond their
- * name — then hands the rest here, so how a submission is recorded is
- * written once.
+ * location and a tier; plans a tier; venues a street address and a city;
+ * arenas nothing beyond their name — then hands the rest here, so how a
+ * submission is recorded is written once.
  */
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
