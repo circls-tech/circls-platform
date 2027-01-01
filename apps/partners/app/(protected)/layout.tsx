@@ -14,6 +14,7 @@ import { SuperAdminBanner } from '@/components/SuperAdminBanner';
 import { SuspendedBanner } from '@/components/SuspendedBanner';
 import { TermsGate, tenantNeedsTermsGate } from '@/components/TermsGate';
 import { PlatformFeedback } from '@/components/PlatformFeedback';
+import { WhatsNew } from '@/components/WhatsNew';
 import { TimezoneSelect } from '@/components/TimezoneSelect';
 import { BrandMark } from '@/lib/ui';
 
@@ -215,8 +216,9 @@ function GatedContent({ children, pathname }: { children: React.ReactNode; pathn
   return (
     <>
       {children}
-      {/* The platform survey nudge, once the org is past the Terms gate. */}
+      {/* The platform survey nudge and what's new, once the org is past the Terms gate. */}
       <PlatformFeedback />
+      <WhatsNew />
     </>
   );
 }
