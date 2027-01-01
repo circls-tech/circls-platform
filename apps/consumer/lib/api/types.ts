@@ -524,6 +524,9 @@ export interface TicketSharePreview {
   timeZone: string;
   /** The ticket's label ("General · 2 of 3", a court's name). */
   ticketLabel: string | null;
+  /** ISO-8601; when the ticket itself stops working, which can be before the
+   *  event ends. Null = no end; absent from an older API. */
+  ticketValidUntil?: string | null;
 }
 
 /**

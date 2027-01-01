@@ -25,17 +25,21 @@
  * UPDATE, applies window/usage rules, and (by default) consumes a scan.
  */
 import { randomBytes } from 'node:crypto';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { env } from '../config/env.js';
+import { auditLog } from '../db/schema/audit_log.js';
+import { bookingTicketShares } from '../db/schema/booking_ticket_shares.js';
 import { bookings, type Booking } from '../db/schema/bookings.js';
 import { events } from '../db/schema/events.js';
 import { memberships, userMemberships } from '../db/schema/memberships.js';
 import { membershipTiers } from '../db/schema/membership_tiers.js';
 import { payments } from '../db/schema/payments.js';
 import { qrTickets, type NewQrTicket, type QrTicket } from '../db/schema/qr_tickets.js';
+import { users } from '../db/schema/users.js';
 import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
 import { type AuditCtx, writeAudit } from '../lib/audit.js';
+import { Conflict, NotFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { tierWindow } from '../lib/event_tier_times.js';
 import { DEFAULT_TZ } from '../lib/notifications/email_format.js';
@@ -49,6 +53,8 @@ import {
   type PassRules,
   type PassState,
 } from '../lib/pass_rules.js';
+import { isWholeNumber } from '../lib/phone_match.js';
+import { firstNameOf } from './ticket_share_service.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Database = typeof db | Tx;
@@ -58,6 +64,45 @@ type Database = typeof db | Tx;
  *  validation (manual code entry remains the fallback). */
 export function qrTicketDataUrl(code: string): string {
   return `${env.PARTNERS_BASE_URL}/check-in?code=${encodeURIComponent(code)}`;
+}
+
+/** The same QR as an image, for emails (routes/ticket_qr.ts). */
+export function qrTicketImageUrl(code: string): string {
+  return `${env.API_PUBLIC_BASE_URL.replace(/\/+$/, '')}/v1/ticket-qr/${encodeURIComponent(code)}.png`;
+}
+
+/** The one ticket a confirmation email shows, of the `total` on the booking. */
+export interface EmailTicket {
+  code: string;
+  label: string | null;
+  total: number;
+}
+
+/**
+ * The ticket whose QR goes in the booking confirmation: the first that can
+ * still be used, soonest to open. Only one is sent, since a ticket admits one
+ * person and the email may be passed around; the rest are on the booking page.
+ * Null when the booking has no usable pass.
+ */
+export async function ticketForConfirmationEmail(bookingId: string): Promise<EmailTicket | null> {
+  const rows = await db
+    .select({
+      code: qrTickets.code,
+      label: qrTickets.label,
+      status: qrTickets.status,
+      validFrom: qrTickets.validFrom,
+      validUntil: qrTickets.validUntil,
+    })
+    .from(qrTickets)
+    .where(and(eq(qrTickets.bookingId, bookingId), sql`${qrTickets.status} <> 'revoked'`))
+    .orderBy(qrTickets.createdAt, qrTickets.label);
+  const now = Date.now();
+  const usable = rows
+    .filter((t) => t.status === 'active' && (!t.validUntil || t.validUntil.getTime() >= now))
+    // Stable, so equals keep the order they were issued in.
+    .sort((a, b) => Math.max(now, a.validFrom?.getTime() ?? 0) - Math.max(now, b.validFrom?.getTime() ?? 0));
+  const first = usable[0];
+  return first ? { code: first.code, label: first.label, total: rows.length } : null;
 }
 
 function newCode(): string {
@@ -287,6 +332,44 @@ async function issueForEventBooking(booking: Booking, dbx: Database): Promise<Qr
   return dbx.insert(qrTickets).values(values).returning();
 }
 
+/**
+ * Move a court pass onto the court and time its booking has now. Rescheduling
+ * replaces only live passes, so one that was spent when the booking moved
+ * still names the old court and time when undoCheckIn puts it back.
+ */
+async function moveSlotPassToBooking(tx: Database, bookingId: string, ticketId: string): Promise<void> {
+  const raw = await tx.execute<Record<string, unknown>>(sql`
+    select a.name                     as arena_name,
+           a.qr_ticket_config         as cfg,
+           min(lower(s.time_range))   as start_at,
+           max(upper(s.time_range))   as end_at
+    from slots s
+    join arenas a on a.id = s.arena_id
+    where s.booking_id = ${bookingId}
+      and s.deleted_at is null
+    group by a.id, a.name, a.qr_ticket_config
+  `);
+  // A rescheduled booking is on one court (reschedule_service).
+  const at = (raw as unknown as Record<string, unknown>[])[0];
+  if (!at) return;
+  const cfg = at['cfg'] as QrTicketConfig | null;
+  await tx
+    .update(qrTickets)
+    .set({
+      label: at['arena_name'] as string,
+      ...computeWindow(
+        // A court that hands out no passes has no rules to go by: good until
+        // the booking ends.
+        cfg?.enabled
+          ? cfg
+          : { enabled: true, multiUse: false, maxScans: null, validFromOffsetMin: null, validUntilOffsetMin: null },
+        asDate(at['start_at']),
+        asDate(at['end_at']),
+      ),
+    })
+    .where(eq(qrTickets.id, ticketId));
+}
+
 /** A timestamp column read through raw SQL: a Date, an ISO string, or null. */
 function asDate(v: unknown): Date | null {
   if (v == null) return null;
@@ -298,10 +381,14 @@ function asDate(v: unknown): Date | null {
  * event's and its tiers' current times, after an approved change moved them.
  * Each pass is re-timed by the rules it was issued under: its tier's QR
  * config, else the event's. Passes that predate the tier link (no
- * `event_tier_id`) follow the event's window. Spent and revoked passes keep
- * theirs.
+ * `event_tier_id`) follow the event's window. Spent passes move along with
+ * the live ones, so one that undoCheckIn puts back admits at the right time;
+ * only revoked passes keep theirs.
  */
-export async function rewindowEventPasses(tx: Database, eventId: string): Promise<void> {
+export async function rewindowEventPasses(
+  tx: Database,
+  eventId: string,
+): Promise<void> {
   const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).limit(1);
   if (!ev) return;
   const raw = await tx.execute<Record<string, unknown>>(sql`
@@ -310,7 +397,7 @@ export async function rewindowEventPasses(tx: Database, eventId: string): Promis
     join bookings b on b.id = q.booking_id
     left join event_ticket_tiers t on t.id = q.event_tier_id
     where q.item_type = 'event'
-      and q.status = 'active'
+      and q.status in ('active', 'used')
       and b.item_data->>'eventId' = ${eventId}
   `);
   for (const row of raw as unknown as Record<string, unknown>[]) {
@@ -572,6 +659,8 @@ export interface QrScanTicket {
    * offer the rest of a party. Null for a membership pass.
    */
   bookingPasses: { total: number; waiting: number } | null;
+  /** The zone a booking's pass is used in: its event's, else its venue's. */
+  tz: string | null;
   /** A member's pass with access rules: what door staff need to see. */
   pass: QrScanPass | null;
 }
@@ -611,6 +700,9 @@ export interface BookingPass {
   lastScannedAt: string | null;
   validFrom: string | null;
   validUntil: string | null;
+  /** The friend who accepted this ticket ("Share booking"), by first name only,
+   *  null when they gave none. Null = not shared, or not accepted yet. */
+  sharedWith: { name: string | null } | null;
 }
 
 /**
@@ -622,18 +714,90 @@ export interface BookingPass {
  * its id instead (`{ ticketId }`).
  */
 export async function listPassesForBooking(tenantId: string, bookingId: string): Promise<BookingPass[]> {
+  return (await listPassesForBookings(tenantId, [bookingId])).get(bookingId) ?? [];
+}
+
+/**
+ * The same passes for many bookings at once, keyed by booking id, for the lists
+ * the desk searches by name: a row can then say how many tickets it holds and
+ * which are good right now. A booking with no live or spent pass has no entry.
+ */
+export async function listPassesForBookings(
+  tenantId: string,
+  bookingIds: readonly string[],
+): Promise<Map<string, BookingPass[]>> {
+  const out = new Map<string, BookingPass[]>();
+  if (bookingIds.length === 0) return out;
   const rows = await db
-    .select()
+    .select({ ticket: qrTickets, friendId: users.id, friendName: users.displayName })
     .from(qrTickets)
+    // At most one share per ticket is not withdrawn, so this adds no rows.
+    .leftJoin(
+      bookingTicketShares,
+      and(eq(bookingTicketShares.qrTicketId, qrTickets.id), isNull(bookingTicketShares.withdrawnAt)),
+    )
+    .leftJoin(users, eq(users.id, bookingTicketShares.claimedByUserId))
     .where(
       and(
         eq(qrTickets.tenantId, tenantId),
-        eq(qrTickets.bookingId, bookingId),
+        inArray(qrTickets.bookingId, [...bookingIds]),
         sql`${qrTickets.status} <> 'revoked'`,
       ),
     )
     .orderBy(qrTickets.createdAt, qrTickets.label);
-  return rows.map((t) => ({
+  for (const { ticket, friendId, friendName } of rows) {
+    if (!ticket.bookingId) continue;
+    const view = bookingPassView(ticket, friendId ? { name: firstNameOf(friendName) } : null);
+    const list = out.get(ticket.bookingId);
+    if (list) list.push(view);
+    else out.set(ticket.bookingId, [view]);
+  }
+  return out;
+}
+
+/** A booking, and the tickets on it that the friend searched for holds. */
+export interface FriendTickets {
+  bookingId: string;
+  ticketIds: string[];
+}
+
+/**
+ * The tickets held by the friend with this phone number, for a friend at the
+ * door who isn't known by name. Only a whole number matches, and the number is
+ * never sent back: a friend didn't book here, so the organisation has only
+ * what the friend tells its staff. Tickets over for more than a day are left
+ * out, so this finds who is at the door and not where somebody has been.
+ */
+export async function findFriendTicketsByPhone(tenantId: string, phone: string): Promise<FriendTickets[]> {
+  const digits = phone.replace(/\D/g, '');
+  // The last digits are the same however the number was typed.
+  const tail = digits.slice(-7);
+  if (tail.length < 7) return [];
+  const rows = await db
+    .select({ id: qrTickets.id, bookingId: qrTickets.bookingId, phone: users.phoneE164 })
+    .from(bookingTicketShares)
+    .innerJoin(users, eq(users.id, bookingTicketShares.claimedByUserId))
+    .innerJoin(qrTickets, eq(qrTickets.id, bookingTicketShares.qrTicketId))
+    .where(
+      and(
+        eq(qrTickets.tenantId, tenantId),
+        isNull(bookingTicketShares.withdrawnAt),
+        sql`${qrTickets.status} <> 'revoked'`,
+        sql`(${qrTickets.validUntil} is null or ${qrTickets.validUntil} > now() - interval '1 day')`,
+        sql`right(${users.phoneE164}, 7) = ${tail}`,
+      ),
+    )
+    .orderBy(qrTickets.createdAt, qrTickets.label);
+  const out = new Map<string, string[]>();
+  for (const r of rows) {
+    if (!r.bookingId || !r.phone || !isWholeNumber(phone, r.phone)) continue;
+    out.set(r.bookingId, [...(out.get(r.bookingId) ?? []), r.id]);
+  }
+  return [...out].map(([bookingId, ticketIds]) => ({ bookingId, ticketIds }));
+}
+
+function bookingPassView(t: QrTicket, sharedWith: BookingPass['sharedWith']): BookingPass {
+  return {
     id: t.id,
     label: t.label,
     status: t.status,
@@ -643,7 +807,8 @@ export async function listPassesForBooking(tenantId: string, bookingId: string):
     lastScannedAt: t.lastScannedAt?.toISOString() ?? null,
     validFrom: t.validFrom?.toISOString() ?? null,
     validUntil: t.validUntil?.toISOString() ?? null,
-  }));
+    sharedWith,
+  };
 }
 
 /**
@@ -665,8 +830,9 @@ export type QrScanSubject =
 /**
  * Lock the ticket a subject refers to, tenant-scoped. A code is unique; a
  * booking may own several passes (one per seat / per arena), so it resolves to
- * the first still-active one — a party of three checks in with three picks of
- * the same name — and, once none is active, to any of them so the verdict reads
+ * the first still-active one that is inside its window — a party of three checks
+ * in with three picks of the same name, and a morning ticket that has run out
+ * does not hide the evening one — and, once none is active, to any of them so the verdict reads
  * `already_used` / `expired` / `revoked` rather than `not_found`. A user
  * membership owns at most one.
  */
@@ -699,12 +865,20 @@ async function lockTicketFor(
     .select()
     .from(qrTickets)
     .where(and(eq(qrTickets.tenantId, tenantId), bySubject))
-    // An active pass first and, among those, one nobody has scanned yet. A
+    // An active pass first. Among those: one nobody has scanned that is good
+    // right now; then one nobody has scanned that opens later, so an early
+    // guest hears "not yet" instead of being let in on someone else's pass;
+    // then a scanned one still good (re-entry); then the rest. A
     // multi-use pass stays active after its scan, so without the second key
     // every pick of a party of three would land on the same seat.
     .orderBy(
       sql`case when ${qrTickets.status} = 'active' then 0 else 1 end`,
-      sql`case when ${qrTickets.scanCount} = 0 then 0 else 1 end`,
+      sql`case
+        when ${qrTickets.validUntil} < now() then 4
+        when ${qrTickets.validFrom} > now() then case when ${qrTickets.scanCount} = 0 then 1 else 3 end
+        when ${qrTickets.scanCount} = 0 then 0
+        else 2
+      end`,
       qrTickets.createdAt,
     )
     .limit(1)
@@ -954,7 +1128,16 @@ export async function validateQrTicket(
     }
 
     let bookingPasses: { total: number; waiting: number } | null = null;
+    let tz: string | null = null;
     if (t.bookingId) {
+      const zone = await tx.execute<Record<string, unknown>>(sql`
+        select coalesce(e.tz_name, v.tz_name) as tz
+        from bookings b
+        left join events e on b.item_type = 'event' and e.id::text = b.item_data->>'eventId'
+        left join venues v on v.id = b.venue_id
+        where b.id = ${t.bookingId}
+      `);
+      tz = ((zone as unknown as Record<string, unknown>[])[0]?.['tz'] as string | null) ?? null;
       const [counts] = await tx
         .select({
           total: sql<number>`count(*)::int`,
@@ -989,7 +1172,139 @@ export async function validateQrTicket(
         status: updated.status,
         pass: member ? passView(member, checked, consume, now) : null,
         bookingPasses,
+        tz,
       },
     };
+  });
+}
+
+/**
+ * Take back a pass's last check-in, made by mistake: the scan is returned, a
+ * spent pass is live again, and the audit log keeps both the check-in and who
+ * undid it.
+ *
+ * `scanCount` is the count the caller was looking at. A pass that has moved on
+ * since (a double click, a second device, the guest really arriving) is left
+ * alone with a 409, so one mistake never costs two scans.
+ *
+ * Event and court passes only: a member's check-in also counts a visit and may
+ * start or end the pass, and what those were before is not kept.
+ */
+export async function undoCheckIn(
+  ctx: AuditCtx,
+  ticketId: string,
+  scanCount: number,
+): Promise<BookingPass> {
+  return db.transaction(async (tx) => {
+    const mine = and(eq(qrTickets.tenantId, ctx.tenantId), eq(qrTickets.id, ticketId));
+    const [found] = await tx.select().from(qrTickets).where(mine).limit(1);
+    if (!found) throw new NotFound('Ticket not found', 'qr_ticket_not_found');
+    if (found.itemType === 'membership' || found.userMembershipId || !found.bookingId) {
+      throw new Conflict(
+        'A membership check-in can’t be undone',
+        'check_in_undo_unsupported',
+      );
+    }
+
+    // Cancelling revokes only live passes, so a spent one stays spent. Undoing
+    // it must not hand a live pass to a cancelled booking or event. Both are
+    // locked before the pass, the order cancelling takes them in.
+    const [booking] = await tx
+      .select()
+      .from(bookings)
+      .where(eq(bookings.id, found.bookingId))
+      .limit(1)
+      .for('update');
+    if (!booking || booking.status === 'cancelled') {
+      throw new Conflict('This booking was cancelled', 'booking_cancelled');
+    }
+    const eventId =
+      booking.itemType === 'event'
+        ? ((booking.itemData?.['eventId'] as string | undefined) ?? null)
+        : null;
+    if (eventId) {
+      const [ev] = await tx
+        .select({ status: events.status })
+        .from(events)
+        .where(eq(events.id, eventId))
+        .limit(1)
+        .for('share');
+      if (ev?.status === 'cancelled') {
+        throw new Conflict('This event was cancelled', 'event_cancelled');
+      }
+    }
+
+    const [t] = await tx.select().from(qrTickets).where(mine).for('update');
+    if (!t || t.status === 'revoked') {
+      throw new Conflict('This ticket was cancelled', 'qr_ticket_revoked');
+    }
+    if (t.scanCount === 0) {
+      throw new Conflict('This ticket isn’t checked in', 'not_checked_in');
+    }
+    if (t.scanCount !== scanCount) {
+      throw new Conflict(
+        'This ticket’s check-ins have changed. Refresh and try again.',
+        'check_in_changed',
+      );
+    }
+
+    const nextCount = t.scanCount - 1;
+    let lastScannedAt: Date | null = null;
+    if (nextCount > 0) {
+      // When the scan before this one was made, from its audit row.
+      const [previous] = await tx
+        .select({ at: auditLog.createdAt })
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.tenantId, ctx.tenantId),
+            eq(auditLog.entityId, t.id),
+            eq(auditLog.action, 'qr_ticket.scanned'),
+            sql`${auditLog.after}->>'scanCount' = ${String(nextCount)}`,
+          ),
+        )
+        .orderBy(desc(auditLog.createdAt))
+        .limit(1);
+      lastScannedAt = previous?.at ?? t.firstScannedAt;
+    }
+    await tx
+      .update(qrTickets)
+      .set({
+        scanCount: nextCount,
+        firstScannedAt: nextCount === 0 ? null : t.firstScannedAt,
+        lastScannedAt,
+        status: 'active',
+      })
+      .where(eq(qrTickets.id, t.id));
+    // A spent court pass sat out a reschedule; an event's passes are kept in
+    // step as its times change (rewindowEventPasses).
+    const movedAt = (booking.itemData?.['lastReschedule'] as { at?: string } | undefined)?.at;
+    if (
+      booking.itemType === 'slot' &&
+      t.status === 'used' &&
+      movedAt &&
+      t.lastScannedAt &&
+      new Date(movedAt) > t.lastScannedAt
+    ) {
+      await moveSlotPassToBooking(tx, booking.id, t.id);
+    }
+
+    await writeAudit(
+      tx,
+      ctx,
+      'qr_ticket.check_in_undone',
+      'qr_ticket',
+      t.id,
+      { scanCount: t.scanCount, lastScannedAt: t.lastScannedAt?.toISOString() ?? null },
+      { scanCount: nextCount, bookingId: t.bookingId },
+    );
+    const [after] = await tx.select().from(qrTickets).where(eq(qrTickets.id, t.id)).limit(1);
+    const [holder] = await tx
+      .select({ name: users.displayName })
+      .from(bookingTicketShares)
+      .innerJoin(users, eq(users.id, bookingTicketShares.claimedByUserId))
+      .where(and(eq(bookingTicketShares.qrTicketId, t.id), isNull(bookingTicketShares.withdrawnAt)))
+      .limit(1);
+    return bookingPassView(after!, holder ? { name: firstNameOf(holder.name) } : null);
   });
 }

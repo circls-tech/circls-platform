@@ -23,6 +23,7 @@ import { writeSystemAudit } from '../lib/audit.js';
 import { getGateway, isGatewayProvider } from '../lib/gateway.js';
 import { logger } from '../lib/logger.js';
 import { onBookingRefunded } from './notification_hooks.js';
+import { paidOutPayment } from './settlement_credit.js';
 
 /**
  * Structural type satisfied by both `db` (PgDatabase) and any drizzle tx
@@ -162,6 +163,36 @@ export async function selectRefundableCharge(
     .limit(1);
   const [charge] = lock ? await query.for('update') : await query;
   return charge;
+}
+
+/**
+ * Whether this charge's money has already been sent to the partner — for a
+ * court booking, an event registration or a membership alike. From then on
+ * only Circls can refund it, from the admin portal: the money is no longer in
+ * our account, so the refund is fronted by Circls and clawed back from a later
+ * payout.
+ *
+ * "Sent" is paidOutPayment's: the payout line is marked paid. A payout still
+ * pending, or an advance on a sale yet to settle, doesn't count.
+ */
+export async function isPaidOutCharge(
+  exec: Pick<RefundExec, 'select'>,
+  chargeId: string,
+): Promise<boolean> {
+  const [row] = await exec
+    .select({ paidOut: sql<boolean>`${paidOutPayment('payments')}` })
+    .from(payments)
+    .where(eq(payments.id, chargeId))
+    .limit(1);
+  return row?.paidOut === true;
+}
+
+/** The partner-facing refusal when {@link isPaidOutCharge} holds. */
+export function paidOutError(): Conflict {
+  return new Conflict(
+    'This payment has already been paid out to you, so it can’t be refunded here. Contact Circls to refund this customer.',
+    'already_paid_out',
+  );
 }
 
 /**

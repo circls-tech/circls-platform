@@ -48,12 +48,14 @@ import {
   payoutSentPayload,
   supportRequestedPayload,
   refundedPayload,
+  reissuedPassNote,
   type BookingNotifyContext,
   type CancellationMode,
   type ListingNotifyType,
   type RefundReason,
 } from './notification_payloads.js';
 export type { CancellationMode, ListingNotifyType, RefundReason } from './notification_payloads.js';
+import { ticketForConfirmationEmail } from './qr_ticket_service.js';
 import { tenantMembers } from '../db/schema/tenant_members.js';
 import { resolveEmailPrefs, tenants, type TenantEmailPrefs } from '../db/schema/tenants.js';
 import { users } from '../db/schema/users.js';
@@ -207,7 +209,7 @@ async function notifyPartner(
 /** Called from booking confirmation flow. Phase-12/14 services call this after
  *  flipping a booking to `confirmed`. Tells the customer (SMS, WhatsApp,
  *  email), the org (email, unless the org entered it at the desk), and queues
- *  the reminders. */
+ *  the reminders. Call it once the booking and its tickets are committed. */
 export async function notifyBookingConfirmed(bookingId: string): Promise<void> {
   const ctx = await loadBookingContext(bookingId);
   if (!ctx) {
@@ -240,7 +242,8 @@ export async function notifyBookingConfirmed(bookingId: string): Promise<void> {
   if (ctx.email) {
     await safeDispatch({
       ...common,
-      payload: customerConfirmedPayload(ctx),
+      // Only the customer's own email carries a ticket: whoever holds it gets in.
+      payload: customerConfirmedPayload(ctx, await ticketForConfirmationEmail(bookingId)),
       channel: 'email' as NotificationChannel,
       recipient: ctx.email,
       templateKey: 'booking.confirmed',
@@ -341,8 +344,12 @@ export async function notifyBookingRescheduled(bookingId: string): Promise<void>
     }
   }
   if (ctx.email) {
+    // Moving a court booking replaces its tickets, so the QR in the
+    // confirmation email is dead. An event's tickets keep their codes.
+    const reissued = ctx.itemType === 'slot' && (await ticketForConfirmationEmail(bookingId)) !== null;
     await safeDispatch({
       ...common,
+      payload: { ...payload, passNote: reissued ? reissuedPassNote(ctx) : '' },
       channel: 'email' as NotificationChannel,
       recipient: ctx.email,
       templateKey: 'booking.rescheduled',

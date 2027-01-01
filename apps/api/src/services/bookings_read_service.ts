@@ -2,6 +2,8 @@ import { sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { NotFound } from '../lib/errors.js';
 import type { Booking } from '../db/schema/index.js';
+import { type BookingPass, listPassesForBookings } from './qr_ticket_service.js';
+import { paidOutPayment } from './settlement_credit.js';
 
 /**
  * Read models for the tenant-facing bookings views. Walk-in bookings carry their
@@ -25,13 +27,23 @@ export interface BookingListItem {
   note: string | null;
   status: Booking['status'];
   channel: Booking['channel'];
+  itemType: Booking['itemType'];
+  paymentMethod: Booking['paymentMethod'];
   totalPaise: number;
+  /** ISO 4217; `totalPaise` is in its minor units. */
+  currency: string;
+  /** What they paid has been sent on to the partner, so the partner can no
+   *  longer refund it — only Circls can. False once it's fully refunded. */
+  paidOut: boolean;
   createdAt: string;
   arenaId: string;
   arenaName: string;
   firstStartAt: string;
   lastEndAt: string;
   slotCount: number;
+  /** The booking's QR passes, one per court (revoked ones left out, never
+   *  their codes). Empty when none was issued. */
+  passes: BookingPass[];
 }
 
 export interface ListBookingsFilters {
@@ -72,7 +84,17 @@ export async function listBookings(
       b.note                          as note,
       b.status                        as status,
       b.channel                       as channel,
+      b.item_type                     as item_type,
+      b.payment_method                as payment_method,
       b.total_paise                   as total_paise,
+      b.currency                      as currency,
+      exists (
+        select 1 from payments p
+         where p.booking_id = b.id
+           and p.kind = 'charge'
+           and p.status in ('captured', 'partially_refunded')
+           and ${paidOutPayment('p')}
+      )                               as paid_out,
       b.created_at                    as created_at,
       case when count(distinct s.arena_id) > 1 then null
            else coalesce(min(s.arena_id::text), b.slot_arena_id::text) end as arena_id,
@@ -93,20 +115,28 @@ export async function listBookings(
     order by coalesce(min(lower(s.time_range)), lower(b.time_range))
   `);
 
-  return (rows as unknown as Record<string, unknown>[]).map((row) => ({
+  const list = rows as unknown as Record<string, unknown>[];
+  const passes = await listPassesForBookings(tenantId, list.map((r) => r['id'] as string));
+
+  return list.map((row) => ({
     id: row['id'] as string,
     customerName: (row['customer_name'] as string | null) ?? null,
     customerContact: (row['customer_contact'] as string | null) ?? null,
     note: (row['note'] as string | null) ?? null,
     status: row['status'] as Booking['status'],
     channel: row['channel'] as Booking['channel'],
+    itemType: row['item_type'] as Booking['itemType'],
+    paymentMethod: row['payment_method'] as Booking['paymentMethod'],
     totalPaise: Number(row['total_paise']),
+    currency: row['currency'] as string,
+    paidOut: row['paid_out'] === true,
     createdAt: new Date(row['created_at'] as string).toISOString(),
     arenaId: row['arena_id'] as string,
     arenaName: row['arena_name'] as string,
     firstStartAt: new Date(row['first_start_at'] as string).toISOString(),
     lastEndAt: new Date(row['last_end_at'] as string).toISOString(),
     slotCount: Number(row['slot_count']),
+    passes: passes.get(row['id'] as string) ?? [],
   }));
 }
 

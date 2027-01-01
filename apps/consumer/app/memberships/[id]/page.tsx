@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Header } from '@/components/Header';
 import { BackBar } from '@/components/BackBar';
+import { LinkedText } from '@/components/LinkedText';
 import { PreviewBanner } from '@/components/PreviewBanner';
 import { StickyActionBar } from '@/components/StickyActionBar';
 import { LikeButton } from '@/components/LikeButton';
@@ -320,7 +321,7 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
                   </div>
                 </div>
                 <h1 className="mt-1 font-display text-4xl font-extrabold">{m.name}</h1>
-                {m.description && <p className="mt-2 whitespace-pre-line text-sm text-ink-soft">{m.description}</p>}
+                {m.description && <LinkedText text={m.description} className="mt-2 text-sm text-ink-soft" />}
                 <div className="mt-4 font-display text-2xl font-extrabold">
                   {multiTier && <span className="font-sans text-xs font-medium text-ink-soft">from </span>}
                   {formatPaise(m.pricePaise, currency)}{' '}
@@ -403,7 +404,7 @@ function MembershipPageInner({ params }: { params: Promise<{ id: string }> }) {
               {m.terms && (
                 <div>
                   <h2 className="font-display text-lg font-extrabold text-ink">Terms</h2>
-                  <p className="mt-2 whitespace-pre-line text-sm text-text-secondary">{m.terms}</p>
+                  <LinkedText text={m.terms} className="mt-2 text-sm text-text-secondary" />
                 </div>
               )}
 

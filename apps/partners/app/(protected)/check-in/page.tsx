@@ -1,11 +1,12 @@
 'use client';
 
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useEffect, useRef, useState } from 'react';
 import { useOrg } from '@/lib/org_context';
-import { useCheckInCandidates, useValidateQrTicket } from '@/lib/api/qr';
+import { useCheckInCandidates, useFriendByPhone, useUndoCheckIn, useValidateQrTicket } from '@/lib/api/qr';
+import { doorTime, passSummary, undoIsForPicking, undoableCheckIn } from '@/lib/checkin/passes';
 import { useMyRole } from '@/lib/api/queries';
-import type { QrScanResult } from '@/lib/api/types';
+import type { QrScanResult, QrScanTicket } from '@/lib/api/types';
 import {
   type CheckInCandidate,
   type CheckInCandidateKind,
@@ -15,7 +16,11 @@ import {
   NO_PASS_DETAIL,
   NO_PASS_TITLE,
   OUTCOME_META,
+  foundByFriend,
+  friendNames,
   searchCandidates,
+  ticketCount,
+  wholePhoneQuery,
 } from '@/lib/checkin/candidates';
 import { useTimezone } from '@/lib/timezone_context';
 import { visitsLabel } from '@/lib/pass_rules';
@@ -52,30 +57,44 @@ const KIND_LABEL: Record<CheckInCandidateKind, string> = {
   membership: 'Membership',
 };
 
-function fmtTime(iso: string, tz: string) {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: tz,
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(iso));
-}
-
 /** What a candidate holds, in one line under their name. */
 function holdingLine(c: CheckInCandidate, resolveTz: (natural?: string | null) => string): string {
   const parts = [...c.contacts, c.holding];
-  if (c.startsAt) parts.push(fmtTime(c.startsAt, resolveTz(c.tz)));
-  if (c.progress) parts.push(`${c.progress.admitted} of ${c.progress.issued} checked in`);
+  if (c.tickets) parts.push(c.tickets);
+  if (c.startsAt) parts.push(doorTime(c.startsAt, resolveTz(c.tz), new Date()));
+  // Only an API too old to send the tickets themselves leaves this to say.
+  if (!c.passes && c.progress) parts.push(`${c.progress.admitted} of ${c.progress.issued} checked in`);
   return parts.join(' · ');
+}
+
+/** How many tickets a match holds, and which can be checked in right now. */
+function TicketsLine({ candidate: c, tz }: { candidate: CheckInCandidate; tz: string }) {
+  if (!c.passes) return null;
+  const { total, parts } = passSummary(c.passes, tz, new Date(), c.bought);
+  return (
+    <p className="mt-1 text-xs font-medium text-slate-700">
+      {total}
+      {parts.map((part) => (
+        <span key={part.text} className={part.state === 'ready' ? 'text-emerald-700' : 'text-slate-500'}>
+          {' · '}
+          {part.text}
+        </span>
+      ))}
+    </p>
+  );
 }
 
 function CheckInInner() {
   const { activeTenantId } = useOrg();
   const tenantId = activeTenantId ?? '';
+  const router = useRouter();
   const codeParam = useSearchParams().get('code') ?? '';
   const validate = useValidateQrTicket(tenantId);
   // A suspended organisation can still look passes up, but not admit anyone.
-  const { suspended } = useMyRole(tenantId);
+  const { suspended, can } = useMyRole(tenantId);
+  const undo = useUndoCheckIn(tenantId);
+  /** Who was just un-checked-in, said above the scan card. */
+  const [undone, setUndone] = useState<string | null>(null);
   const { resolveTz } = useTimezone();
   const tz = resolveTz();
 
@@ -87,6 +106,16 @@ function CheckInInner() {
   const [nameQuery, setNameQuery] = useState('');
   const [lookupUsed, setLookupUsed] = useState(false);
   const candidates = useCheckInCandidates(tenantId, lookupUsed);
+  // A friend's number is looked up on the server, once typing pauses.
+  const phone = wholePhoneQuery(nameQuery);
+  const [askedPhone, setAskedPhone] = useState<string | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => setAskedPhone(phone), 400);
+    return () => clearTimeout(t);
+  }, [phone]);
+  const friend = useFriendByPhone(tenantId, askedPhone);
+  const friendsByPhone = phone !== null && phone === askedPhone ? friend.data : undefined;
+  const friendPending = phone !== null && (phone !== askedPhone || friend.isPending);
   /** Who was picked in Find by name — a pass-less pick has no ticket to name them. */
   const [pickedName, setPickedName] = useState<string | null>(null);
   const [result, setResult] = useState<QrScanResult | null>(null);
@@ -96,10 +125,32 @@ function CheckInInner() {
   /** The error came from a pick in Find by name, so it is shown there. */
   const [errByName, setErrByName] = useState(false);
   /** A booking with several tickets, open for picking who is here. */
-  const [party, setParty] = useState<{ bookingId: string; name: string } | null>(null);
+  const [party, setParty] = useState<{
+    bookingId: string;
+    name: string;
+    /** The zone its times are shown in. */
+    tz: string;
+    undoing?: boolean;
+    /** Found through a friend: the friend's tickets, the only ones ticked. */
+    only?: string[];
+  } | null>(null);
 
   /** Asking again whether someone listed as still paying has paid by now. */
   const [asking, setAsking] = useState(false);
+
+  /** Opens a booking with several tickets for picking; false when it has just one. */
+  function openParty(c: CheckInCandidate): boolean {
+    if (ticketCount(c) < 2 || !('bookingId' in c.subject)) return false;
+    setErr(null);
+    setUndone(null);
+    setParty({
+      bookingId: c.subject.bookingId,
+      name: c.name,
+      tz: resolveTz(c.tz),
+      only: foundByFriend(c, nameQuery, friendsByPhone),
+    });
+    return true;
+  }
 
   async function pick(c: CheckInCandidate, consume: boolean) {
     setPickedName(c.name);
@@ -127,6 +178,8 @@ function CheckInInner() {
     const target: Subject = 'code' in of ? { code: of.code.trim() } : of;
     if ('code' in target && !target.code) return;
     setErr(null);
+    setUndone(null);
+    undo.reset();
     // A new scan or pick replaces a booking left open for picking: two
     // guests on the page at once is how the wrong one gets checked in.
     setParty(null);
@@ -155,7 +208,24 @@ function CheckInInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [codeParam, tenantId]);
 
+  function undoLast(ticket: QrScanTicket) {
+    // The address still holds the scanned code, and opening it checks the
+    // ticket in: a reload would quietly undo the undo.
+    if (codeParam) router.replace('/check-in');
+    undo.mutate(
+      { ticketId: ticket.id, scanCount: ticket.scanCount },
+      {
+        onSuccess: () => {
+          reset();
+          setUndone(ticket.customerName ?? ticket.label ?? 'that ticket');
+        },
+      },
+    );
+  }
+
   function reset() {
+    undo.reset();
+    setUndone(null);
     setResult(null);
     setParty(null);
     setPeeked(false);
@@ -176,9 +246,17 @@ function CheckInInner() {
 
   const meta = result ? OUTCOME_META[result.outcome] : null;
   const ticket = result?.ticket ?? null;
+  /** The check-in behind the result, when this person may take it back. */
+  // A peek that found a good pass checked nobody in, so it has nothing to undo.
+  const undoable =
+    result && can('events.write') && !(peeked && result.outcome === 'valid')
+      ? undoableCheckIn(result)
+      : null;
   /** The result is for a person picked by name, not a scanned or typed code. */
   const byName = subject !== null && !('code' in subject);
-  const found = searchCandidates(candidates.data?.all ?? [], nameQuery);
+  /** Which of the party's tickets was the mistake is for staff to say. */
+  const pickUndo = result !== null && byName && undoIsForPicking(result);
+  const found = searchCandidates(candidates.data?.all ?? [], nameQuery, 20, friendsByPhone);
   const failed = candidates.data?.failed ?? [];
 
   return (
@@ -189,6 +267,12 @@ function CheckInInner() {
           Validate passes at the door.
         </p>
       </div>
+
+      {undone && !result && (
+        <p role="status" className="rounded-[var(--radius)] bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+          Check-in undone for {undone}.
+        </p>
+      )}
 
       {!result && (
         <Card
@@ -231,14 +315,21 @@ function CheckInInner() {
 
       {party && (
         <Card
-          title={`Check in ${party.name}`}
-          subtitle="This booking has several tickets. Everyone still to come is ticked: check them all in, or untick whoever is not here yet."
+          title={party.undoing ? `Undo a check-in for ${party.name}` : `Check in ${party.name}`}
+          subtitle={
+            party.undoing
+              ? 'This booking has several tickets. Click Undo on the one that was checked in by mistake.'
+              : party.only?.length
+                ? 'This booking has several tickets. Only the friend you searched for is ticked, if their ticket can be used now. Tick anyone else who is here.'
+                : 'This booking has several tickets. The ones that can be checked in now are ticked: check them all in, or untick whoever is not here yet.'
+          }
         >
           <BookingPassPicker
             tenantId={tenantId}
             bookingId={party.bookingId}
-            tz={tz}
+            tz={party.tz}
             blocked={suspended ? ADMIT_PAUSED : null}
+            only={party.only}
             onClose={reset}
           />
         </Card>
@@ -269,9 +360,17 @@ function CheckInInner() {
                 Couldn&apos;t load today&apos;s bookings. Check your connection and try again.
               </p>
             )}
-            {nameQuery.trim() !== '' && candidates.data && found.hits.length === 0 && (
+            {phone !== null && phone === askedPhone && friend.isError && (
+              <p className="text-sm text-amber-700">
+                Couldn&apos;t check this number for friends with a shared ticket. Search for the person who booked.
+              </p>
+            )}
+            {nameQuery.trim() !== '' && candidates.data && found.hits.length === 0 && friendPending && (
+              <p className="text-sm text-slate-400">Searching…</p>
+            )}
+            {nameQuery.trim() !== '' && candidates.data && found.hits.length === 0 && !friendPending && (
               <p className="text-sm text-slate-500">
-                No one by that name has a booking today or an active membership.
+                No one by that name or number has a booking today or an active membership.
               </p>
             )}
             {found.hits.length > 0 && (
@@ -291,6 +390,15 @@ function CheckInInner() {
                         )}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500">{holdingLine(c, resolveTz)}</p>
+                      <TicketsLine candidate={c} tz={resolveTz(c.tz)} />
+                      {'bookingId' in c.subject && friendsByPhone?.has(c.subject.bookingId) && (
+                        <p className="mt-0.5 text-xs font-medium text-slate-700">
+                          This number belongs to a friend with a shared ticket
+                        </p>
+                      )}
+                      {friendNames(c).length > 0 && (
+                        <p className="mt-0.5 text-xs text-slate-500">Shared with {friendNames(c).join(', ')}</p>
+                      )}
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <Button
@@ -298,7 +406,10 @@ function CheckInInner() {
                         variant="secondary"
                         size="sm"
                         disabled={validate.isPending || asking}
-                        onClick={() => void pick(c, false)}
+                        onClick={() => {
+                          // One ticket cannot answer for several: show them all.
+                          if (!openParty(c)) void pick(c, false);
+                        }}
                       >
                         Peek
                       </Button>
@@ -310,14 +421,10 @@ function CheckInInner() {
                         onClick={() => {
                           // Several tickets on one booking: open them, to check in
                           // the whole party or whoever of it is here.
-                          if (c.progress && c.progress.issued > 1 && 'bookingId' in c.subject) {
-                            setParty({ bookingId: c.subject.bookingId, name: c.name });
-                          } else {
-                            void pick(c, true);
-                          }
+                          if (!openParty(c)) void pick(c, true);
                         }}
                       >
-                        {c.progress && c.progress.issued > 1 ? 'Check in…' : 'Check in'}
+                        {ticketCount(c) > 1 ? 'Check in…' : 'Check in'}
                       </Button>
                     </div>
                   </li>
@@ -447,7 +554,35 @@ function CheckInInner() {
               <p className="text-sm text-slate-500">{ADMIT_PAUSED}</p>
             )}
 
-            <div className="flex items-center justify-end gap-2 border-t border-[#f1f5f9] pt-4">
+            {undo.error && (
+              <p role="alert" className="text-sm text-red-600">
+                Couldn&apos;t undo the check-in: {(undo.error as Error).message}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#f1f5f9] pt-4">
+              {undoable && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={undo.isPending}
+                  onClick={() => {
+                    if (pickUndo && undoable.bookingId) {
+                      setParty({
+                        bookingId: undoable.bookingId,
+                        name: undoable.customerName ?? 'this booking',
+                        tz: resolveTz(undoable.tz),
+                        undoing: true,
+                      });
+                      setResult(null);
+                    } else {
+                      undoLast(undoable);
+                    }
+                  }}
+                >
+                  {pickUndo ? 'Undo a check-in…' : 'Undo check-in'}
+                </Button>
+              )}
               {peeked && result.outcome === 'valid' && !suspended && (
                 <Button
                   variant="secondary"
@@ -464,17 +599,23 @@ function CheckInInner() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  disabled={undo.isPending}
                   onClick={() => {
                     const bookingId = ticket.bookingId;
                     if (!bookingId) return;
-                    setParty({ bookingId, name: ticket.customerName ?? 'this booking' });
+                    setParty({
+                      bookingId,
+                      name: ticket.customerName ?? 'this booking',
+                      tz: resolveTz(ticket.tz),
+                    });
                     setResult(null);
                   }}
                 >
                   Others on this booking
                 </Button>
               )}
-              <Button size="sm" petal="#CDBBF7" onClick={reset}>
+              {/* Held while an undo is on its way, so its answer is seen. */}
+              <Button size="sm" petal="#CDBBF7" disabled={undo.isPending} onClick={reset}>
                 {byName ? 'Next guest' : 'Scan again'}
               </Button>
             </div>

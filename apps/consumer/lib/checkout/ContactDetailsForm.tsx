@@ -16,11 +16,14 @@ export function ContactDetailsForm({
   initialEmail,
   intro = 'Before your first booking, tell us who to put it under. We’ll use this for receipts and booking updates — you’ll only do this once.',
   submitLabel = 'Continue to payment',
+  onSaved,
 }: {
   initialName: string;
   initialEmail: string;
   intro?: string;
   submitLabel?: string;
+  /** Called once both are saved, for a step that goes straight on. */
+  onSaved?: () => void;
 }) {
   const updateProfile = useUpdateMyProfile();
   const [name, setName] = useState(initialName);
@@ -43,7 +46,9 @@ export function ContactDetailsForm({
       await updateProfile.mutateAsync({ displayName: trimmedName, email: trimmedEmail });
     } catch (e) {
       setErrors({ submit: (e as Error).message });
+      return;
     }
+    onSaved?.();
   }
 
   return (

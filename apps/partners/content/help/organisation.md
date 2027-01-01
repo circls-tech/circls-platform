@@ -22,7 +22,7 @@ If your logo was uploaded before this step existed and isn't square, it is shown
 ## About
 
 - **Organisation name** — your public brand name.
-- **Description** — a short summary of who you are and what you offer (up to 1000 characters).
+- **Description** — a short summary of who you are and what you offer (up to 1000 characters). Web addresses you include (starting with `https://` or `www.`) become clickable links for customers on circls.app.
 
 ## Contact & links
 

@@ -1,13 +1,16 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { BadRequest } from '../lib/errors.js';
+import { perIdentityRateLimit } from '../lib/rate_limit.js';
 import { currentUser } from '../middleware/current_user.js';
 import { requireAuth } from '../middleware/require_auth.js';
-import { assertTenantActive } from '../middleware/require_cap.js';
+import { assertCap, assertTenantActive } from '../middleware/require_cap.js';
 import { requireTenantMembership } from '../middleware/tenant_context.js';
 import {
   type QrScanSubject,
+  findFriendTicketsByPhone,
   listPassesForBooking,
+  undoCheckIn,
   validateQrTicket,
 } from '../services/qr_ticket_service.js';
 
@@ -47,9 +50,34 @@ export function qrScanSubjectOf(body: z.infer<typeof qrValidateBodySchema>): QrS
  * ids from other tenants read as not_found, so the endpoint can't be used to
  * probe foreign tickets.
  */
+const undoParamsSchema = z.object({ tenantId: z.string().uuid(), ticketId: z.string().uuid() });
+
+const undoBodySchema = z.object({
+  /** The pass's scan count as the caller saw it; a pass that moved on is a 409. */
+  scanCount: z.number().int().min(1),
+});
+
 const bookingParamsSchema = z.object({ tenantId: z.string().uuid(), bookingId: z.string().uuid() });
 
+const friendSearchBodySchema = z.object({ phone: z.string().trim().min(7).max(32) });
+
 export const qrTicketRoutes: FastifyPluginAsync = async (app) => {
+  // Which tickets the friend with this phone number holds, for Find by name.
+  // Any member may ask, like the scan itself. A POST, so the number stays out
+  // of URLs and request logs; limited, so numbers can't be tried in bulk.
+  app.post(
+    '/v1/tenants/:tenantId/qr-tickets/find-friend',
+    { preHandler: [requireAuth, perIdentityRateLimit(app)] },
+    async (req) => {
+      const { tenantId } = req.params as { tenantId: string };
+      const user = await currentUser(req);
+      await requireTenantMembership(user.id, tenantId);
+      const parsed = friendSearchBodySchema.safeParse(req.body);
+      if (!parsed.success) throw new BadRequest('Enter a whole phone number', 'bad_request');
+      return { rows: await findFriendTicketsByPhone(tenantId, parsed.data.phone) };
+    },
+  );
+
   // The passes one booking holds, for checking a party in together or one
   // by one. Any member may read it, like the scan itself; it never returns
   // a pass's code, and another organisation's booking lists nothing.
@@ -81,6 +109,25 @@ export const qrTicketRoutes: FastifyPluginAsync = async (app) => {
       return validateQrTicket({ tenantId, actorUserId: user.id }, qrScanSubjectOf(parsed.data), {
         consume: parsed.data.consume ?? true,
       });
+    },
+  );
+
+  // Take back a check-in made by mistake. It makes a spent pass good again, so
+  // unlike checking in it is for those who run the events: Owners and Managers.
+  app.post(
+    '/v1/tenants/:tenantId/qr-tickets/:ticketId/undo-check-in',
+    { preHandler: requireAuth },
+    async (req) => {
+      const params = undoParamsSchema.safeParse(req.params);
+      if (!params.success) throw new BadRequest('Invalid ticket id', 'bad_request');
+      const { tenantId, ticketId } = params.data;
+      const user = await currentUser(req);
+      const ctx = await requireTenantMembership(user.id, tenantId);
+      assertCap(ctx, 'events.write');
+      const body = undoBodySchema.safeParse(req.body);
+      if (!body.success)
+        throw new BadRequest('Invalid undo payload', 'bad_request', { issues: body.error.issues });
+      return undoCheckIn({ tenantId, actorUserId: user.id }, ticketId, body.data.scanCount);
     },
   );
 };

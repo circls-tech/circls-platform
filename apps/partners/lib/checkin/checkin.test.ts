@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BookingListItem, EventBooking, MembershipPurchase } from '@/lib/api/types';
+import type { BookingListItem, BookingPass, EventBooking, MembershipPurchase } from '@/lib/api/types';
 import {
   checkInCount,
   checkInStateOf,
@@ -11,8 +11,12 @@ import {
   matchesPerson,
   memberCandidates,
   overlapsDay,
+  foundByFriend,
+  friendNames,
   searchCandidates,
   slotCandidates,
+  ticketCount,
+  wholePhoneQuery,
 } from './candidates';
 
 function booking(over: Partial<EventBooking>): EventBooking {
@@ -31,6 +35,18 @@ function booking(over: Partial<EventBooking>): EventBooking {
     ...over,
   };
 }
+
+const courtPass = (id: string): BookingPass => ({
+  id,
+  label: 'Court',
+  status: 'active',
+  multiUse: false,
+  maxScans: null,
+  scanCount: 0,
+  lastScannedAt: null,
+  validFrom: null,
+  validUntil: null,
+});
 
 const pass = (issued: number, admitted: number) => ({ issued, admitted, lastScannedAt: null });
 
@@ -106,7 +122,7 @@ describe('attendee check-in', () => {
 });
 
 describe('check-in candidates', () => {
-  it('lists standing court bookings with a name, one per court', () => {
+  it('lists standing court bookings with a name, and their passes', () => {
     const base: BookingListItem = {
       id: 'bk1',
       customerName: 'Asha',
@@ -124,11 +140,13 @@ describe('check-in candidates', () => {
     };
     const out = slotCandidates({ name: 'Indiranagar', tzName: 'Asia/Kolkata' }, [
       base,
-      { ...base, arenaId: 'a2', arenaName: 'Court 2' },
+      // A booking across two courts is one row, holding a pass for each.
+      { ...base, id: 'bk4', arenaName: 'Multiple courts', passes: [courtPass('p1'), courtPass('p2')] },
       { ...base, id: 'bk2', status: 'cancelled' },
       { ...base, id: 'bk3', customerName: '  ' },
     ]);
-    expect(out.map((c) => c.key)).toEqual(['slot:bk1:a1', 'slot:bk1:a2']);
+    expect(out.map((c) => c.key)).toEqual(['slot:bk1:a1', 'slot:bk4:a1']);
+    expect(out.map(ticketCount)).toEqual([0, 2]);
     expect(out[0]).toMatchObject({
       holding: 'Indiranagar · Court 1',
       subject: { bookingId: 'bk1' },
@@ -137,7 +155,7 @@ describe('check-in candidates', () => {
   });
 
   it('lists registrations with their door progress, skipping cancelled ones', () => {
-    const out = eventCandidates({ name: 'Summer Cup' }, [
+    const out = eventCandidates({ name: 'Summer Cup', tzName: 'Asia/Kolkata' }, [
       booking({ id: 'e1', checkIn: pass(2, 1) }),
       booking({ id: 'e2', status: 'cancelled' }),
       booking({ id: 'e3', customerName: 'Walk In', customerEmail: null, customerPhone: null }),
@@ -146,6 +164,31 @@ describe('check-in candidates', () => {
     expect(out[0]?.progress).toEqual({ issued: 2, admitted: 1 });
     expect(out[0]?.contacts).toEqual(['+91 90000 22222', 'asha@example.com']);
     expect(out[1]?.progress).toBeUndefined();
+  });
+
+  it('tells two bookings under one name apart by their tickets', () => {
+    const line = (tierName: string, quantity: number, groupKey: string | null = null) => ({
+      tierName,
+      quantity,
+      groupKey,
+    });
+    const out = eventCandidates(
+      {
+        name: 'Summer Cup',
+        tzName: 'Asia/Kolkata',
+        tierGroups: [{ key: 'am', name: 'Morning', tagline: null }],
+      },
+      [
+        booking({ id: 'e1', tickets: [line('Adult', 2, 'am'), line('Child', 1)], passes: [courtPass('p1')] }),
+        // From an API too old to send the passes: the count alone.
+        booking({ id: 'e2', tickets: [line('Evening', 1)], checkIn: pass(3, 1) }),
+      ],
+    );
+    expect(out.map((c) => c.tickets)).toEqual(['Morning · Adult ×2, Child ×1', 'Evening ×1']);
+    expect(out.map(ticketCount)).toEqual([1, 3]);
+    expect(out.map((c) => c.bought)).toEqual([3, 1]);
+    expect(out[0]).toMatchObject({ tz: 'Asia/Kolkata', passes: [{ id: 'p1' }] });
+    expect(out[1]?.passes).toBeUndefined();
   });
 
   it('lists members by the membership, not a booking', () => {
@@ -191,5 +234,57 @@ describe('check-in candidates', () => {
     expect(overlapsDay(ev('2030-01-03T00:00:00Z', '2030-01-03T02:00:00Z'), day)).toBe(false);
     expect(overlapsDay(ev('2030-01-01T10:00:00Z', '2030-01-01T12:00:00Z'), day)).toBe(false);
     expect(overlapsDay(ev(null, null), day)).toBe(false);
+  });
+});
+
+describe('finding a booking by a friend holding one of its tickets', () => {
+  const ticket = (id: string, friend?: string) => ({
+    id,
+    label: null,
+    status: 'active' as const,
+    multiUse: false,
+    maxScans: null,
+    scanCount: 0,
+    lastScannedAt: null,
+    validFrom: null,
+    validUntil: null,
+    sharedWith: friend ? { name: friend } : null,
+  });
+  const c = {
+    key: 'event:1',
+    name: 'Asha',
+    contacts: ['+91 90000 22222'],
+    kind: 'event' as const,
+    holding: 'Mixer',
+    subject: { bookingId: '1' },
+    passes: [ticket('a'), ticket('b', 'Ravi'), ticket('c', 'Meera')],
+  };
+
+  it('finds it by the friend, and says which ticket is theirs', () => {
+    for (const q of ['ravi', 'RAV', 'Ravi Sample']) {
+      expect(searchCandidates([c], q).hits).toEqual([c]);
+      expect(foundByFriend(c, q)).toEqual(['b']);
+    }
+    expect(friendNames(c)).toEqual(['Ravi', 'Meera']);
+  });
+
+  it('finds it by the friend’s number, which only the server can match', () => {
+    const byPhone = new Map([['1', ['c']]]);
+    expect(searchCandidates([c], '98765 43210').hits).toEqual([]);
+    expect(searchCandidates([c], '98765 43210', 20, byPhone).hits).toEqual([c]);
+    expect(foundByFriend(c, '98765 43210', byPhone)).toEqual(['c']);
+    // The booker's own number is still the whole booking.
+    expect(foundByFriend(c, '90000 22222', byPhone)).toEqual([]);
+  });
+
+  it('asks the server only about what could be a whole number', () => {
+    expect(wholePhoneQuery(' +91 98765 43210 ')).toBe('+91 98765 43210');
+    for (const q of ['98765', 'ravi', 'asha9876543210', '']) expect(wholePhoneQuery(q)).toBeNull();
+  });
+
+  it('is the whole booking when the booker is searched for', () => {
+    expect(foundByFriend(c, 'asha')).toEqual([]);
+    expect(searchCandidates([c], 'ravindra').hits).toEqual([]);
+    expect(searchCandidates([c], ' ').hits).toEqual([]);
   });
 });

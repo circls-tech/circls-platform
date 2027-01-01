@@ -154,6 +154,27 @@ export function noteBox(tone: Tone, title: string, body: string): string {
   );
 }
 
+/**
+ * One entry ticket: its QR (a public PNG; mail apps show neither `data:`
+ * images nor SVG), name and code. Black on white with a quiet edge, so it
+ * scans in dark mode. From an object `{ imageUrl, code, label, title, note }`.
+ */
+export function ticketQrBox(objVar: string): string {
+  const v = (k: string): string => `{{${objVar}.${k}}}`;
+  return (
+    `<tr><td class="px" style="padding:18px 24px 0">\n` +
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #E9E0D0;border-radius:16px">\n` +
+    `<tr><td align="center" style="padding:24px 22px">\n` +
+    `<div style="${BRI}font-size:17px;font-weight:800;color:#17151D">${v('title')}</div>\n` +
+    `{{#if ${objVar}.label}}<div style="${JAK}font-size:15px;color:#4a4654;padding-top:4px">${v('label')}</div>{{/if}}\n` +
+    `<img src="${v('imageUrl')}" width="200" height="200" alt="Your entry QR. If it doesn&rsquo;t show, open your booking." style="display:block;width:200px;height:200px;margin:14px auto;background:#ffffff">\n` +
+    `<div style="${JAK}font-size:14px;line-height:22px;color:#4a4654">${v('note')}</div>\n` +
+    `<div style="${JAK}font-size:13px;color:#8a8594;padding-top:6px">Can&rsquo;t scan? Quote code <strong style="${REF}color:#17151D">${v('code')}</strong></div>\n` +
+    `</td></tr></table>\n` +
+    `</td></tr>`
+  );
+}
+
 /** Bulleted list for inside a note box, from an array of strings. */
 export function bulletList(listVar: string): string {
   const cell = `${JAK}font-size:15px;line-height:22px;color:#17151D`;

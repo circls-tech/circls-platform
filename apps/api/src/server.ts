@@ -71,6 +71,7 @@ import { adminEarningsRoutes, earningsRoutes } from './routes/earnings.js';
 import { questionRoutes } from './routes/questions.js';
 import { feedbackRoutes } from './routes/feedback.js';
 import { screenRoutes } from './routes/screens.js';
+import { ticketQrRoutes } from './routes/ticket_qr.js';
 import { adminScreensRoutes } from './routes/admin_screens.js';
 
 export async function buildServer(): Promise<FastifyInstance> {
@@ -351,6 +352,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   // Server-driven UI: the screen layouts, flags and update notice the mobile
   // apps fetch (public), and the admin portal's Screens editor.
   await app.register(screenRoutes);
+  await app.register(ticketQrRoutes);
   await app.register(adminScreensRoutes);
 
   return app;

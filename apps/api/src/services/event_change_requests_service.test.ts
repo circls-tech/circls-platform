@@ -1,7 +1,8 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeDb, db, pingDb } from '../db/client.js';
 import {
+  auditLog,
   bookings,
   eventBookingTickets,
   events,
@@ -99,6 +100,20 @@ describe.skipIf(!runIntegration)('event_change_requests_service', () => {
     await db.execute(sql`delete from tenants where id = ${tenantId}`);
     await db.execute(sql`delete from users where id = ${actorUserId}`);
     await closeDb();
+  });
+
+  it('logs the old and new ticket prices when an approved change is applied', async () => {
+    const { ev, tiers } = await makePublishedEvent();
+    const req = await createChangeRequest(ctx(), ev.id, {
+      tiers: [{ id: tiers[0]!.id, name: 'General', pricePaise: 25900, capacity: 50 }],
+    });
+    await approveChangeRequest({ id: req.id, actorUserId });
+    const [row] = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.entityId, ev.id), eq(auditLog.action, 'event.updated')));
+    expect(row!.before).toMatchObject({ pricePaise: 10000, tiers: [{ name: 'General', pricePaise: 10000 }] });
+    expect(row!.after).toMatchObject({ pricePaise: 25900, tiers: [{ name: 'General', pricePaise: 25900 }] });
   });
 
   it('rejects change requests on a draft event', async () => {

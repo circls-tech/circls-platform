@@ -12,6 +12,7 @@ import {
   inlineLink,
   noteBox,
   strong,
+  ticketQrBox,
 } from './layout.js';
 import type { EmailDesign } from './types.js';
 
@@ -20,7 +21,8 @@ const FOOTER_HELP = { href: '{{consumerUrl}}/help', label: 'Help centre' };
 // ── Booking confirmed ────────────────────────────────────────────────────────
 // Variables: firstName, itemNoun ("slot" | "spot" | "membership"), placeName,
 // heroLabel, heroValue, rows[{label,value,mono?}], totalLabel, totalValue,
-// bookingUrl, shortDate, preheader.
+// bookingUrl, shortDate, preheader, ticketQr?{imageUrl,code,label,title,note}
+// (one ticket's QR; absent when the booking has none).
 
 export const bookingConfirmed: EmailDesign = {
   key: 'booking.confirmed',
@@ -33,6 +35,7 @@ export const bookingConfirmed: EmailDesign = {
     headline: 'You&rsquo;re booked in.',
     intro: `Hi {{firstName}} &mdash; your {{itemNoun}} at ${strong('{{placeName}}')} is locked in. Here are the details.`,
     card: cardHero('{{heroLabel}}', '{{heroValue}}') + cardRows() + cardTotal('{{totalLabel}}', '{{totalValue}}'),
+    boxes: `{{#if ticketQr}}${ticketQrBox('ticketQr')}{{/if}}`,
     cta: { href: '{{bookingUrl}}', label: 'View your booking', color: 'blue' },
     footnote: 'Need to reschedule or cancel? Do it from the same page.',
     signoff: 'see you there',
@@ -45,6 +48,8 @@ export const bookingConfirmed: EmailDesign = {
     '{{heroLabel}}: {{heroValue}}\n' +
     '{{#each rows}}{{label}}: {{value}}\n{{/each}}' +
     '{{totalLabel}}: {{totalValue}}\n\n' +
+    '{{#if ticketQr}}{{ticketQr.title}}{{#if ticketQr.label}} ({{ticketQr.label}}){{/if}}\n' +
+    'Entry code: {{ticketQr.code}}\nQR: {{ticketQr.imageUrl}}\n{{ticketQr.note}}\n\n{{/if}}' +
     'View or manage your booking: {{bookingUrl}}\n\n' +
     'See you there!\n— Circls\n',
   sample: {
@@ -63,6 +68,13 @@ export const bookingConfirmed: EmailDesign = {
     totalLabel: 'Total paid',
     totalValue: '₹1,200',
     bookingUrl: 'https://circls.app/me/bookings/0193a2b4-0000-7000-8000-00008f2k9qd4',
+    ticketQr: {
+      imageUrl: 'https://api.circls.app/v1/ticket-qr/sample-ticket-code.png',
+      code: 'sample-ticket-code',
+      label: 'Turf 2 · 5-a-side',
+      title: 'Your ticket',
+      note: 'Show this QR at the venue to check in.',
+    },
   },
 };
 
@@ -71,7 +83,8 @@ export const bookingConfirmed: EmailDesign = {
 // drives the copy:
 //   eventCancelled — the organizer (or Circls) cancelled the whole event;
 //   byCustomer     — the customer cancelled their own booking;
-//   (neither)      — the venue/organizer cancelled this booking.
+//   (neither)      — the venue/organizer cancelled this booking, or Circls did
+//                    (orgName is then "Circls").
 // Variables: firstName, orgName, placeName, subjectName, shortDate, heroValue,
 // rows[], refundText? (a refund was issued with the cancellation),
 // refundAtVenue? (that refund is cash at the venue), organizerRefundPending?

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Header } from '@/components/Header';
 import { BackBar } from '@/components/BackBar';
+import { LinkedText } from '@/components/LinkedText';
 import { PreviewBanner } from '@/components/PreviewBanner';
 import { ImageCarousel } from '@/components/ImageCarousel';
 import { AddressLink } from '@/components/AddressLink';
@@ -330,7 +331,7 @@ function AboutVenue({ venue }: { venue: PublicVenue }) {
       <h2 className="mb-3 font-display text-xl font-extrabold text-ink">About the venue</h2>
       <Card className="flex flex-col gap-4">
         {venue.description && (
-          <p className="whitespace-pre-line text-sm text-text-secondary">{venue.description}</p>
+          <LinkedText text={venue.description} className="text-sm text-text-secondary" />
         )}
 
         {venue.amenities.length > 0 && (

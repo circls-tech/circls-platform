@@ -3,6 +3,7 @@ import { useAuth } from '@/lib/firebase/auth_context';
 import {
   type CheckInCandidate,
   type CheckInSubject,
+  type FriendsByPhone,
   eventCandidates,
   memberCandidates,
   overlapsDay,
@@ -49,6 +50,7 @@ export function useValidateQrTicket(tenantId: string) {
       }),
     onSuccess: (res, input) => {
       if (res.outcome !== 'valid' || input.consume === false) return;
+      void qc.invalidateQueries({ queryKey: ['booking-passes', tenantId] });
       void qc.invalidateQueries({ queryKey: ['event-bookings', tenantId] });
       void qc.invalidateQueries({ queryKey: ['check-in-candidates', tenantId] });
     },
@@ -98,6 +100,48 @@ export function useCheckInPasses(tenantId: string) {
       void qc.invalidateQueries({ queryKey: ['event-bookings', tenantId] });
       void qc.invalidateQueries({ queryKey: ['check-in-candidates', tenantId] });
     },
+  });
+}
+
+/**
+ * Take back a check-in made by mistake (Owners and Managers). `scanCount` is
+ * the count on screen: if the pass has been scanned or undone since, the
+ * server refuses rather than taking back a different check-in. The lists that
+ * show who is in are refreshed whatever happened.
+ */
+export function useUndoCheckIn(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ ticketId, scanCount }: { ticketId: string; scanCount: number }) =>
+      apiFetch<BookingPass>(`/v1/tenants/${tenantId}/qr-tickets/${ticketId}/undo-check-in`, {
+        method: 'POST',
+        body: JSON.stringify({ scanCount }),
+      }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['booking-passes', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['event-bookings', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['check-in-candidates', tenantId] });
+    },
+  });
+}
+
+/**
+ * The tickets held by the friend with this phone number. The server matches
+ * it: friends' numbers never reach the portal. `phone` null = nothing to ask.
+ */
+export function useFriendByPhone(tenantId: string, phone: string | null) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['check-in-friend', tenantId, phone],
+    queryFn: async (): Promise<FriendsByPhone> => {
+      const { rows } = await apiFetch<{ rows: { bookingId: string; ticketIds: string[] }[] }>(
+        `/v1/tenants/${tenantId}/qr-tickets/find-friend`,
+        { method: 'POST', body: JSON.stringify({ phone }) },
+      );
+      return new Map(rows.map((r) => [r.bookingId, r.ticketIds]));
+    },
+    enabled: Boolean(user) && Boolean(tenantId) && phone !== null,
+    retry: false,
   });
 }
 

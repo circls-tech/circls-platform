@@ -294,6 +294,14 @@ describe.skipIf(!runIntegration)('partner + admin-team emails (integration)', ()
       placeName: 'Alert Arena',
       refundText: '₹750',
     });
+
+    // Circls refunding from the admin portal isn't the venue's doing.
+    const byCircls = await insertBooking('circls', 'Kiran');
+    await notifyBookingCancelled(byCircls, { mode: 'circls', refundPaise: 75000 });
+    const circlsEmail = (await rowsFor('booking.cancelled', sql`payload->>'bookingId' = ${byCircls}`)).find(
+      (r) => r.channel === 'email',
+    )!;
+    expect(circlsEmail.payload).toMatchObject({ byCustomer: false, orgName: 'Circls' });
   });
 
   it('a refunded cancellation is one message: the cancellation, with the amount', async () => {

@@ -45,10 +45,10 @@ The portal opens the organisation you last used on that device — it doesn't as
 
 For every booking made through circls the customer is emailed (and sent an SMS when SMS is switched on and we have their number) — you don't need to tell them yourself:
 
-- **Booking confirmed** — what they booked, when, and what they paid.
-- **Booking cancelled** — when they cancel, or your team cancels it from the portal. The email says who cancelled, and the refund amount if one was issued with the cancellation.
+- **Booking confirmed** — what they booked, when, and what they paid. If the booking has QR passes, the email shows the QR for one ticket that can still be used; the rest are in their booking. Each QR lets in one person. See [QR tickets](/help/qr-tickets).
+- **Booking cancelled** — when they cancel, your team cancels it from the portal, or circls refunds it for you after the payout. The email says who cancelled, and the refund amount if one was issued with the cancellation.
 - **Refund** — a receipt with the amount, the reason and when to expect it, for money sent back without a cancellation (for example a refund from the circls team). When a cancellation comes with a refund, the cancellation email carries the amount instead, so the customer gets one email, not two. The exception is a registration for an event you'd already cancelled: refunding it sends just the receipt, since they were told about the cancellation then.
-- **Booking moved** — when your team reschedules a court booking.
+- **Booking moved** — when your team reschedules a court booking. If the booking has QR passes, the email says any QR emailed before no longer works and where to get the new one.
 - **Pass ended** — when their membership pass runs out, within a minute of its end time, with a link back to the plan. A member you added by hand is told at the email or phone number you recorded for them; with no contact on record, only you are told. This one sends whether or not you keep your own **Passes ending** email switched on.
 - **Application approved** or **declined** — when you decide on their application to attend an event. The approval links to the event so they can book; the decline gives no reason.
 

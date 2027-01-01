@@ -1,6 +1,7 @@
 import type { Brand, PublicOrg } from '@/lib/api/types';
 import { formatAddress, socialLinks } from '@/lib/trust';
 import { petalFor } from '@/lib/petals';
+import { LinkedText } from '@/components/LinkedText';
 
 /** Square org logo, or a coloured initials chip when no logo is uploaded. */
 function OrgLogo({ brand, size }: { brand: Brand; size: 'sm' | 'lg' }) {
@@ -98,7 +99,7 @@ export function OrgBrandBlock({
           )}
           <p className="text-lg">{name}</p>
           {org?.description && (
-            <p className="mt-1 whitespace-pre-line text-sm text-text-secondary">{org.description}</p>
+            <LinkedText text={org.description} className="mt-1 text-sm text-text-secondary" />
           )}
         </div>
       </div>

@@ -212,7 +212,7 @@ function Survey({
 
 /** Door staff scanning tickets, and the New event / New plan forms with their
  *  live preview in the bottom-right corner. */
-function quietPath(pathname: string): boolean {
+export function quietPath(pathname: string): boolean {
   return pathname === '/check-in' || pathname.startsWith('/check-in/') || pathname.endsWith('/new');
 }
 

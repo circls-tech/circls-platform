@@ -31,7 +31,12 @@ import {
 import { currentVenueId } from './current_venue.js';
 import type { PostBookingRedirect } from '../db/schema/post_booking_redirect.js';
 import type { QrTicketConfig } from '../db/schema/qr_ticket_config.js';
-import { revokeQrTicketsForEvent, rewindowEventPasses } from './qr_ticket_service.js';
+import {
+  type BookingPass,
+  listPassesForBookings,
+  revokeQrTicketsForEvent,
+  rewindowEventPasses,
+} from './qr_ticket_service.js';
 import { reholdForEvent } from './settlement_hold_service.js';
 import { writeAudit, type AuditCtx } from '../lib/audit.js';
 import { hasStreetOrCity } from '../lib/listing_location.js';
@@ -65,6 +70,8 @@ import {
   type RegistrationQuestionInput,
 } from './event_registration_questions_service.js';
 import { applicationQuestionsFrom } from './event_applications_service.js';
+import { paidOutPayment } from './settlement_credit.js';
+import { customerSearch, type CustomerSearch } from './customer_search.js';
 
 export interface EventBookingTicketLine {
   tierId: string;
@@ -106,6 +113,13 @@ export interface EventBookingRow {
   addOns: { name: string; quantity: number }[];
   /** Door check-in progress across the booking's QR passes. */
   checkIn: EventBookingCheckIn;
+  /** Those passes, with when each is valid (never their codes). */
+  passes: BookingPass[];
+  /** ISO 4217; `totalPaise` is in its minor units. */
+  currency: string;
+  /** What they paid has been sent on to the partner, so the partner can no
+   *  longer refund it — only Circls can. False once it's fully refunded. */
+  paidOut: boolean;
 }
 
 /**
@@ -132,20 +146,31 @@ export interface EventBookingCheckIn {
  * Email/phone come from the linked user account when the booking has one;
  * otherwise the free-text `customer_contact` is classified into whichever
  * column it resembles so exports still carry the contact.
+ *
+ * Only the newest 500 come back; `search` narrows them before that cap, so an
+ * older registration can still be found.
  */
 export async function listEventBookings(
   tenantId: string,
   eventId: string,
+  search?: CustomerSearch,
 ): Promise<EventBookingRow[]> {
   const raw = await db.execute<Record<string, unknown>>(sql`
-    select b.id, b.customer_name, b.customer_contact, b.status, b.total_paise, b.created_at,
+    select b.id, b.customer_name, b.customer_contact, b.status, b.total_paise, b.currency, b.created_at,
            b.payment_method,
            u.display_name as user_display_name, u.email as user_email, u.phone_e164 as user_phone,
            coalesce(t.tickets, '[]'::json)::text as tickets,
            coalesce(ans.answers, '[]'::json)::text as answers,
            coalesce(qr.issued, 0) as qr_issued,
            coalesce(qr.admitted, 0) as qr_admitted,
-           qr.last_scanned_at as qr_last_scanned_at
+           qr.last_scanned_at as qr_last_scanned_at,
+           exists (
+             select 1 from payments p
+              where p.booking_id = b.id
+                and p.kind = 'charge'
+                and p.status in ('captured', 'partially_refunded')
+                and ${paidOutPayment('p')}
+           ) as paid_out
     from bookings b
     left join users u on u.id = b.customer_user_id
     left join (
@@ -178,11 +203,19 @@ export async function listEventBookings(
     where b.tenant_id = ${tenantId}
       and b.item_type = 'event'
       and b.item_data->>'eventId' = ${eventId}
+      ${customerSearch(search, {
+        names: [sql`b.customer_name`, sql`u.display_name`],
+        contacts: [sql`b.customer_contact`, sql`u.email`, sql`u.phone_e164`],
+      })}
     order by b.created_at desc
     limit 500
   `);
   const rows = raw as unknown as Record<string, unknown>[];
-  const extras = await addOnsForBookings(db, rows.map((r) => r['id'] as string));
+  const ids = rows.map((r) => r['id'] as string);
+  const [extras, passes] = await Promise.all([
+    addOnsForBookings(db, ids),
+    listPassesForBookings(tenantId, ids),
+  ]);
   return rows.map((r) => {
     const contact = (r['customer_contact'] as string | null) ?? null;
     const contactIsEmail = contact !== null && contact.includes('@');
@@ -207,6 +240,9 @@ export async function listEventBookings(
           ? new Date(r['qr_last_scanned_at'] as string).toISOString()
           : null,
       },
+      passes: passes.get(r['id'] as string) ?? [],
+      currency: r['currency'] as string,
+      paidOut: r['paid_out'] === true,
     };
   });
 }
@@ -548,7 +584,10 @@ async function insertEventTx(
     venueId: row.venueId,
     isStandalone,
     name: row.name,
-    pricePaise: row.pricePaise,
+    // `row` was read before its tiers were written, so its own price is still
+    // the column default; the tiers hold the real one.
+    pricePaise: createdTiers.length > 0 ? Math.min(...createdTiers.map((t) => t.pricePaise)) : row.pricePaise,
+    tiers: auditTierPrices(createdTiers),
     visibility: row.visibility,
     ...(seriesId ? { seriesId } : {}),
   });
@@ -837,6 +876,11 @@ function resolveVisibilityPatch(
     throw new BadRequest('Invite-only events need an access code', 'event_access_code_required');
   }
   return set;
+}
+
+/** Ticket prices as the audit log keeps them, in display order. */
+function auditTierPrices(tiers: readonly { name: string; pricePaise: number }[]): { name: string; pricePaise: number }[] {
+  return tiers.map(({ name, pricePaise }) => ({ name, pricePaise }));
 }
 
 /**
@@ -1201,6 +1245,14 @@ async function applyEventPatchTx(
     .where(eq(events.id, eventId))
     .limit(1);
 
+  // Prices live on the tiers, not in `set`, so a price change has to be added
+  // to the row explicitly. `existing` already carries the old lowest price.
+  const pricesBefore = patch.tiers !== undefined ? { tiers: auditTierPrices(currentTiers) } : {};
+  const pricesAfter =
+    patch.tiers !== undefined
+      ? { pricePaise: updated!.pricePaise, tiers: auditTierPrices(await listTiers(tx, eventId)) }
+      : {};
+
   await writeAudit(
     tx,
     ctx,
@@ -1209,11 +1261,17 @@ async function applyEventPatchTx(
     eventId,
     // Google's coordinates may only be kept 30 days; the audit log keeps
     // everything, so it records the place instead (lib/geocoding/provenance).
-    withoutAccessCode(withoutGoogleCoords(existing as unknown as Record<string, unknown>)),
-    withoutAccessCode(
-      withoutGoogleCoords(set as Record<string, unknown>, existing.coordsPlaceId),
-      'accessCode' in set && set.accessCode !== existing.accessCode,
-    ),
+    {
+      ...withoutAccessCode(withoutGoogleCoords(existing as unknown as Record<string, unknown>)),
+      ...pricesBefore,
+    },
+    {
+      ...withoutAccessCode(
+        withoutGoogleCoords(set as Record<string, unknown>, existing.coordsPlaceId),
+        'accessCode' in set && set.accessCode !== existing.accessCode,
+      ),
+      ...pricesAfter,
+    },
   );
 
   return updated!;

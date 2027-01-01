@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Header } from '@/components/Header';
 import { BackBar } from '@/components/BackBar';
+import { LinkedText } from '@/components/LinkedText';
 import { useMyBooking } from '@/lib/api/consumer';
 import { useAuth } from '@/lib/firebase/auth_context';
 import { formatDate, formatDateTime, formatPaise, formatTierWindow, formatTime, planLength } from '@/lib/format';
@@ -149,7 +150,7 @@ export default function BookingDetailPage({ params }: { params: Promise<{ id: st
                   </ul>
                 )}
                 {b.event.description && (
-                  <p className="mt-3 whitespace-pre-line text-sm text-text-secondary">{b.event.description}</p>
+                  <LinkedText text={b.event.description} className="mt-3 text-sm text-text-secondary" />
                 )}
                 {/* The organiser's next step (form, group chat, waiver). Never
                     auto-navigates here — people reopen this page long after
@@ -201,7 +202,7 @@ export default function BookingDetailPage({ params }: { params: Promise<{ id: st
                     : ''}
                 </p>
                 {b.membership.description && (
-                  <p className="mt-3 whitespace-pre-line text-sm text-text-secondary">{b.membership.description}</p>
+                  <LinkedText text={b.membership.description} className="mt-3 text-sm text-text-secondary" />
                 )}
               </Card>
             )}

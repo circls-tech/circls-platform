@@ -256,6 +256,8 @@ export interface QrScanTicket {
   /** For a booking's pass: how many passes the booking holds, and how many
    *  of them are still to come after this scan. Null for a membership pass. */
   bookingPasses?: { total: number; waiting: number } | null;
+  /** The event's or venue's zone, for a booking's pass. Absent from an older API. */
+  tz?: string | null;
   /** A member's pass with access rules: where it stands as of this scan. */
   pass?: QrScanPass | null;
 }
@@ -289,6 +291,9 @@ export interface BookingPass {
   lastScannedAt: string | null;
   validFrom: string | null;
   validUntil: string | null;
+  /** The friend who accepted this ticket, by first name (null when they gave
+   *  none). Null = not shared or not accepted yet; absent from an older API. */
+  sharedWith?: { name: string | null } | null;
 }
 
 export interface QrScanResult {
@@ -449,6 +454,9 @@ export interface BookingListItem {
   firstStartAt: string;
   lastEndAt: string;
   slotCount: number;
+  /** The booking's QR passes, one per court; [] when none was issued. Absent
+   *  from an older API. */
+  passes?: BookingPass[];
 }
 
 export interface BookingSlot {
@@ -742,6 +750,9 @@ export interface RefundPreview {
   amountPaise: number;
   /** Refunded against the booking before now (e.g. a goodwill refund). */
   alreadyRefundedPaise: number;
+  /** Set when the money has already been paid out to the partner: the refund
+   *  would be refused, and only Circls can make it. */
+  paidOut?: true;
 }
 
 export type PaymentKind = 'charge' | 'refund' | 'adjustment';
@@ -978,6 +989,11 @@ export interface EventBooking {
   /** Door check-in progress across the booking's QR passes. Optional only so
    *  a portal deployed ahead of its API still renders the list. */
   checkIn?: EventBookingCheckIn;
+  /** Those passes, with when each is valid. Absent from an older API. */
+  passes?: BookingPass[];
+  /** Circls has already sent this registration's money to the partner, so
+   *  only Circls can refund it. Absent from an older API. */
+  paidOut?: boolean;
 }
 
 /** How far a registration is through the door (revoked passes not counted). */
@@ -1141,6 +1157,9 @@ export interface MembershipPurchase {
   /** circls took money for this membership, so it can be refunded. False for
    *  hand-added and free memberships, which have nothing to give back. */
   refundable: boolean;
+  /** Circls has already sent this membership's money to the partner, so only
+   *  Circls can refund it. Absent from an older API. */
+  paidOut?: boolean;
 }
 
 // ── Phase 17: API keys + outbound webhooks ────────────────────────────────────

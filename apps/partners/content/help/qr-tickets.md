@@ -64,11 +64,31 @@ Open **Check-in** in the portal navigation. There are three ways to validate:
 
 A few things to know about **Find by name**:
 
+- Each booking has its own line, saying what was bought and **how its tickets
+  stand right now**: "3 tickets · 1 can be checked in now · 1 opens 6:00 pm ·
+  1 already in". Someone who booked twice is listed twice, once for each
+  booking.
 - A booking with **several tickets** shows **Check in…** instead: it opens the
-  tickets, with everyone still to come ticked. Check the whole party in at
-  once ("Check in all 3"), or untick whoever is not here yet and check in the
-  rest. Event matches show how many are in so far ("1 of 3 checked in"). A
-  booking with one ticket is checked in with one click, as before.
+  tickets, each marked **Ready**, **Opens** (with the time), **Expired** or
+  **In**. The ready ones are ticked: check them all in at once ("Check in all
+  3"), or untick whoever is not here yet. **Peek** opens the same list, and
+  nothing is spent until you check someone in. A booking with one ticket is
+  checked in with one click.
+- **A friend with a shared ticket** can be found by their own first name or
+  their **whole phone number**, once they have accepted the ticket. You get the booking of whoever bought it, with
+  only the friend's ticket ticked, and each shared ticket says **Shared with**
+  and their name. Before they accept, search for the person who booked. Part of
+  a friend's number finds nobody, their number is never shown to you, and they
+  can't be found by email. The website asks friends for their name when
+  they accept; one without a name shows as **Shared with a friend**: use their
+  number.
+- A **multi-use** ticket that is in but has scans left reads **can re-enter**.
+  It is never ticked for you: tick it to let that guest back in.
+- Tickets from a tier sold with QR passes turned off are counted too, as
+  "2 **without a QR pass**". There is nothing to check in for those.
+- When a ticket opens comes from its **Valid from** setting. Left blank, a
+  ticket is good from the moment it is bought, so an evening ticket reads
+  **Ready** in the morning too.
 - Only **today** is searched for bookings and events — a pass for another day
   wouldn't be valid anyway. Members are found whenever their membership is
   active.
@@ -122,18 +142,50 @@ scan the same day lets them back in without using another.
 After scanning one ticket of a booking that has others still to come, **Others
 on this booking** opens them, so a party arriving together needs only one of
 them scanned. Once you have checked in some of a booking's tickets, the rest
-are left unticked: checking in someone else takes a deliberate tick, because a
-check-in can't be undone.
+are left unticked: checking in someone else takes a deliberate tick.
 
 Use **Peek** to look a pass up *without* spending a scan — handy for support
 questions ("how many scans do I have left?") or checking a pass before doors
 open.
 
+## Undoing a check-in
+
+If someone was checked in by mistake, an **Owner** or **Manager** can take it
+back:
+
+- **Straight away** — click **Undo check-in** on the result, or **Undo** in the
+  message above an event's **Registered** table.
+- **Later, for an event** — in the **Registered** table, click **Undo…** beside
+  the person (or **Check in…** when only part of the booking is in), then
+  **Undo** on the right ticket.
+- **When the real guest turns up** — scan their pass or find them by name. The
+  result says **Already used**, with **Undo check-in** below it. This works for
+  court bookings too. Undo it, then check them in as usual. If you found a
+  booking with several tickets by name, **Check in…** opens them, with **Undo**
+  beside each one that is in, so you can pick the right one.
+
+Undoing takes back the ticket's **last** check-in. A single-use ticket works
+again, a multi-use one gets that scan back, and the person counts as not
+checked in. If the event or court booking was moved in the
+meantime, the ticket follows the new time. The booking and its payment don't
+change, and the customer isn't told. If the ticket has been scanned again since, or someone else already undid
+it, nothing changes and you're asked to refresh.
+
+You can't undo the check-in of a **membership** pass, or of a booking or event
+that has been cancelled.
+
 Every consumed scan is recorded in your organisation's audit log with the staff
-member who scanned it.
+member who scanned it, and so is every undo.
 
 ## Where customers see their passes
 
 Buyers find their QR passes on the booking's detail page in the Circls consumer
 app (and on their membership card for membership passes) as soon as the
 purchase is confirmed, together with the validity window and remaining scans.
+
+The booking confirmation email shows **one** ticket's QR too. When the booking
+has several tickets, the email says so and points to the booking for the rest. A
+guest your team registered has no booking page, so they are told to give their
+name at the venue instead.
+One QR always checks in one ticket: to let the rest of a group in, open
+**Others on this booking** after scanning it.

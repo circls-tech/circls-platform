@@ -1,7 +1,7 @@
-import { sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeDb, db, pingDb } from '../db/client.js';
-import { bookings, qrTickets, tenants, users, venues } from '../db/schema/index.js';
+import { auditLog, bookings, qrTickets, tenants, users, venues } from '../db/schema/index.js';
 import {
   createEvent,
   listEventBookings,
@@ -59,6 +59,49 @@ describe.skipIf(!runIntegration)('events_service — scoping', () => {
     expect(ev.venueId).toBe(venueId);
     expect(ev.addressJson).toBeNull();
     expect(ev.tzName).toBeNull();
+  });
+
+  it('logs the ticket prices an event is created and edited with', async () => {
+    const auditRow = async (id: string, action: string) => {
+      const rows = await db
+        .select()
+        .from(auditLog)
+        .where(and(eq(auditLog.entityId, id), eq(auditLog.action, action)))
+        .orderBy(sql`${auditLog.createdAt} desc`);
+      return rows[0]!;
+    };
+    const ev = await createEvent(ctx(), {
+      tenantId,
+      venueId,
+      name: 'Priced Event',
+      tiers: [
+        { name: 'VIP', pricePaise: 50000 },
+        { name: 'General', pricePaise: 25900 },
+      ],
+    });
+    expect((await auditRow(ev.id, 'event.created')).after).toMatchObject({
+      pricePaise: 25900,
+      tiers: [
+        { name: 'VIP', pricePaise: 50000 },
+        { name: 'General', pricePaise: 25900 },
+      ],
+    });
+
+    await updateEvent(ctx(), ev.id, { tiers: [{ name: 'General', pricePaise: 30000 }] });
+    const edited = await auditRow(ev.id, 'event.updated');
+    expect(edited.before).toMatchObject({
+      pricePaise: 25900,
+      tiers: [
+        { name: 'VIP', pricePaise: 50000 },
+        { name: 'General', pricePaise: 25900 },
+      ],
+    });
+    expect(edited.after).toMatchObject({ pricePaise: 30000, tiers: [{ name: 'General', pricePaise: 30000 }] });
+
+    // An edit that leaves the tickets alone says nothing about prices.
+    await updateEvent(ctx(), ev.id, { name: 'Renamed Event' });
+    const renamed = await auditRow(ev.id, 'event.updated');
+    expect(renamed.after).toEqual({ name: 'Renamed Event' });
   });
 
   it('creates an org-scoped event with a standalone address + tz', async () => {
@@ -347,5 +390,12 @@ describe.skipIf(!runIntegration)('events_service — scoping', () => {
       admitted: 1,
       lastScannedAt: scannedAt.toISOString(),
     });
+    // The passes themselves, so the desk can see which are good right now.
+    expect(row?.passes.map((p) => [p.label, p.status, p.scanCount]).sort()).toEqual([
+      ['General', 'active', 0],
+      ['General', 'used', 1],
+    ]);
+    // The code is the credential: the list never carries it.
+    expect(row?.passes.every((p) => !('code' in p))).toBe(true);
   });
 });

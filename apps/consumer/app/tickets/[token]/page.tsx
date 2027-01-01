@@ -3,10 +3,12 @@ import { use, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Header } from '@/components/Header';
-import { useClaimTicketShare, useTicketSharePreview } from '@/lib/api/consumer';
+import { useClaimTicketShare, useMyProfile, useTicketSharePreview } from '@/lib/api/consumer';
 import type { TicketSharePreview } from '@/lib/api/types';
+import { ContactDetailsForm } from '@/lib/checkout/ContactDetailsForm';
 import { useAuth } from '@/lib/firebase/auth_context';
 import { formatDayAtTime } from '@/lib/format';
+import { pastValidUntil } from '@/lib/ticket_expiry';
 import { Button, Card } from '@/lib/ui';
 
 /** Why a link can't be added, in the words the person opening it needs. */
@@ -30,7 +32,8 @@ function blockedMessage(s: TicketSharePreview): string | null {
  * A ticket a friend shared ("Share booking"): what it is, and "Add to my
  * bookings", after which the booking is in your My Bookings with that ticket's
  * QR to show at the venue. Signing in comes first, since the ticket is added
- * to an account.
+ * to an account; then a name and email, if the account has none, so the venue
+ * can find the ticket by name.
  */
 export default function SharedTicketPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = use(params);
@@ -38,6 +41,7 @@ export default function SharedTicketPage({ params }: { params: Promise<{ token: 
   const router = useRouter();
   const previewQ = useTicketSharePreview(token);
   const claim = useClaimTicketShare(token);
+  const profile = useMyProfile();
   const [claimError, setClaimError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -55,8 +59,14 @@ export default function SharedTicketPage({ params }: { params: Promise<{ token: 
     }
   }
 
+  const needsContactDetails =
+    profile.isSuccess &&
+    (!(profile.data.displayName ?? '').trim() || !(profile.data.email ?? '').trim());
+
   const s = previewQ.data;
   const blocked = s ? blockedMessage(s) : null;
+  // Its own time can be over while the event is still on; it can be added all the same.
+  const expired = (s?.state === 'available' || s?.state === 'yours') && pastValidUntil(s.ticketValidUntil);
 
   return (
     <div className="min-h-screen">
@@ -85,14 +95,37 @@ export default function SharedTicketPage({ params }: { params: Promise<{ token: 
               {s.ticketLabel && <p>🎟️ {s.ticketLabel}</p>}
             </div>
 
+            {expired && s.ticketValidUntil && (
+              <p className="mt-4 text-sm font-semibold text-petal-red">
+                This ticket expired on {formatDayAtTime(s.ticketValidUntil, s.timeZone)}, so it may not get you in.
+                Check with {s.sharedBy ?? 'your friend'} first.
+              </p>
+            )}
+
             {s.state === 'available' && (
               <>
                 <p className="mt-5 text-sm text-text-secondary">
                   Add it to your bookings to get your own QR ticket to show at the venue.
                 </p>
-                <Button onClick={() => void add()} loading={claim.isPending} className="mt-4 w-full">
-                  Add to my bookings
-                </Button>
+                {needsContactDetails ? (
+                  <div className="mt-4">
+                    <ContactDetailsForm
+                      initialName={(profile.data?.displayName ?? user.displayName ?? '').trim()}
+                      initialEmail={(profile.data?.email ?? user.email ?? '').trim()}
+                      intro="First, tell us who the ticket is for. The venue sees your first name, so they can find you at the door. You’ll only do this once."
+                      submitLabel="Add to my bookings"
+                      onSaved={() => void add()}
+                    />
+                  </div>
+                ) : (
+                  <Button
+                    onClick={() => void add()}
+                    loading={claim.isPending || profile.isLoading}
+                    className="mt-4 w-full"
+                  >
+                    Add to my bookings
+                  </Button>
+                )}
               </>
             )}
             {s.state === 'yours' && s.bookingId && (
